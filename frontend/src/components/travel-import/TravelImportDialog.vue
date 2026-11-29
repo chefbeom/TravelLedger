@@ -257,7 +257,7 @@ function chooseResult(result) {
         <div ref="mapColumn" class="travel-import-mapcol">
           <p v-if="picking" class="travel-import-pickbar" role="status">
             <span>지도를 눌러 위치를 정하세요.</span>
-            <button type="button" class="button button--ghost" @click="cancelPick">취소</button>
+            <button type="button" class="button button--ghost" data-modal-back @click="cancelPick">취소</button>
           </p>
           <div class="travel-import-mapbox">
             <TravelMapPanel

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { filterRecordMarkersRepresentedByPhotos, photoGroupContainsRecord } from '../lib/travelMapMarkerVisibility'
 import { buildThumbnailUrl, THUMBNAIL_VARIANTS } from '../lib/mediaPreview'
 import { getTravelJourneyFocusZoom, getTravelJourneyViewportOverviewZoom } from '../lib/travelJourney'
 import { buildTravelMapPhotoGroups } from '../lib/travelMapPhotoGroups'
@@ -366,7 +367,7 @@ const renderablePhotoItems = computed(() => buildTravelMapPhotoGroups(props.phot
 
 function resolveRenderableItems() {
   const items = props.includeRecordMarkers
-    ? [...renderablePhotoItems.value, ...buildRenderMarkers(props.markers)]
+    ? [...renderablePhotoItems.value, ...filterRecordMarkersRepresentedByPhotos(buildRenderMarkers(props.markers), renderablePhotoItems.value)]
     : renderablePhotoItems.value
   if (!props.journeyPlaybackActive) return items
   return items.map((group) => {
@@ -385,6 +386,8 @@ function isSelectedAggregate(aggregate) {
   if (aggregate?.isRecordPin) {
     return String(aggregate.representative?.markerId) === String(props.selectedMarkerId)
   }
+
+  if (photoGroupContainsRecord(aggregate, props.selectedMarkerId)) return true
 
   if (aggregate?.isPhotoPin) {
     return String(aggregate.representative?.mediaId) === String(props.selectedPhotoId)

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { photoMapCoordinates, photoMapLocationLabel, photoMapPoint } from '../lib/photoMapLocation'
 
 const props = defineProps({
   latitude: {
@@ -26,14 +27,22 @@ const mapElement = ref(null)
 let mapInstance = null
 let locationLayer = null
 
-const point = computed(() => {
-  const latitude = Number(props.latitude)
-  const longitude = Number(props.longitude)
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return null
-  }
-  return [latitude, longitude]
-})
+const point = computed(() => photoMapPoint(props.latitude, props.longitude))
+
+function createLocationTooltip() {
+  const container = document.createElement('div')
+  const heading = document.createElement('div')
+  heading.className = 'travel-mini-location-map__tooltip-heading'
+  heading.textContent = '사진 위치'
+  const location = document.createElement('div')
+  location.className = 'travel-mini-location-map__tooltip-location'
+  location.textContent = photoMapLocationLabel(props.title) || '위치명 정보 없음'
+  const coordinates = document.createElement('div')
+  coordinates.className = 'travel-mini-location-map__tooltip-coordinates'
+  coordinates.textContent = photoMapCoordinates(point.value)
+  container.append(heading, location, coordinates)
+  return container
+}
 
 function destroyMap() {
   if (mapInstance) {
@@ -44,12 +53,11 @@ function destroyMap() {
 }
 
 async function renderMap() {
+  await nextTick()
   if (!point.value || !mapElement.value) {
     destroyMap()
     return
   }
-
-  await nextTick()
 
   if (!mapInstance) {
     mapInstance = L.map(mapElement.value, {
@@ -62,7 +70,6 @@ async function renderMap() {
       keyboard: props.interactive,
       tap: props.interactive,
       touchZoom: props.interactive,
-      preferCanvas: true,
     }).setView(point.value, 15)
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -86,12 +93,22 @@ async function renderMap() {
     fillOpacity: 0.95,
   }).addTo(mapInstance)
 
-  locationLayer.bindTooltip(props.title, {
+  locationLayer.bindTooltip(createLocationTooltip(), {
     permanent: false,
     direction: 'top',
-    opacity: 0.96,
+    opacity: 1,
     className: 'travel-mini-location-map__tooltip',
   })
+
+  const markerElement = locationLayer.getElement()
+  if (markerElement) {
+    markerElement.setAttribute('tabindex', '0')
+    markerElement.setAttribute('role', 'img')
+    markerElement.setAttribute('aria-label', `사진 위치: ${photoMapLocationLabel(props.title) || '위치명 정보 없음'}, ${photoMapCoordinates(point.value)}`)
+    const marker = locationLayer
+    L.DomEvent.on(markerElement, 'focus', () => marker.openTooltip())
+    L.DomEvent.on(markerElement, 'blur', () => marker.closeTooltip())
+  }
 
   requestAnimationFrame(() => mapInstance?.invalidateSize(false))
 }
@@ -100,9 +117,16 @@ onMounted(renderMap)
 onBeforeUnmount(destroyMap)
 
 watch(
-  () => [props.latitude, props.longitude, props.title],
+  () => [props.latitude, props.longitude],
   renderMap,
 )
+
+watch(() => props.title, () => {
+  if (locationLayer && point.value) {
+    locationLayer.setTooltipContent(createLocationTooltip())
+    locationLayer.getElement()?.setAttribute('aria-label', `사진 위치: ${photoMapLocationLabel(props.title) || '위치명 정보 없음'}, ${photoMapCoordinates(point.value)}`)
+  }
+})
 
 watch(
   () => props.interactive,

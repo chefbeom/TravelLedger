@@ -81,6 +81,7 @@ const state = reactive({
   opsControlModalOpen: false,
   opsControlModalView: 'menu',
   aiServerWizardStep: 1,
+  aiServerWizardReturnView: 'menu',
   aiServerDraftName: '',
   activeAdminPanel: '',
   aiControlPresets: [],
@@ -385,6 +386,7 @@ function selectOpsControlModalView(view) {
 }
 
 function startAiServerAdd() {
+  state.aiServerWizardReturnView = state.opsControlModalView === 'list' ? 'list' : 'menu'
   state.aiControlPreserveCurrentSecret = false
   state.aiServerDraftName = buildCurrentAiServerName()
   state.aiControlPresetKey = ''
@@ -466,6 +468,7 @@ function applyAiControlPresetByKey(key) {
   }
 
   state.aiControlPresetKey = key
+  state.aiServerWizardReturnView = 'list'
   state.aiServerDraftName = preset.title || preset.model || 'AI 서버'
   applyAiControlPreset()
   state.aiServerWizardStep = 1
@@ -2178,6 +2181,8 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
+            <button v-if="state.opsControlModalView !== 'menu' && (state.opsControlModalView !== 'add' || state.aiServerWizardStep === 1)" type="button" class="button button--ghost" data-modal-back @click="selectOpsControlModalView(state.opsControlModalView === 'add' ? state.aiServerWizardReturnView : 'menu')">이전 화면</button>
+
             <button type="button" class="button button--secondary" @click="selectOpsControlModalView('image-concurrency')">이미지 분석 동시 수 설정</button>
 
             <AdminImageAnalysisConcurrency v-if="state.opsControlModalView === 'image-concurrency'" />
@@ -2527,7 +2532,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="panel__actions admin-ops-wizard__actions">
-                  <button class="button button--ghost" type="button" :disabled="state.aiServerWizardStep === 1" @click="goPrevAiServerStep">이전</button>
+                  <button class="button button--ghost" type="button" :data-modal-back="state.aiServerWizardStep > 1 ? '' : null" :disabled="state.aiServerWizardStep === 1" @click="goPrevAiServerStep">이전</button>
                   <button v-if="state.aiServerWizardStep < 3" class="button button--primary" type="button" @click="goNextAiServerStep">다음</button>
                   <button v-else class="button button--primary" type="submit" :disabled="state.savingAiControl">
                     {{ state.savingAiControl ? '저장 중...' : '서버 저장' }}

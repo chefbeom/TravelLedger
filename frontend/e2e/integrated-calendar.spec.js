@@ -29,6 +29,16 @@ async function openSettings(page) {
   return drawer
 }
 
+test('mobile browser back closes native calendar settings before navigation', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('mobile'), 'mobile browser history')
+  await mockCalendar(page)
+  const initialUrl = page.url()
+  const drawer = await openSettings(page)
+  await page.goBack()
+  await expect(drawer).toHaveCount(0)
+  expect(page.url()).toBe(initialUrl)
+})
+
 async function mockCalendar(page, { theme = 'default' } = {}) {
   const state = { requests: [], delayMs: 0, conflict: false, events: [], errors: [], writes: [], selected: false, sharedAvailable: true, failPlaces: false, failRecordOptions: false, failCategories: false, importedPlace: false, mapAdded: false, mapSelected: false, mapAvailable: true, routeMode: false, adjustments: false }
   page.on('pageerror', error => state.errors.push(error.message))

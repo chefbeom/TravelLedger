@@ -227,6 +227,27 @@ test('I9 closing with unsaved items asks first and never saves them', async ({ p
   expect(state.errors).toEqual([])
 })
 
+test('mobile browser back respects unsaved import confirmation', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('mobile'), 'mobile browser history')
+  const state = createState()
+  await mock(page, state)
+  await openMap(page, { plan: 90 })
+  const dialog = await openImport(page)
+  const initialUrl = page.url()
+  await fileInput(dialog).setInputFiles(gpxFile('keep-me.gpx', { start: '2026-10-02T03:00:00Z' }))
+  await expect(dialog.locator('li.travel-import-item')).toHaveCount(1)
+  page.once('dialog', confirmation => confirmation.dismiss())
+  await page.goBack()
+  await expect(dialog).toBeVisible()
+  await expect.poll(() => page.evaluate(() => Boolean(history.state?.__calenModalHistory))).toBe(true)
+  expect(page.url()).toBe(initialUrl)
+  page.once('dialog', confirmation => confirmation.accept())
+  await page.goBack()
+  await expect(dialog).toBeHidden()
+  expect(page.url()).toBe(initialUrl)
+  expect(requestsTo(state, 'POST', /\/api\/travel\/plans\/\d+\/(memories|routes)$/)).toHaveLength(0)
+})
+
 test('I10 Escape closes an empty dialog and returns focus to the add button', async ({ page }) => {
   const state = createState()
   await mock(page, state)

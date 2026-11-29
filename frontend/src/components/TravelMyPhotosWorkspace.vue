@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { buildThumbnailUrl, THUMBNAIL_VARIANTS } from '../lib/mediaPreview'
 import { formatDate, formatDateTime } from '../lib/uiFormat'
 import TravelMiniLocationMap from './TravelMiniLocationMap.vue'
+import { parsePhotoCoordinate } from '../lib/photoMapLocation'
 
 const props = defineProps({
   portfolio: {
@@ -104,12 +105,7 @@ function resolveLocationLabel(item) {
 }
 
 function resolveCoordinate(item, primaryKey, fallbackKey) {
-  const primary = Number(item?.[primaryKey])
-  if (Number.isFinite(primary)) {
-    return primary
-  }
-  const fallback = Number(item?.[fallbackKey])
-  return Number.isFinite(fallback) ? fallback : null
+  return parsePhotoCoordinate(item?.[primaryKey]) ?? parsePhotoCoordinate(item?.[fallbackKey])
 }
 
 function uniqueSortedOptions(items, accessor) {

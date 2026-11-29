@@ -16852,8 +16852,8 @@ body:has(.travel-map--fullscreen) {
 }
 
 .admin-ops-modal__dialog {
-  width: min(110rem, calc(100vw - 3rem));
-  max-height: calc(100dvh - 2rem);
+  width: min(88.5rem, calc(100vw - 3rem));
+  max-height: min(67.5rem, calc(100dvh - 2rem));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -32337,23 +32337,37 @@ button.button--primary,
   color: var(--brand-readable-strong, #065f46);
 }
 
-.travel-mini-location-map__tooltip {
+.travel-mini-location-map .leaflet-tooltip.travel-mini-location-map__tooltip {
+  width: max-content;
   max-width: min(260px, 70vw);
-  padding: 7px 10px;
-  border: 1px solid rgba(52, 211, 153, 0.72);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #6bc99c;
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.94);
-  color: #f8fafc;
+  background: #17302a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
   white-space: normal;
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.28);
 }
 
-.travel-mini-location-map__tooltip.leaflet-tooltip-top::before {
-  border-top-color: rgba(15, 23, 42, 0.94);
+.travel-mini-location-map .leaflet-tooltip.travel-mini-location-map__tooltip .travel-mini-location-map__tooltip-heading {
+  margin-bottom: 2px;
+  font-weight: 800;
+}
+
+.travel-mini-location-map .leaflet-tooltip.travel-mini-location-map__tooltip .travel-mini-location-map__tooltip-coordinates {
+  margin-top: 3px;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.travel-mini-location-map .leaflet-tooltip.travel-mini-location-map__tooltip.leaflet-tooltip-top::before {
+  border-top-color: #17302a;
 }
 /* Light-theme household calendar interactive and aggregate chart surfaces. */
 :root:not([data-theme='toss']) .household-calendar-control-panel .calendar-size-toggle__button.is-active {

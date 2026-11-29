@@ -209,6 +209,35 @@ test('zoom 20 retains a group instead of exposing every photo as an individual p
   await expect(page.locator('.travel-map-photo-cluster__count')).toHaveText('3')
 })
 
+test('high zoom shows each photo-backed record only once while preserving unrelated pins', async ({ page }) => {
+  const fixture = await mountMap(page)
+  await page.evaluate(() => {
+    Object.assign(window.mapDisplayFixture, {
+      includeRecordMarkers: true,
+      markers: [1, 2, 3].map(id => ({ id, planId: 1, latitude: 35.6812, longitude: 139.7671, title: `기록 ${id}` })),
+      selectedMarkerId: 1,
+      focusTarget: { requestId: 90, latitude: 35.6812, longitude: 139.7671, zoom: 20, duration: 0.1 },
+    })
+  })
+  await expect(page.locator('.travel-cluster-map__zoom')).toHaveText('20')
+  await expect(page.locator('.travel-map-photo-cluster')).toHaveCount(1)
+  await expect(page.locator('.travel-map-photo-cluster__count')).toHaveText('3')
+  await expect(page.locator('.travel-map-photo-cluster.is-active')).toHaveCount(1)
+  await expect(page.locator('.travel-map-pin-glyph--record')).toHaveCount(0)
+  await page.evaluate(() => { window.mapDisplayFixture.markers.push({ id: 99, planId: 1, latitude: 35.68124, longitude: 139.7671, title: '사진 없는 기록' }) })
+  await expect(page.locator('.travel-map-pin-glyph--record')).toHaveCount(1)
+  await expect(page.locator('.travel-map-photo-cluster')).toHaveCount(1)
+  await page.evaluate(() => { window.mapDisplayFixture.displayMode = 'pin' })
+  await expect(page.locator('.travel-map-photo-cluster')).toHaveCount(0)
+  await expect(page.locator('.travel-map-pin-glyph--record')).toHaveCount(1)
+  await expect(page.locator('.travel-map-pin-glyph__count')).toHaveText('3')
+  await page.evaluate(() => { window.mapDisplayFixture.markers = window.mapDisplayFixture.markers.filter(marker => marker.id !== 99) })
+  await expect(page.locator('.travel-map-pin-glyph--record')).toHaveCount(0)
+  await page.locator('.travel-map-pin-glyph').first().click()
+  await expect(page.locator('.travel-map__preview')).toBeVisible()
+  expect(fixture.errors).toEqual([])
+})
+
 test('day-grouped journey popup follows the active photo within the group', async ({ page }) => {
   const fixture = await mountMap(page, 'panel', true)
   await page.evaluate(() => {

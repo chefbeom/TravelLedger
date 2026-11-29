@@ -4441,7 +4441,6 @@ async function handleSheetEditEntry(entry) {
 }
 
 function handleSheetShareEntry(entry) {
-  closeTransactionSheetModal()
   emit('share-entry', entry)
 }
 
@@ -5578,7 +5577,7 @@ defineExpose({
         >
           <template v-if="isReceiptHistoryDetailOpen">
             <div class="receipt-ocr-history-detail__header">
-              <button type="button" class="button button--ghost" @click="closeReceiptHistoryDetail">
+              <button type="button" class="button button--ghost" data-modal-back @click="closeReceiptHistoryDetail">
                 &lt; 뒤로가기
               </button>
               <div>

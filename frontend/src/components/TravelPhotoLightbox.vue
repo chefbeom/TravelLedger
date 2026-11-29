@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDateTime } from '../lib/uiFormat'
 import TravelJourneyPlaybackControls from './TravelJourneyPlaybackControls.vue'
 import TravelMiniLocationMap from './TravelMiniLocationMap.vue'
+import { parsePhotoCoordinate } from '../lib/photoMapLocation'
 
 const props = defineProps({
   photo: {
@@ -179,13 +180,7 @@ function formatUploadedAt(value) {
 }
 
 function resolveCoordinate(primary, fallback) {
-  const primaryValue = Number(primary)
-  if (Number.isFinite(primaryValue)) {
-    return primaryValue
-  }
-
-  const fallbackValue = Number(fallback)
-  return Number.isFinite(fallbackValue) ? fallbackValue : null
+  return parsePhotoCoordinate(primary) ?? parsePhotoCoordinate(fallback)
 }
 
 const photoFileName = computed(() =>
@@ -426,7 +421,7 @@ onBeforeUnmount(() => {
           <TravelMiniLocationMap
             :latitude="mapLatitude"
             :longitude="mapLongitude"
-            :title="photoFileName"
+            :title="locationLabel"
           />
 
           <div v-if="showRepresentativeAction" class="travel-lightbox__info-actions">

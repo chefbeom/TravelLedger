@@ -144,6 +144,38 @@ async function openManage(page) {
 const action = (manage, name) => manage.getByRole('button', { name, exact: true })
 const status = (manage, text) => manage.getByRole('status').filter({ hasText: text })
 
+test('mobile browser back returns through a transaction step and nested dialogs', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('mobile'), 'mobile browser history')
+  await setup(page)
+  const { sheet, manage } = await openManage(page)
+  const initialUrl = page.url()
+  await action(manage, '환불').click()
+  await expect(manage.getByRole('region', { name: '환불 기록' })).toBeVisible()
+  await page.goBack()
+  await expect(action(manage, '거래 내용 수정')).toBeVisible()
+  await page.goBack()
+  await expect(manage).toHaveCount(0)
+  await expect(sheet).toBeVisible()
+  await page.goBack()
+  await expect(sheet).toHaveCount(0)
+  expect(page.url()).toBe(initialUrl)
+})
+
+test('mobile browser back closes a teleported share dialog before its transaction sheet', async ({ page }, info) => {
+  test.skip(!info.project.name.includes('mobile'), 'mobile browser history')
+  await setup(page)
+  await page.getByRole('region', { name: '달력 조회', exact: true }).getByRole('button', { name: '거래 시트 열기' }).click()
+  const sheet = page.getByRole('dialog', { name: '거래 시트' })
+  await sheet.getByRole('row').filter({ hasText: '검증용 결제' }).getByRole('button', { name: '공유', exact: true }).click()
+  const share = page.getByRole('dialog', { name: '기록 공유' })
+  await expect(share).toBeVisible()
+  await page.goBack()
+  await expect(share).toHaveCount(0)
+  await expect(sheet).toBeVisible()
+  await page.goBack()
+  await expect(sheet).toHaveCount(0)
+})
+
 test('input, payment cancellation, cancelling the cancellation and a full edit run in one window', async ({ page }) => {
   const mock = await setup(page)
   const { sheet, row, manage } = await openManage(page)

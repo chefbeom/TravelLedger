@@ -1,9 +1,10 @@
 <script setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isPreferenceNavigationAllowed } from './lib/calendarPersonalization'
 import PinPadInput from './components/PinPadInput.vue'
 import { MOBILE_LAYOUT_QUERY, resolveLayoutMode } from './lib/responsiveLayout'
 import { createModalMutationFilter } from './lib/modalMutationFilter'
+import { createMobileModalHistory } from './lib/mobileModalHistory'
 import { kakaoCallbackMessage } from './lib/kakaoSignup'
 import { bootstrapAuthentication } from './lib/sessionBootstrap'
 import './styles/socialAuth.css'
@@ -114,7 +115,10 @@ const DEFAULT_ROUTE_LEAVE_GUARD_MESSAGE = '페이지를 벗어나면 작성 중�
 const MOBILE_MODAL_SCROLL_LOCK_QUERY = '(max-width: 760px), (hover: none) and (pointer: coarse)'
 const MODAL_SCROLL_LOCK_SELECTOR = [
   '[role="dialog"][aria-modal="true"]',
+  '[role="alertdialog"][aria-modal="true"]',
   '.travel-modal',
+  '.ledger-ai-modal',
+  '.drive-version-overlay',
   '.receipt-ocr-modal',
   '.transaction-sheet-modal',
   '.transaction-sheet-settings-modal',
@@ -229,6 +233,7 @@ const activeRoute = ref(initialProfileModalOpen ? 'launcher' : initialRouteState
 const profileModalOpen = ref(initialProfileModalOpen)
 const petCompanionRef = ref(null)
 let mobileModalObserver = null
+let mobileModalHistory = null
 let mobileModalScrollLockActive = false
 let mobileModalScrollY = 0
 let mobileModalScrollSyncQueued = false
@@ -1020,6 +1025,7 @@ const MODAL_ESCAPE_SELECTOR = [
   '.public-map-share-photo-modal',
   '.drive-version-overlay',
   '[role="dialog"][aria-modal="true"]',
+  '[role="alertdialog"][aria-modal="true"]',
 ].join(',')
 
 function isVisibleModal(element) {
@@ -1075,21 +1081,32 @@ onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload)
   window.addEventListener(ROUTE_LEAVE_GUARD_EVENT, handleRouteLeaveGuardChange)
   document.addEventListener('keydown', handleGlobalModalEscape, true)
+  mobileModalHistory = createMobileModalHistory({
+    win: window,
+    doc: document,
+    selector: MODAL_ESCAPE_SELECTOR,
+    enabled: () => window.matchMedia(MOBILE_MODAL_SCROLL_LOCK_QUERY).matches,
+    afterRender: callback => nextTick(callback),
+  })
   window.addEventListener('resize', queueMobileModalBackgroundScrollSync)
   window.addEventListener('orientationchange', queueMobileModalBackgroundScrollSync)
   if (typeof MutationObserver !== 'undefined') {
     mobileModalObserver = new MutationObserver(records => {
-      if (isModalStackMutation(records)) queueMobileModalBackgroundScrollSync()
+      if (isModalStackMutation(records)) {
+        queueMobileModalBackgroundScrollSync()
+        mobileModalHistory?.sync()
+      }
     })
     mobileModalObserver.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeOldValue: true,
-      attributeFilter: ['class', 'role', 'aria-modal'],
+      attributeFilter: ['class', 'role', 'aria-modal', 'open'],
     })
   }
   queueMobileModalBackgroundScrollSync()
+  mobileModalHistory.sync()
   void bootstrapAuthentication(restoreSession, loadRegistrationOptions)
 })
 
@@ -1103,6 +1120,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('orientationchange', queueMobileModalBackgroundScrollSync)
   mobileModalObserver?.disconnect()
   mobileModalObserver = null
+  mobileModalHistory?.dispose()
+  mobileModalHistory = null
   unlockMobileModalBackgroundScroll()
 })
 </script>

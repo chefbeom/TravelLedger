@@ -380,7 +380,7 @@ test('transaction sheet keeps manage, share and delete reachable beside long mem
   await manager.getByRole('button', { name: '닫기', exact: true }).click()
   await expect(manager).toHaveCount(0)
   await actions.getByRole('button', { name: '공유', exact: true }).click()
-  await expect(sheet).not.toBeVisible()
+  await expect(sheet).toBeVisible()
   const share = page.getByRole('dialog', { name: '기록 공유', exact: true })
   await expect(share.getByText('0 / 2명 선택', { exact: true })).toBeVisible()
   await expect(share.getByRole('button', { name: '0명에게 공유 요청', exact: true })).toBeDisabled()

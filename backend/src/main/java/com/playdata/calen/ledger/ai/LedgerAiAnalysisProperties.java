@@ -27,6 +27,7 @@ public class LedgerAiAnalysisProperties {
     private String openAiApiKey = "";
     private double temperature = 0.2;
     private int maxTokens = 4096;
+    private boolean imageSseEnabled = false;
     private Duration connectTimeout = Duration.ofSeconds(3);
     private Duration readTimeout = Duration.ofMinutes(10);
     private boolean enforceProviderUrlAllowlist = true;
@@ -37,6 +38,14 @@ public class LedgerAiAnalysisProperties {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    public boolean isImageSseEnabled() {
+        return imageSseEnabled;
+    }
+
+    public void setImageSseEnabled(boolean imageSseEnabled) {
+        this.imageSseEnabled = imageSseEnabled;
     }
 
     public void setEnabled(boolean enabled) {

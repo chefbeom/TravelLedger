@@ -65,6 +65,55 @@ class ImageLedgerExtractionHttpAdapterTest {
                 .tag("status",status).timer().count()).isEqualTo(1);
     }
 
+    private String chunk(String text) throws Exception {
+        var event = json.createObjectNode();
+        event.putArray("choices").addObject().put("index", 0).putObject("delta").put("content", text);
+        return "data: " + json.writeValueAsString(event) + "\r\n\r\n";
+    }
+
+    @Test void optionalStreamingCollectsCompleteStructuredResponseWithoutChangingQueue() throws Exception {
+        properties.setImageSseEnabled(true);
+        int mid = RESPONSE.length() / 2;
+        String sse = ": keep-alive\r\n\r\n" + chunk(RESPONSE.substring(0, mid))
+                + chunk(RESPONSE.substring(mid)) + "data: [DONE]\r\n\r\n";
+        server.expect(requestTo(BASE + "/v1/chat/completions"))
+                .andExpect(header("Accept", "text/event-stream"))
+                .andExpect(body(root -> assertThat(root.path("stream").asBoolean()).isTrue()))
+                .andRespond(withSuccess(sse, MediaType.TEXT_EVENT_STREAM));
+        var result = adapter.analyze(image("image/png"), "AUTO", null);
+        assertThat(result.ok()).isTrue();
+        assertThat(result.rawText()).isEqualTo("fixture image");
+        verify(queue).execute(any(), any()); assertMetric("success"); server.verify();
+    }
+
+    @Test void incompleteStreamingDoesNotAcceptPartialImageResults() throws Exception {
+        properties.setImageSseEnabled(true);
+        server.expect(requestTo(BASE + "/v1/chat/completions"))
+                .andRespond(withSuccess(chunk(RESPONSE), MediaType.TEXT_EVENT_STREAM));
+        assertThatThrownBy(() -> adapter.analyze(image(null), "AUTO", null))
+                .isInstanceOf(BadRequestException.class).hasMessageContaining("완료되지 않았습니다");
+        assertMetric("failure"); server.verify();
+    }
+
+    @Test void streamingErrorDoesNotExposeProviderMessageOrAcceptPartialResults() throws Exception {
+        properties.setImageSseEnabled(true);
+        String sse = chunk(RESPONSE) + "event: error\ndata: {\"error\":{\"message\":\"fixture-private-token\"}}\n\n";
+        server.expect(requestTo(BASE + "/v1/chat/completions"))
+                .andRespond(withSuccess(sse, MediaType.TEXT_EVENT_STREAM));
+        assertThatThrownBy(() -> adapter.analyze(image(null), "AUTO", null))
+                .isInstanceOf(BadRequestException.class).hasMessageNotContaining("fixture-private-token");
+        assertMetric("failure"); server.verify();
+    }
+
+    @Test void streamingOptionDoesNotChangeNativeOllama() {
+        properties.setImageSseEnabled(true);
+        properties.getImage().setProvider("ollama"); properties.getImage().setBaseUrl(BASE); properties.getImage().setChatPath("/api/chat");
+        server.expect(requestTo(BASE + "/api/chat"))
+                .andExpect(body(root -> assertThat(root.path("stream").asBoolean()).isFalse()))
+                .andRespond(withSuccess(RESPONSE, MediaType.APPLICATION_JSON));
+        assertThat(adapter.analyze(image(null), "AUTO", null).ok()).isTrue(); server.verify();
+    }
+
     @Test void featureSpecificRequestKeepsSchemaPromptImageAndQueueContract() {
         properties.getImage().setModel("image-only"); properties.getImage().setApiKey("image-fixture-token");
         server.expect(requestTo(BASE+"/v1/chat/completions")).andExpect(method(HttpMethod.POST))

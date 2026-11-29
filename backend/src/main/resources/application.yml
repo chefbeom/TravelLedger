@@ -217,6 +217,7 @@ app:
       open-ai-api-key: ${APP_LEDGER_AI_OPENAI_API_KEY:}
       temperature: ${APP_LEDGER_AI_TEMPERATURE:0.2}
       max-tokens: ${APP_LEDGER_AI_MAX_TOKENS:4096}
+      image-sse-enabled: ${APP_LEDGER_AI_IMAGE_SSE_ENABLED:false}
       connect-timeout: ${APP_LEDGER_AI_CONNECT_TIMEOUT:3s}
       read-timeout: ${APP_LEDGER_AI_READ_TIMEOUT:600s}
       requests:

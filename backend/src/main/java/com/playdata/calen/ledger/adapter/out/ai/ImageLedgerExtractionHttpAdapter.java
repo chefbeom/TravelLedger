@@ -73,14 +73,26 @@ public class ImageLedgerExtractionHttpAdapter implements LedgerImageExtractionPo
     }
 
     private String postLmStudioChat(RestClient restClient, ObjectNode body, LedgerAiFeatureConfig config) {
+        boolean stream = aiProperties.isImageSseEnabled() && !config.usesOllama();
+        if (stream) body.put("stream", true);
         RestClient.RequestBodySpec request = restClient.post()
                 .uri(config.chatPath())
                 .contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.APPLICATION_JSON);
+                .accept(stream ? MediaType.TEXT_EVENT_STREAM : MediaType.APPLICATION_JSON);
         if (hasText(config.apiKey())) {
             request.header("Authorization", "Bearer " + config.apiKey());
         }
-        String responseBody = requestQueue.execute(config, () -> request.body(body).retrieve().body(String.class));
+        String responseBody = requestQueue.execute(config, () -> {
+            if (!stream) return request.body(body).retrieve().body(String.class);
+            return request.body(body).exchange((sent, response) -> {
+                MediaType responseType = response.getHeaders().getContentType();
+                if (!response.getStatusCode().is2xxSuccessful() || responseType == null
+                        || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(responseType)) {
+                    throw new BadRequestException("AI 이미지 스트리밍 요청이 거부되었거나 지원되지 않습니다. 서버 상태와 설정을 확인하세요.");
+                }
+                return new ImageOpenAiSseCollector(objectMapper).collect(response.getBody());
+            });
+        });
         if (!hasText(responseBody)) {
             throw new BadRequestException("AI 이미지 분석 서버가 빈 응답을 반환했습니다.");
         }

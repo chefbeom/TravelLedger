@@ -14,7 +14,7 @@ async function mockKakao(page, overrides = {}) {
     } else if (path === '/api/auth/csrf') json = { token: 'mock-csrf' }
     else if (path === '/api/auth/registration-options' || path === '/api/admin/registration-policy') {
       if (request.method() === 'PUT') state.publicRegistrationEnabled = request.postDataJSON().publicRegistrationEnabled
-      json = { publicRegistrationEnabled: state.publicRegistrationEnabled, socialLoginProviders: state.configured ? ['KAKAO'] : [] }
+      json = { publicRegistrationEnabled: state.publicRegistrationEnabled, socialLoginProviders: state.configured ? ['KAKAO'] : [], withdrawalRecoveryAvailable: state.withdrawalMonitorEnabled === true }
     } else if (path === '/api/auth/profile/email-verification') {
       state.emailRequests.push(request.postDataJSON())
       json = { verificationRequired: true, message: '인증 메일을 보냈습니다.' }
@@ -81,6 +81,12 @@ async function mockKakao(page, overrides = {}) {
       state.pending = false
       return route.fulfill({ status: 204 })
     } else if (path === '/api/travel/public/login-map-preview') json = { enabled: false }
+    else if (path === '/api/admin/withdrawal-monitor') json = { page: 0, hasNext: false, content: [{ requestId: 'd11ea1e2-0909-44bd-a201-111111111111', requestedAt: '2026-01-01T00:00:00', tasks: [] }] }
+    else if (path.endsWith('/embedding-status')) {
+      if (state.embeddingFails) return route.fulfill({ status: 503, json: { message: 'unavailable' } })
+      json = { available: true, workerConfigured: false, pending: 2, processing: 0, failed: 1, synchronizedJobs: 3, stale: 1, historicalCoverageVerified: false }
+    }
+    else if (path.endsWith('/tasks')) json = { page: 0, hasNext: false, content: [] }
     else if (path === '/api/admin/access/status') json = { verified: true }
     else if (path === '/api/admin/dashboard') json = { summary: { adminUsers: 1 }, users: state.users, blockedIps: [], recentInvites: [] }
     else if (/^\/api\/admin\/users\/\d+\/administrator$/.test(path)) {
@@ -432,5 +438,23 @@ test('admin promotion asks for explicit scope confirmation and a fresh masked PI
   await expect(targetRow).toContainText('관리자')
   await expect(targetRow.getByRole('button', { name: '관리자 지정' })).toHaveCount(0)
   expect(state.promotions).toEqual([{ id: 7, secondaryPin: '87654321' }, { id: 7, secondaryPin: '12345678' }])
+  expect(state.errors).toEqual([])
+})
+
+test('isolated withdrawal monitor distinguishes known vector jobs from unverified deletion', async ({ page }) => {
+  const state = await mockKakao(page, { withdrawalMonitorEnabled: true, user: { id: 1, loginId: 'mock-admin', displayName: '관리자', admin: true, active: true } })
+  await page.goto('/#admin')
+  await page.getByRole('button', { name: '관리자', exact: true }).click()
+  await page.locator('.admin-command-card', { hasText: '접근 및 사용자 관리' }).getByRole('button', { name: '열기', exact: true }).click()
+  const modal = page.locator('.admin-access-control-modal')
+  await modal.getByRole('button', { name: '탈퇴 정리 상태', exact: false }).click()
+  await modal.getByRole('button', { name: '작업 상세' }).click()
+  const section = modal.getByRole('region', { name: '검색 벡터 정리 확인' })
+  await expect(section).toContainText('대기 2건')
+  await expect(section).toContainText('실패 1건')
+  await expect(section).toContainText('과거 검색 벡터 전체와 백업 삭제 완료를 뜻하지 않습니다')
+  state.embeddingFails = true
+  await section.getByRole('button', { name: '정리 상태 다시 확인' }).click()
+  await expect(section.getByRole('alert')).toContainText('완료 여부를 판단할 수 없습니다')
   expect(state.errors).toEqual([])
 })

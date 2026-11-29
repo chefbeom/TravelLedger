@@ -1,10 +1,10 @@
 <script setup>
 import { onMounted, reactive } from 'vue'
-import { fetchAdminWithdrawalMonitor, fetchAdminWithdrawalTasks, retryAdminWithdrawalTask } from '../lib/api'
+import { fetchAdminWithdrawalMonitor, fetchAdminWithdrawalTasks, fetchAdminWithdrawalEmbeddingStatus, retryAdminWithdrawalTask } from '../lib/api'
 
 const state = reactive({ page: 0, hasNext: false, content: [], loading: false, error: '', message: '',
   requestId: '', taskPage: 0, taskHasNext: false, taskContent: [], taskLoading: false,
-  retryTask: null, retryPin: '', retryBusy: false })
+  retryTask: null, retryPin: '', retryBusy: false, embedding: null, embeddingLoading: false, embeddingError: '' })
 const kindLabels = {
   KAKAO_UNLINK: '카카오 연결 해제', FAMILY_MEDIA: '가족 앨범 사진', TRAVEL_MEDIA: '여행 사진',
   TRAVEL_FILE_INVENTORY: '여행 파일 목록', DRIVE_PROFILE_INVENTORY: '드라이브 프로필 목록',
@@ -44,6 +44,16 @@ async function loadTasks(requestId, page = 0) {
   state.retryPin = ''
   state.error = ''
   state.message = ''
+  state.embedding = null
+  state.embeddingError = ''
+  state.embeddingLoading = true
+  const embeddingPromise = fetchAdminWithdrawalEmbeddingStatus(requestId).then(result => {
+    if (state.requestId === requestId) state.embedding = result
+  }).catch(() => {
+    if (state.requestId === requestId) state.embeddingError = '검색 벡터 작업 상태를 불러오지 못했습니다.'
+  }).finally(() => {
+    if (state.requestId === requestId) state.embeddingLoading = false
+  })
   try {
     const result = await fetchAdminWithdrawalTasks(requestId, page)
     state.taskPage = result.page
@@ -52,7 +62,7 @@ async function loadTasks(requestId, page = 0) {
   } catch (error) {
     state.taskContent = []
     state.error = error?.message || '정리 작업 상세를 불러오지 못했습니다.'
-  } finally { state.taskLoading = false }
+  } finally { await embeddingPromise; state.taskLoading = false }
 }
 
 function chooseRetry(task) {
@@ -129,6 +139,17 @@ async function retry() {
     </div>
     <section v-if="state.requestId" class="stack-form" aria-label="탈퇴 정리 작업 상세">
       <h4>작업 상세 · {{ state.requestId }}</h4>
+      <section aria-label="검색 벡터 정리 확인">
+        <h5>검색 벡터 정리 확인</h5>
+        <button class="button button--ghost" type="button" :disabled="state.taskLoading || state.retryBusy" @click="loadTasks(state.requestId, state.taskPage)">정리 상태 다시 확인</button>
+        <p v-if="state.embeddingLoading" role="status">알려진 검색 작업 상태를 확인하는 중입니다.</p>
+        <p v-else-if="state.embeddingError || !state.embedding?.available" role="alert">{{ state.embeddingError || '검색 작업 저장소를 확인할 수 없습니다.' }} 완료 여부를 판단할 수 없습니다.</p>
+        <template v-else>
+          <p>알려진 작업: 대기 {{ state.embedding.pending }}건 · 처리 중 {{ state.embedding.processing }}건 · 실패 {{ state.embedding.failed }}건 · 적용됨 {{ state.embedding.synchronizedJobs }}건 · 재확인 필요 {{ state.embedding.stale }}건</p>
+          <p>{{ state.embedding.workerConfigured ? '임베딩 연동이 설정상 켜져 있습니다. 실행 상태는 별도 확인이 필요합니다.' : '임베딩 연동이 꺼져 있어 대기 작업이 자동 처리되지 않을 수 있습니다.' }}</p>
+          <p>이 수치는 현재 확인 가능한 작업만 포함합니다. 과거 검색 벡터 전체와 백업 삭제 완료를 뜻하지 않습니다.</p>
+        </template>
+      </section>
       <p class="form-hint">재시도는 대상 삭제를 직접 실행하지 않고 검증된 일시 오류만 대기열에 다시 넣습니다. 연결 상태나 삭제 결과가 불명확한 작업은 별도 확인이 필요합니다.</p>
       <p v-if="state.message" class="feedback feedback--success" role="status">{{ state.message }}</p>
       <p v-if="state.taskLoading" role="status">작업 상세를 불러오는 중입니다...</p>

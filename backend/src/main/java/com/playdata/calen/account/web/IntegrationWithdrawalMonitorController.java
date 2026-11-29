@@ -7,6 +7,7 @@ import com.playdata.calen.account.withdrawal.WithdrawalCleanupKind;
 import com.playdata.calen.account.withdrawal.WithdrawalCleanupTask;
 import com.playdata.calen.account.withdrawal.WithdrawalCleanupTaskRepository;
 import com.playdata.calen.account.withdrawal.IntegrationWithdrawalRetryService;
+import com.playdata.calen.account.withdrawal.WithdrawalEmbeddingStatus;
 import com.playdata.calen.account.dto.ProfileSecondaryPinVerifyRequest;
 import com.playdata.calen.common.exception.BadRequestException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +49,7 @@ public class IntegrationWithdrawalMonitorController {
     private final AccountWithdrawalRequestRepository requests;
     private final WithdrawalCleanupTaskRepository tasks;
     private final IntegrationWithdrawalRetryService retryService;
+    private final WithdrawalEmbeddingStatus embeddingStatus;
 
     @GetMapping
     @Transactional(readOnly = true)
@@ -98,6 +100,16 @@ public class IntegrationWithdrawalMonitorController {
         retryService.retry(principal.userId(), requestId, taskId, body.secondaryPin(),
                 httpRequest.getRemoteAddr(), httpRequest.getHeader("User-Agent"));
         return ResponseEntity.noContent().header(HttpHeaders.CACHE_CONTROL, "no-store").build();
+    }
+
+    @GetMapping("/{requestId}/embedding-status")
+    public ResponseEntity<WithdrawalEmbeddingStatus.Summary> embeddingStatus(
+            @AuthenticationPrincipal AppUserPrincipal principal, HttpServletRequest httpRequest, @PathVariable UUID requestId) {
+        access.requireVerified(httpRequest, principal.userId());
+        var request = requests.findById(requestId.toString())
+                .orElseThrow(() -> new BadRequestException("탈퇴 요청을 확인해 주세요."));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(embeddingStatus.forOwner(request.getUserId()));
     }
 
     private String safeCode(String code) {

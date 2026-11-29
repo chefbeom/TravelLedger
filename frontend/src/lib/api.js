@@ -307,6 +307,10 @@ export function fetchAdminWithdrawalTasks(requestId, page = 0) {
   return request(`/admin/withdrawal-monitor/${encodeURIComponent(requestId)}/tasks?page=${encodeURIComponent(page)}`)
 }
 
+export function fetchAdminWithdrawalEmbeddingStatus(requestId) {
+  return request(`/admin/withdrawal-monitor/${encodeURIComponent(requestId)}/embedding-status`, { cache: 'no-store' })
+}
+
 export function retryAdminWithdrawalTask(requestId, taskId, secondaryPin) {
   return request(`/admin/withdrawal-monitor/${encodeURIComponent(requestId)}/tasks/${encodeURIComponent(taskId)}/retry`, {
     method: 'POST', body: JSON.stringify({ secondaryPin }),

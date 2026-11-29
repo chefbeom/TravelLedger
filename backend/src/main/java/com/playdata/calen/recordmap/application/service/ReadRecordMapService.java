@@ -69,7 +69,8 @@ public final class ReadRecordMapService implements ReadRecordMapUseCase {
         var collections = collectionResults(scope, page.total());
         return new OverviewResult(collections, places, visits, page.total(), selection.window().page(), page.totalPages(),
                 limited, scope.readOnly(), scope.includeVisits(), scope.readOnly() ? collections.get(0).name() : "기록 지도",
-                filter.map() && page.total() > MAP_PLACES);
+                filter.bounds() != null ? ((long) selection.window().page() + 1) * selection.window().size() < page.total()
+                        : filter.map() && page.total() > MAP_PLACES);
     }
 
     private List<CollectionResult> collectionResults(Scope scope, long total) {

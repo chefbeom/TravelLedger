@@ -1,0 +1,128 @@
+<script setup>
+import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
+
+// Data is already filtered by the parent according to layers. No source data is
+// mutated here; saving preferences and opening details also belong to the parent.
+defineProps({
+  markers: { type: Array, default: () => [] },
+  photoPins: { type: Array, default: () => [] },
+  photoClusters: { type: Array, default: () => [] },
+  routes: { type: Array, default: () => [] },
+  layers: { type: Object, default: () => ({ myPlaces: true, myTravels: true, sharedTravels: true }) },
+  loading: { type: Boolean, default: false },
+  error: { type: String, default: '' },
+  savingDefaults: { type: Boolean, default: false },
+  active: { type: Boolean, default: true },
+  displayMode: { type: String, default: 'cluster' },
+  tileProvider: { type: String, default: 'osm' },
+  selectedMarkerId: { type: [String, Number], default: null },
+  selectedPhotoId: { type: [String, Number], default: null },
+  selectedClusterId: { type: [String, Number], default: null },
+  fitRequestKey: { type: [String, Number], default: 0 },
+  focusTarget: { type: Object, default: null },
+  enablePickLocation: { type: Boolean, default: false },
+})
+
+const emit = defineEmits([
+  'update:layers', 'save-defaults', 'add', 'update:display-mode',
+  'select-marker', 'select-photo-pin', 'select-cluster', 'select-route',
+  'preview-cluster', 'clear-selection', 'pick-location', 'fullscreen-change', 'viewport-change',
+])
+
+function setLayer(layers, key, checked) {
+  emit('update:layers', { ...layers, [key]: checked })
+}
+</script>
+
+<template>
+  <section class="unified-map" aria-label="통합 기록 지도" :aria-busy="loading">
+    <TravelMyMapClusterPanel
+      :active="active" workspace-layout include-record-markers
+      :markers="markers" :photo-pins="photoPins" :photo-clusters="photoClusters" :routes="routes"
+      :display-mode="displayMode" :tile-provider="tileProvider"
+      :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId" :selected-cluster-id="selectedClusterId"
+      :fit-request-key="fitRequestKey" :focus-target="focusTarget" :enable-pick-location="enablePickLocation"
+      @select-marker="emit('select-marker', $event)" @select-photo-pin="emit('select-photo-pin', $event)"
+      @select-cluster="emit('select-cluster', $event)" @preview-cluster="emit('preview-cluster', $event)"
+      @clear-selection="emit('clear-selection')" @pick-location="emit('pick-location', $event)"
+      @fullscreen-change="emit('fullscreen-change', $event)"
+      @viewport-change="emit('viewport-change', $event)"
+    >
+      <template #navigation="controls">
+        <nav class="unified-map__navigation" aria-label="지도 컨트롤">
+          <div class="unified-map__zoom">
+            <button type="button" aria-label="지도 축소" @click="controls.zoomOut">−</button>
+            <span aria-label="지도 확대 수준">{{ controls.zoom }}</span>
+            <button type="button" aria-label="지도 확대" @click="controls.zoomIn">+</button>
+          </div>
+          <button type="button" @click="controls.fitAll">전체 보기</button>
+          <button type="button" :aria-pressed="controls.isFullscreen" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
+        </nav>
+      </template>
+      <template #workspace-overlays>
+        <div class="unified-map__overlays">
+          <div class="unified-map__tools">
+            <details class="unified-map__menu">
+              <summary>레이어 및 설정</summary>
+              <div class="unified-map__menu-content">
+                <fieldset>
+                  <legend>지도에 표시</legend>
+                  <label><input type="checkbox" :checked="layers.myPlaces" @change="setLayer(layers, 'myPlaces', $event.target.checked)"> 내 장소</label>
+                  <label><input type="checkbox" :checked="layers.myTravels" @change="setLayer(layers, 'myTravels', $event.target.checked)"> 내 여행</label>
+                  <label><input type="checkbox" :checked="layers.sharedTravels" @change="setLayer(layers, 'sharedTravels', $event.target.checked)"> 공유받은 여행</label>
+                </fieldset>
+                <slot name="filters" />
+                <label class="unified-map__mode">표시 모드
+                  <select :value="displayMode" @change="emit('update:display-mode', $event.target.value)">
+                    <option value="cluster">사진 보기</option><option value="pin">핀 보기</option>
+                  </select>
+                </label>
+                <button type="button" :disabled="savingDefaults" @click="emit('save-defaults', { layers: { ...layers }, displayMode })">{{ savingDefaults ? '저장 중…' : '기본 표시 저장' }}</button>
+              </div>
+            </details>
+            <button type="button" @click="emit('add')">추가</button>
+            <details v-if="routes.length" class="unified-map__menu">
+              <summary>경로 선택</summary>
+              <div class="unified-map__menu-content unified-map__routes">
+                <button v-for="(route, index) in routes" :key="route.id ?? index" type="button" @click="emit('select-route', route)">{{ route.title || `경로 ${index + 1}` }}</button>
+              </div>
+            </details>
+          </div>
+          <p v-if="loading" class="unified-map__message" role="status">지도를 불러오는 중입니다.</p>
+          <p v-if="error" class="unified-map__message unified-map__message--error" role="alert">{{ error }}</p>
+        </div>
+      </template>
+    </TravelMyMapClusterPanel>
+  </section>
+</template>
+
+<style scoped>
+.unified-map { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.unified-map :deep(.travel-map--record-workspace) { position: relative; display: block !important; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; overflow: hidden; box-sizing: border-box; }
+.unified-map :deep(.travel-map--record-workspace.travel-map--fullscreen) { position: fixed; width: 100vw; height: 100dvh; }
+.unified-map :deep(.travel-map--record-workspace > .travel-map__toolbar) { position: absolute !important; z-index: 1002; top: 8px !important; right: 8px !important; bottom: auto !important; left: auto !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; margin: 0; padding: 0 !important; border: 0 !important; background: transparent !important; transform: none !important; overflow: visible !important; }
+.unified-map :deep(.travel-map__stage), .unified-map :deep(.travel-map__canvas) { width: 100%; height: 100% !important; min-height: 0 !important; }
+.unified-map :deep(.travel-map__stage) { position: relative; padding: 0; }
+.unified-map__overlays { position: absolute; z-index: 1001; top: 8px; left: 8px; width: min(240px, calc(100% - 120px)); max-height: calc(100% - 16px); overflow: visible; pointer-events: none; }
+.unified-map__tools { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px; }
+.unified-map__navigation { display: grid; gap: 4px; justify-items: stretch; }
+.unified-map__zoom { display: flex; align-items: center; justify-content: center; gap: 2px; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; }
+.unified-map button, .unified-map summary, .unified-map select { min-height: 44px; font: inherit; color: var(--text, #17202a); background: var(--panel-bg, #fff); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; cursor: pointer; }
+.unified-map button, .unified-map summary { padding: 8px 10px; }
+.unified-map__zoom button { min-width: 44px; font-size: 1.25rem; }
+.unified-map__tools > button, .unified-map__menu, .unified-map__message { pointer-events: auto; }
+.unified-map__menu { position: relative; }
+.unified-map summary { display: flex; align-items: center; list-style: none; }
+.unified-map summary::-webkit-details-marker { display: none; }
+.unified-map__menu-content { position: absolute; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: min(240px, calc(100vw - 24px)); max-height: min(60dvh, 400px); overflow: auto; overscroll-behavior: contain; padding: 10px; box-sizing: border-box; background: var(--panel-bg, #fff); color: var(--text, #17202a); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; box-shadow: 0 4px 16px #0003; }
+.unified-map fieldset { display: grid; margin: 0; padding: 0; border: 0; }
+.unified-map fieldset label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.unified-map input { width: 20px; height: 20px; }
+.unified-map__mode { display: grid; gap: 4px; }
+.unified-map__routes button { text-align: left; }
+.unified-map__message { width: fit-content; max-width: 100%; margin: 6px 0 0; padding: 8px; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; overflow-wrap: anywhere; }
+.unified-map__message--error { color: #b42318; }
+.unified-map :is(button, summary, input, select):focus-visible { outline: 3px solid #3182f6; outline-offset: 2px; }
+.unified-map button:disabled { cursor: wait; opacity: .65; }
+@media (max-width: 480px) { .unified-map__overlays { width: calc(100% - 120px); } .unified-map__navigation { font-size: .8rem; } }
+</style>

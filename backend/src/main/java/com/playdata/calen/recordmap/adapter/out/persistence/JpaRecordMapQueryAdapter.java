@@ -37,9 +37,14 @@ public class JpaRecordMapQueryAdapter implements RecordMapQueryPort {
 
     @Override public PlacePage places(Scope scope, Selection selection, boolean privateFields) {
         var window = selection.window();
-        var result = places.findVisible(scope.ownerId(), scope.collectionId(), selection.state(), selection.from(), selection.to(),
-                searchPattern(selection.keyword()), privateFields,
-                PageRequest.of(window.page(), window.size(), Sort.by(Sort.Direction.DESC, "updatedAt", "id")));
+        var bounds = selection.bounds();
+        var result = bounds == null
+                ? places.findVisible(scope.ownerId(), scope.collectionId(), selection.state(), selection.from(), selection.to(),
+                    searchPattern(selection.keyword()), privateFields,
+                    PageRequest.of(window.page(), window.size(), Sort.by(Sort.Direction.DESC, "updatedAt", "id")))
+                : places.findVisibleInViewport(scope.ownerId(), scope.collectionId(), selection.state(), selection.from(), selection.to(),
+                    searchPattern(selection.keyword()), privateFields, bounds.south(), bounds.west(), bounds.north(), bounds.east(),
+                    bounds.crossesAntimeridian(), PageRequest.of(window.page(), window.size(), Sort.by(Sort.Direction.DESC, "id")));
         var content = result.getContent().stream().map(p -> new PlaceData(p.getId(), p.getName(), p.getMemo(), p.getCountry(),
                 p.getRegion(), p.getLatitude(), p.getLongitude(), p.isManuallyVisited(), p.getSourceTravelRecordId(),
                 p.getCollections().stream().map(PlaceCollection::getId).toList())).toList();

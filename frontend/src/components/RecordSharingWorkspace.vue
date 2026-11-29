@@ -6,8 +6,8 @@ import { buildSharedLedgerDraft, buildSharedLedgerPayload } from '../lib/recordS
 import { formatCurrency, formatDateTime } from '../lib/uiFormat'
 
 const TravelSharedExhibitWorkspace = defineAsyncComponent(() => import('./TravelSharedExhibitWorkspace.vue'))
-const props = defineProps({ kind: { type: String, default: 'LEDGER' } })
-const emit = defineEmits(['imported'])
+const props = defineProps({ kind: { type: String, default: 'LEDGER' }, initialShareId: [String, Number] })
+const emit = defineEmits(['imported', 'initial-share-consumed'])
 const sent = ref(false)
 const status = ref(props.kind === 'LEDGER' ? 'PENDING' : '')
 const page = ref(0)
@@ -177,6 +177,10 @@ watch(() => draft.entryType, () => {
 })
 onMounted(async () => {
   await load()
+  if (props.kind === 'TRAVEL' && props.initialShareId) {
+    await openTravel({ id: props.initialShareId })
+    emit('initial-share-consumed')
+  }
   try { groups.value = await fetchRecordShareGroups() } catch (ex) { error.value = ex.message }
 })
 </script>

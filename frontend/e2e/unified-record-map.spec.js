@@ -1,0 +1,55 @@
+import { test, expect } from '@playwright/test'
+
+test('통합 지도는 출처를 조합하고 화면 너비에 맞으며 독립 경로를 저장한다', async ({ page }) => {
+  const requests = []
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, route => route.abort())
+  await page.route('**/api/**', route => {
+    const req = route.request(), url = new URL(req.url()), path = url.pathname
+    const body = req.postData() && req.headers()['content-type']?.includes('json') ? req.postDataJSON() : null
+    requests.push({ path, method: req.method(), body })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 7, loginId: 'map-user', displayName: '지도 사용자', active: true, admin: false } })
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { token: 'test-csrf' } })
+    if (path === '/api/account/preferences/layout-settings/record-map-display') return route.fulfill({ json: { scope: 'record-map-display', version: 1, payload: body?.payload ?? null } })
+    if (path === '/api/record-map/map' || path === '/api/record-map/viewport' || path === '/api/record-map/overview') return route.fulfill({ json: { totalPages: 1, collections: [], visits: [], places: [{ id: 1, name: '내 장소', latitude: 37.55, longitude: 126.97, collectionIds: [], visited: true }] } })
+    if (path === '/api/travel/my-map') return route.fulfill({ json: { markers: [{ id: 9, title: '내 여행', latitude: 37.57, longitude: 126.99 }], routes: [], photoPins: [], photoClusters: [] } })
+    if (path === '/api/record-map/home/shared-trips') return route.fulfill({ json: { items: [{ shareId: 31, planId: 2, name: '공유 여행', records: [{ id: 99, title: '공유 장소', latitude: 37.59, longitude: 126.95 }], routes: [], photos: [] }], hasNext: false } })
+    if (path === '/api/record-map/routes') return route.fulfill({ json: req.method() === 'POST' ? { ...body, id: 45 } : [] })
+    if (path.includes('counts')) return route.fulfill({ json: { travel: 0 } })
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/#travel')
+  const map = page.locator('.record-map-home__map')
+  await expect(map).toBeVisible()
+  await expect.poll(() => requests.some(r => r.path === '/api/record-map/viewport')).toBeTruthy()
+  await expect.poll(() => page.locator('.leaflet-marker-pane .leaflet-marker-icon').count()).toBeGreaterThan(0)
+  for (const viewport of [{ width: 2560, height: 1440 }, { width: 1920, height: 1200 }, { width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport)
+    await expect.poll(async () => map.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(viewport.width * 0.9)
+  }
+  await page.getByText('레이어 및 설정', { exact: true }).click()
+  await expect(page.getByLabel('내 장소', { exact: true })).toBeChecked()
+  await expect(page.getByLabel('내 여행', { exact: true })).toBeChecked()
+  await page.getByLabel('공유받은 여행', { exact: true }).check()
+  await expect.poll(() => requests.some(r => r.path === '/api/record-map/home/shared-trips')).toBeTruthy()
+  await expect(page.getByLabel('공유 여행 선택')).toHaveValue('')
+  await expect(page.getByLabel('공유 여행 선택').locator('option')).toHaveCount(2)
+  await page.getByRole('button', { name: '기본 표시 저장' }).click()
+  await expect.poll(() => requests.some(r => r.path.endsWith('/record-map-display') && r.method === 'PUT' && r.body.payload.sharedTrips)).toBeTruthy()
+  await page.getByText('레이어 및 설정', { exact: true }).click()
+  await page.getByRole('button', { name: '추가', exact: true }).click()
+  await page.getByRole('button', { name: '경로 추가', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '지도 경로 편집' })
+  await expect(editor).toBeVisible()
+  await editor.getByLabel('제목').fill('독립 경로')
+  await editor.getByLabel('GPX 가져오기').setInputFiles({ name: 'route.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from('<gpx><trk><trkseg><trkpt lat="37.55" lon="126.97"/><trkpt lat="37.56" lon="126.98"/></trkseg></trk></gpx>') })
+  await editor.getByRole('button', { name: '저장', exact: true }).click()
+  await expect.poll(() => requests.some(r => r.path === '/api/record-map/routes' && r.method === 'POST' && r.body.points.length === 2)).toBeTruthy()
+  await expect(editor).toHaveCount(0)
+  await page.getByRole('button', { name: '추가', exact: true }).click()
+  await page.locator('.record-map-home__add input[type=file]').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6x1sAAAAASUVORK5CYII=', 'base64') })
+  await expect(page.getByRole('dialog', { name: '장소 저장' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '장소 저장' }).getByLabel('장소 이름', { exact: true })).toHaveValue('photo')
+  expect(errors).toEqual([])
+})

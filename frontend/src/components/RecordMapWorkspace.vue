@@ -15,8 +15,8 @@ import TravelMapPanel from './TravelMapPanel.vue'
 import RecordMapDialog from './RecordMapDialog.vue'
 import RecordMapSidebar from './RecordMapSidebar.vue'
 
-const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number] })
-const emit = defineEmits(['open-travel', 'place-focus-consumed'])
+const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number], initialAction: { type: String, default: '' }, initialPhotos: { type: Array, default: () => [] } })
+const emit = defineEmits(['open-travel', 'place-focus-consumed', 'initial-action-consumed'])
 const readOnly = computed(() => props.publicView || Boolean(props.token))
 const snapshot = ref({ places: [], collections: [], visits: [], totalPlaces: 0, totalPages: 0 })
 const listSnapshot = ref({ places: [], collections: [], visits: [], totalPlaces: 0, totalPages: 0 })
@@ -203,6 +203,10 @@ onMounted(() => {
   refreshFrame(); requestAnimationFrame(refreshFrame); window.addEventListener('resize', refreshFrame)
   frameObserver = new ResizeObserver(refreshFrame)
   if (frameRef.value) { frameObserver.observe(frameRef.value); frameObserver.observe(frameRef.value.parentElement) }
+  if (!readOnly.value && props.initialAction === 'place') beginPlace()
+  if (!readOnly.value && props.initialAction === 'photo') nextTick(() => photoInput.value?.click())
+  if (!readOnly.value && props.initialPhotos.length) photoPicked({ target: { files: props.initialPhotos, value: '' } })
+  if (props.initialAction || props.initialPhotos.length) emit('initial-action-consumed')
 })
 watch(() => [props.token, props.calendarGrantId], () => {
   clearTimeout(searchTimer); locationAbort?.abort(); locationSequence++; locationLoading.value = false; searchText.value = ''

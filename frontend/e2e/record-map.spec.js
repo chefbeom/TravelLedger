@@ -141,6 +141,7 @@ test('a place can have a new category and photo without inventing a visit date',
   const state = fixture()
   await mock(page, state)
   await page.goto('/#travel')
+  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '장소 저장')
   const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
   await dialog.getByLabel('장소 이름', { exact: true }).fill('사진으로 남긴 장소')
@@ -174,6 +175,7 @@ test('retrying a failed photo upload keeps the original place and record', async
     return route.fallback()
   })
   await page.goto('/#travel')
+  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '장소 저장')
   const dialog = page.locator('.record-map-dialog')
   await dialog.getByLabel('장소 이름', { exact: true }).fill('다시 올릴 사진')
@@ -209,7 +211,7 @@ test('travel creation starts from the map and returns with the new trip selected
     if (match) return route.fulfill({ json: plans.find(plan => String(plan.id) === match[1]) })
     return route.fulfill({ json: [] })
   })
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await page.getByRole('button', { name: '여행 · 일정 · 경로' }).click()
   await expect(page.getByRole('heading', { name: '내 여행 지도' })).toBeVisible()
   await page.getByRole('button', { name: '새 여행 만들기', exact: true }).click()
@@ -267,7 +269,7 @@ test('periodless travel is saved without fabricated dates and hides day tabs', a
     if (path === '/api/travel/plans/91') return route.fulfill({ json: plans[0] })
     return route.fulfill({ json: [] })
   })
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await page.getByRole('button', { name: '여행 · 일정 · 경로' }).click()
   await page.getByRole('button', { name: '새 여행 만들기', exact: true }).click()
   const setup = page.locator('.travel-setup-workflow')
@@ -306,7 +308,7 @@ test('converting a dated trip requires confirmation and preserves its saved reco
     if (path === '/api/travel/plans/90') return route.fulfill({ json: plan })
     return route.fulfill({ json: [] })
   })
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await page.getByRole('button', { name: '여행 · 일정 · 경로' }).click()
   await page.getByRole('button', { name: '여행 정보 수정', exact: true }).click()
   const setup = page.locator('.travel-setup-workflow')
@@ -331,7 +333,7 @@ test('converting a dated trip requires confirmation and preserves its saved reco
 test('a date-free bookmark is saved without a trip and rendered as a transparent map pin', async ({ page }, testInfo) => {
   const state = fixture()
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '장소 저장')
   const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
   await dialog.getByLabel('장소 이름', { exact: true }).fill('아직 안 간 도쿄 서점')
@@ -366,7 +368,7 @@ test('a dated visit and photo can be added to an existing bookmark', async ({ pa
   const state = fixture()
   state.places.push({ id: 1, name: '동네 카페', latitude: 37.55, longitude: 126.97, visited: false, collectionIds: [10] })
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '방문 기록 남기기')
   const dialog = page.getByRole('dialog', { name: '방문 기록 남기기', exact: true })
   await dialog.getByLabel('제목', { exact: true }).fill('첫 방문')
@@ -389,7 +391,7 @@ test('a dated visit and photo can be added to an existing bookmark', async ({ pa
 test('record maps never expose travel playback and share the actual travel map theme', async ({ page }, testInfo) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await expect(page.locator('.record-map-playback, .record-map-playbar')).toHaveCount(0)
   await page.getByRole('button', { name:'전체 화면', exact:true }).click()
   await expect(page.locator('.record-map-playback, .record-map-playbar')).toHaveCount(0)
@@ -414,7 +416,7 @@ test('record maps never expose travel playback and share the actual travel map t
 test('fullscreen detail closes one layer and the mobile form stays inside the viewport', async ({ page }, testInfo) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await page.getByRole('button', { name: '전체 화면', exact: true }).click()
   await expect(page.locator('.travel-map')).toHaveClass(/travel-map--fullscreen/)
   await expect(page.locator('.pet-companion')).not.toBeVisible()
@@ -476,7 +478,7 @@ test('fullscreen detail closes one layer and the mobile form stays inside the vi
 test('a collection share is private by default, read-only, and revocable', async ({ page, context }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '모음 공유')
   const dialog = page.getByRole('dialog', { name: '모음 지도 공유', exact: true })
   await expect(dialog.getByRole('checkbox')).not.toBeChecked()
@@ -505,7 +507,7 @@ test('a collection share is private by default, read-only, and revocable', async
 test('a place can belong to several collections and collection deletion keeps its visits', async ({ page }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '모음 관리')
   const collections = page.getByRole('dialog', { name: '내 장소 모음', exact: true })
   await collections.getByLabel('이름', { exact: true }).fill('산책 기록 모음')
@@ -554,7 +556,7 @@ test('an opted-in public map includes only the selected collection photos and da
 test('owned travel places are linked into collections without a write to the original travel API', async ({ page }) => {
   const state = fixture()
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '여행 장소 가져오기')
   const dialog = page.getByRole('dialog', { name: '여행 장소를 모음에 추가', exact: true })
   await dialog.getByLabel('주말 맛집', { exact: true }).check()
@@ -571,7 +573,7 @@ test('owned travel places are linked into collections without a write to the ori
 test('saved search covers other pages and list paging does not reload the map', async ({ page }, testInfo) => {
   const state = fixture()
   state.places = Array.from({length:65}, (_,i)=>({ id:i+1, name:i===64?'마지막 페이지 서점':'저장 장소 '+i, latitude:37.55+i*.002, longitude:126.97+i*.002, visited:false, collectionIds:[10] }))
-  await mock(page,state); await page.goto('/#travel'); await tab(page,'장소 목록')
+  await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
   await expect(page.locator('.record-map-sidebar__places article')).toHaveCount(30)
   const mapReads = state.requests.filter(r=>r.path==='/api/record-map/map').length
   await page.locator('.record-map-sidebar__pagination').getByRole('button',{name:'다음',exact:true}).click()
@@ -589,7 +591,7 @@ test('saved search covers other pages and list paging does not reload the map', 
 })
 
 test('location lookup is explicit and saving requires confirmation', async ({page},testInfo)=>{
-  const state=fixture(true); await mock(page,state); await page.goto('/#travel')
+  const state=fixture(true); await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   await page.getByRole('searchbox',{name:'주소·지역 검색',exact:true}).fill('서울역')
@@ -617,7 +619,7 @@ test('location lookup is explicit and saving requires confirmation', async ({pag
 
 test('repeated map drags and page scrolling do not grow or displace the workspace', async ({page},testInfo)=>{
   const state=fixture(); await mock(page,state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   const frame=page.locator('.record-map-frame'), canvas=frame.locator('.travel-map__canvas')
   await expect(canvas).toBeVisible()
   await expect.poll(async()=> (await canvas.boundingBox()).height).toBeGreaterThan(280)
@@ -652,7 +654,7 @@ test('map overlays fit the viewport in FHD and compact mobile and remain inside 
   const sizes=testInfo.project.name.includes('mobile')?[{width:360,height:640},{width:390,height:844}]:[{width:1920,height:1080}]
   const state=fixture(true); await mock(page,state)
   for(const size of sizes) {
-    await page.setViewportSize(size); await page.goto('/#travel'); await tab(page,'장소 목록')
+    await page.setViewportSize(size); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
     await expect(page.locator('.record-map-sidebar__places article')).toHaveCount(3)
     await expect.poll(async()=> (await page.locator('.record-map-frame .travel-map__canvas').boundingBox()).height).toBeGreaterThan(300)
     const canvas=await page.locator('.record-map-frame .travel-map__canvas').boundingBox()
@@ -685,7 +687,7 @@ test('numbered search pins and real related exits remain visible, selectable and
     { name:'우장산역',displayName:'서울 강서구 우장산역',latitude:37.548,longitude:126.836,country:'대한민국',region:'서울' },
     { name:'우장산역 2번 출구',displayName:'서울 강서구 우장산역 2번 출구',latitude:37.5481,longitude:126.8361,country:'대한민국',region:'서울' },
   ]
-  await mock(page,state); await page.goto('/#travel'); await tab(page,'장소 목록')
+  await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   const input=page.getByRole('searchbox',{name:'주소·지역 검색',exact:true})
   await input.fill('우장산역'); await input.press('Enter')
@@ -736,7 +738,7 @@ test('related keyword refinement is explicit and an empty search clears old pins
     '우장산역':[{name:'우장산역',displayName:'서울 강서구',latitude:37.548,longitude:126.836}],
     '우장산역 출구':[],
   }
-  await mock(page,state); await page.goto('/#travel'); await tab(page,'장소 목록')
+  await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   await page.getByRole('searchbox',{name:'주소·지역 검색',exact:true}).fill('우장산역')
   expect(state.requests.filter(r=>r.path==='/api/record-map/locations/search')).toHaveLength(0)
@@ -765,7 +767,7 @@ test('a superseded location search cannot restore stale pins or popup', async ({
       finally { finished() }
     } else await route.fulfill({json:[{name:'현재 위치',displayName:'현재 위치 주소',latitude:37.55,longitude:126.95}]})
   })
-  await page.goto('/#travel'); await tab(page,'장소 목록')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   const input=page.getByRole('searchbox',{name:'주소·지역 검색',exact:true})
   try {
@@ -808,7 +810,7 @@ test('shared travel entry is reachable from the record map hub with a pending ba
   await mock(page, state)
   await page.route('**/api/record-shares/counts', route => route.fulfill({ json: { ledger: 0, travel: 2 } }))
   await page.route(/\/api\/record-shares(\?.*)?$/, route => route.fulfill({ json: { items: [], page: 0, size: 10, totalElements: 0, totalPages: 0 } }))
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   const sharedButton = page.getByRole('button', { name: /공유받은 여행/ })
   await expect(sharedButton.getByLabel('승인 대기 2건')).toBeVisible()
   await sharedButton.click()
@@ -823,7 +825,7 @@ test('shared travel entry is reachable from the record map hub with a pending ba
 test('place form keeps the save action reachable and shows the chosen coordinates', async ({ page }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await action(page, '장소 저장')
   const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
   await expect(dialog.getByText('아직 위치를 선택하지 않았습니다.')).toBeVisible()
@@ -854,7 +856,7 @@ test('place form keeps the save action reachable and shows the chosen coordinate
 test('sidebar category chips are visible and the mobile sheet shows list cards', async ({ page }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel')
+  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
   await tab(page, '장소 목록')
   const chip = page.getByRole('button', { name: '주말 맛집', exact: true })
   await expect(chip).toBeVisible()

@@ -50,6 +50,7 @@ class TravelExhibitReadRefactoringIntegrationTest {
     @Autowired TravelPlanRepository plans;
     @Autowired TravelExpenseRecordRepository records;
     @Autowired TravelMediaAssetRepository assets;
+    @Autowired TravelRouteSegmentRepository routes;
     @Autowired TravelPlanShareRepository shares;
     @Autowired ReadTravelExhibitsUseCase reads;
     @Autowired ManageTravelSharingUseCase sharing;
@@ -202,6 +203,60 @@ class TravelExhibitReadRefactoringIntegrationTest {
         new TransactionTemplate(transactions).executeWithoutResult(tx -> users.findById(viewer.owner()).orElseThrow().setActive(false));
         assertThatThrownBy(() -> reads.receivedDetail(viewer.owner(), share)).hasMessage("사용자 계정을 찾을 수 없습니다.");
         verifyNoInteractions(storage);
+    }
+
+    @Test void sharedTripMapRevalidatesRecipientGroupSourceAndCancellation() throws Exception {
+        var owner = fixture(TravelPlanStatus.PLANNED, TravelRecordType.MEMORY, TravelMediaType.PHOTO);
+        var viewer = fixture(TravelPlanStatus.PLANNED, TravelRecordType.MEMORY, TravelMediaType.PHOTO);
+        var stranger = fixture(TravelPlanStatus.PLANNED, TravelRecordType.MEMORY, TravelMediaType.PHOTO);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            var record = records.findById(owner.record()).orElseThrow(); record.setLatitude(BigDecimal.ONE); record.setLongitude(BigDecimal.TEN);
+            var asset = assets.findById(owner.media()).orElseThrow(); asset.setGpsLatitude(BigDecimal.ONE); asset.setGpsLongitude(BigDecimal.TEN);
+            var route = new TravelRouteSegment(); route.setPlan(plans.findById(owner.plan()).orElseThrow());
+            route.setRouteDate(LocalDate.of(2026, 10, 16)); route.setTitle("Map route");
+            route.setRoutePathJson("[{\"latitude\":1,\"longitude\":10},{\"latitude\":2,\"longitude\":11}]"); routes.save(route);
+            for (int i = 0; i < 20; i++) {
+                var extra = new TravelRouteSegment(); extra.setPlan(route.getPlan()); extra.setRouteDate(route.getRouteDate());
+                extra.setTitle("Additional route"); extra.setRoutePathJson("[]"); routes.save(extra);
+            }
+        });
+        var group = sharing.saveGroup(owner.owner(), "Map " + UUID.randomUUID(), List.of(viewer.login()));
+        long share = recordSharing.create(owner.owner(), new RecordShareDtos.Create(group.id(), RecordShareKind.TRAVEL, owner.plan(), List.of(viewer.owner()))).get(0).id();
+        String url = "/api/record-map/home/shared-trips";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).with(user(principal(viewer)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        recordSharing.acceptTravel(viewer.owner(), share);
+        mvc.perform(get(url).param("size", "999").with(user(principal(viewer)))).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(jsonPath("$.size").value(5)).andExpect(jsonPath("$.items[0].shareId").value(share))
+                .andExpect(jsonPath("$.items[0].routes[0].points.length()").value(2))
+                .andExpect(jsonPath("$.items[0].routes.length()").value(20)).andExpect(jsonPath("$.items[0].routesTruncated").value(true))
+                .andExpect(jsonPath("$.items[0].records[0].id").value(owner.record()))
+                .andExpect(jsonPath("$.items[0].photos[0].contentUrl").value("/api/travel/record-shares/" + share + "/media/" + owner.media() + "/content"));
+        mvc.perform(get(url).with(user(principal(stranger)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> plans.findById(owner.plan()).orElseThrow().setOwner(users.findById(stranger.owner()).orElseThrow()));
+        mvc.perform(get(url).with(user(principal(viewer)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> plans.findById(owner.plan()).orElseThrow().setOwner(users.findById(owner.owner()).orElseThrow()));
+        recordSharing.cancel(owner.owner(), share);
+        mvc.perform(get(url).with(user(principal(viewer)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test void sharedTripMapExcludesRejectedAndRemovedGroupMembers() throws Exception {
+        var owner = fixture(TravelPlanStatus.PLANNED, TravelRecordType.MEMORY, TravelMediaType.PHOTO);
+        var viewer = fixture(TravelPlanStatus.PLANNED, TravelRecordType.MEMORY, TravelMediaType.PHOTO);
+        var other = fixture(TravelPlanStatus.PLANNED, TravelRecordType.MEMORY, TravelMediaType.PHOTO);
+        String name = "Map " + UUID.randomUUID();
+        var group = sharing.saveGroup(owner.owner(), name, List.of(viewer.login(), other.login()));
+        long rejected = recordSharing.create(owner.owner(), new RecordShareDtos.Create(group.id(), RecordShareKind.TRAVEL, owner.plan(), List.of(other.owner()))).get(0).id();
+        recordSharing.reject(other.owner(), rejected);
+        mvc.perform(get("/api/record-map/home/shared-trips").with(user(principal(other)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        long accepted = recordSharing.create(owner.owner(), new RecordShareDtos.Create(group.id(), RecordShareKind.TRAVEL, owner.plan(), List.of(viewer.owner()))).get(0).id();
+        recordSharing.acceptTravel(viewer.owner(), accepted);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> users.findById(owner.owner()).orElseThrow().setActive(false));
+        mvc.perform(get("/api/record-map/home/shared-trips").with(user(principal(viewer)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> users.findById(owner.owner()).orElseThrow().setActive(true));
+        sharing.saveGroup(owner.owner(), name, List.of(other.login()));
+        mvc.perform(get("/api/record-map/home/shared-trips").with(user(principal(viewer)))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
     }
 
     Fixture fixture(TravelPlanStatus status, TravelRecordType recordType, TravelMediaType mediaType) {

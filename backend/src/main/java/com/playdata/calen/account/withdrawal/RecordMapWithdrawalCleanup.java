@@ -45,6 +45,8 @@ public class RecordMapWithdrawalCleanup {
             throw new BadRequestException("탈퇴 처리 중인 계정만 정리할 수 있습니다.");
         }
         requireNoCrossOwnerReferences(userId);
+        entities.createQuery("delete from IndependentMapRoute route where route.owner.id = :owner")
+                .setParameter("owner", userId).executeUpdate();
         long cursor = 0L;
         while (true) {
             List<Object[]> photos = entities.createQuery("""

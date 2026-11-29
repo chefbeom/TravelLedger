@@ -2497,8 +2497,11 @@ class AccountWithdrawalStartServiceTest {
     @Test void recordMapCleanupQueuesPhotoAndPreservesOtherOwnersMap() throws Exception {
         AppUser owner = user(), other = user();
         MapFixture own = mapFixture(owner), kept = mapFixture(other);
+        for (AppUser routeOwner : List.of(owner, other)) {
+            jdbc.update("insert into record_map_routes (owner_id, title, line_color, points_json, created_at, updated_at) values (?, 'route', '#123456', '[]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", routeOwner.getId());
+        }
         UUID requestId = start.start(owner.getId(), "12345678", Map.of(), Map.of());
-        for (String table : List.of("record_map_places", "record_map_collections", "record_map_visits", "record_map_photos", "record_map_shares")) {
+        for (String table : List.of("record_map_places", "record_map_collections", "record_map_visits", "record_map_photos", "record_map_shares", "record_map_routes")) {
             assertThat(jdbc.queryForObject("select count(*) from " + table + " where owner_id = ?", Integer.class, owner.getId())).isZero();
             assertThat(jdbc.queryForObject("select count(*) from " + table + " where owner_id = ?", Integer.class, other.getId())).isEqualTo(1);
         }

@@ -1416,6 +1416,7 @@ onBeforeUnmount(() => {
         <TravelWorkspace
           v-else-if="travelRouteKeys.has(activeRoute)"
           :route="activeRoute"
+          :current-user="currentUser"
           :record-focus-request="travelRecordFocusRequest"
           :place-focus-request="calendarPlaceFocusRequest"
           @open-household-travel-ledger="navigateHouseholdTravelLedger"

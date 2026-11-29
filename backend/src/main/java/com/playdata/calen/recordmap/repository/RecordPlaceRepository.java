@@ -11,7 +11,7 @@ import org.springframework.data.repository.query.Param;
 public interface RecordPlaceRepository extends JpaRepository<RecordPlace, Long> {
     Optional<RecordPlace> findByIdAndOwnerId(Long id, Long ownerId);
     Optional<RecordPlace> findByOwnerIdAndSourceTravelRecordId(Long ownerId, Long sourceTravelRecordId);
-    @Query("""
+    String VISIBLE_QUERY = """
         select p from RecordPlace p where p.ownerId = :ownerId
         and (:collectionId is null or exists (select c.id from RecordPlace linked join linked.collections c where linked.id = p.id and c.id = :collectionId))
         and (:state = 'ALL'
@@ -30,10 +30,24 @@ public interface RecordPlaceRepository extends JpaRepository<RecordPlace, Long> 
                 or exists (select t.id from TravelExpenseRecord t where t.id = p.sourceTravelRecordId and t.plan.owner.id = :ownerId
                     and (:fromDate is null or t.expenseDate >= :fromDate) and (:toDate is null or t.expenseDate <= :toDate)
                     and (lower(t.title) like :search escape '!' or lower(coalesce(t.memo, '')) like :search escape '!')))))
-        """)
+        """;
+    @Query(VISIBLE_QUERY)
     Page<RecordPlace> findVisible(@Param("ownerId") Long ownerId, @Param("collectionId") Long collectionId,
         @Param("state") String state, @Param("fromDate") LocalDate fromDate, @Param("toDate") LocalDate toDate,
         @Param("search") String search, @Param("privateFields") boolean privateFields, Pageable pageable);
+
+    @Query(VISIBLE_QUERY + """
+        and p.latitude >= :south and p.latitude <= :north
+        and ((:crosses = false and p.longitude >= :west and p.longitude <= :east)
+          or (:crosses = true and (p.longitude >= :west or p.longitude <= :east))
+          or (:east = 180.0 and p.longitude = -180.0)
+          or (:west = -180.0 and p.longitude = 180.0))
+        """)
+    Page<RecordPlace> findVisibleInViewport(@Param("ownerId") Long ownerId, @Param("collectionId") Long collectionId,
+        @Param("state") String state, @Param("fromDate") LocalDate fromDate, @Param("toDate") LocalDate toDate,
+        @Param("search") String search, @Param("privateFields") boolean privateFields,
+        @Param("south") double south, @Param("west") double west, @Param("north") double north,
+        @Param("east") double east, @Param("crosses") boolean crosses, Pageable pageable);
 
     interface CollectionCount { Long getCollectionId(); long getTotal(); }
     @Query("select c.id as collectionId, count(p.id) as total from RecordPlace p join p.collections c where p.ownerId = :owner and c.ownerId = :owner group by c.id")

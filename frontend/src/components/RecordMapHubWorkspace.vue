@@ -6,47 +6,79 @@ import { useRecordShareNotifications } from '../lib/useRecordShareNotifications'
 const RecordMapWorkspace = defineAsyncComponent(() => import('./RecordMapWorkspace.vue'))
 const TravelWorkspace = defineAsyncComponent(() => import('./TravelWorkspace.vue'))
 const RecordSharingWorkspace = defineAsyncComponent(() => import('./RecordSharingWorkspace.vue'))
-const props = defineProps({ route: String, recordFocusRequest: Object, placeFocusRequest: Object })
+const RecordMapHomeWorkspace = defineAsyncComponent(() => import('./RecordMapHomeWorkspace.vue'))
+const props = defineProps({ route: String, currentUser: Object, recordFocusRequest: Object, placeFocusRequest: Object })
 const emit = defineEmits(['open-household-travel-ledger', 'record-focus-consumed', 'place-focus-consumed'])
 const { shareCounts } = useRecordShareNotifications()
 // 'records' | 'travel' | 'shares'. 'shares' is not part of the URL.
-const mode = ref(hubModeForRoute(props.route))
+const mode = ref(props.route === 'travel' ? 'home' : hubModeForRoute(props.route))
+const recordAction = ref('')
+const recordPhotos = ref([])
+const homePlaceFocus = ref(null), homeTravelFocus = ref(null)
+const homeShareId = ref(null)
+let requestedMode = null
 let leaveGuard = { active: false, message: '' }
 function onLeaveGuard(event) { leaveGuard = event.detail || {} }
 window.addEventListener('calen-route-leave-guard', onLeaveGuard)
 onBeforeUnmount(() => window.removeEventListener('calen-route-leave-guard', onLeaveGuard))
 function changeMode(value) {
   if (value === mode.value) return
+  if (value === 'home') {
+    if (leaveGuard.active && !window.confirm(leaveGuard.message || '작성 중인 내용을 저장하지 않고 화면을 바꿀까요?')) return
+    if (props.route !== 'travel') window.location.hash = 'travel'
+    else mode.value = 'home'
+    return
+  }
   const targetHash = hubHashForMode(value)
   const currentHash = window.location.hash.replace(/^#/, '')
   if (targetHash && targetHash !== currentHash && hubModeForRoute(targetHash) !== hubModeForRoute(props.route)) {
     // The route changes: App's hashchange handler asks for leave confirmation (and restores the hash on cancel);
     // the route watcher below then updates the mode. Do not set the mode here.
+    requestedMode = { route: targetHash, mode: value }
     window.location.hash = targetHash
+    window.setTimeout(() => { requestedMode = null }, 1000)
     return
   }
   // The route stays the same (for example records <-> shares): confirm here and switch directly.
   if (leaveGuard.active && !window.confirm(leaveGuard.message || '작성 중인 내용을 저장하지 않고 화면을 바꿀까요?')) return
   mode.value = value
 }
-watch(() => props.route, route => { mode.value = hubModeForRoute(route) })
+watch(() => props.route, route => {
+  mode.value = requestedMode?.route === route ? requestedMode.mode : route === 'travel' ? 'home' : hubModeForRoute(route)
+  requestedMode = null
+})
 watch(() => props.recordFocusRequest?.token, token => { if (token) mode.value = 'travel' })
 watch(() => props.placeFocusRequest?.token, token => { if (token) mode.value = 'records' }, { immediate: true })
+function openHomePlace(target) {
+  const visit = String(target?.recordId || '').match(/^visit:(\d+)$/)
+  if (target?.placeId) homePlaceFocus.value = { token: `home-${Date.now()}`, placeId: target.placeId, visitId: visit ? visit[1] : null }
+  changeMode('records')
+}
+function openHomeTravel(target) {
+  if (target?.planId) homeTravelFocus.value = { token: `home-${Date.now()}`, planId: target.planId,
+    sourceType: target.kind === 'route' ? 'route' : target.recordId ? 'memory' : 'plan',
+    recordId: target.recordId, routeId: target.id }
+  changeMode('travel')
+}
+function openHomeShares(target) { homeShareId.value = target?.shareId || null; changeMode('shares') }
 const legacyRoute = computed(() => props.route === 'travel' ? 'my-map' : props.route)
 </script>
 <template>
   <div class="workspace-stack record-map-hub">
-    <nav class="panel record-map-mode-switch" aria-label="기록 지도 사용 방식">
+    <nav v-if="mode !== 'home'" class="panel record-map-mode-switch" aria-label="기록 지도 사용 방식">
+      <button class="button" type="button" @click="changeMode('home')">내 지도</button>
       <button class="button" :class="{ 'button--primary': mode === 'records' }" :aria-pressed="mode === 'records'" type="button" @click="changeMode('records')">내 장소</button>
       <button class="button" :class="{ 'button--primary': mode === 'travel' }" :aria-pressed="mode === 'travel'" type="button" @click="changeMode('travel')">여행 · 일정 · 경로</button>
       <button class="button" :class="{ 'button--primary': mode === 'shares' }" :aria-pressed="mode === 'shares'" type="button" @click="changeMode('shares')">공유받은 여행<span v-if="shareCounts.travel" class="record-share-badge" :aria-label="`승인 대기 ${shareCounts.travel}건`">{{ shareCounts.travel }}</span></button>
     </nav>
-    <RecordMapWorkspace v-if="mode === 'records'" :place-focus-request="placeFocusRequest" @place-focus-consumed="emit('place-focus-consumed')" @open-travel="changeMode('travel')" />
-    <RecordSharingWorkspace v-else-if="mode === 'shares'" kind="TRAVEL" />
-    <TravelWorkspace v-else :route="legacyRoute" :record-focus-request="recordFocusRequest" @open-household-travel-ledger="emit('open-household-travel-ledger')" @record-focus-consumed="emit('record-focus-consumed', $event)" />
+    <RecordMapHomeWorkspace v-if="mode === 'home'" :current-user="currentUser" :pending-shares="Number(shareCounts.travel) || 0" @open-places="openHomePlace" @open-travel="openHomeTravel" @open-shares="openHomeShares" @add-place="recordAction = 'place'; changeMode('records')" @add-photo="recordPhotos = $event; changeMode('records')" />
+    <RecordMapWorkspace v-else-if="mode === 'records'" :initial-action="recordAction" :initial-photos="recordPhotos" :place-focus-request="homePlaceFocus || placeFocusRequest" @initial-action-consumed="recordAction = ''; recordPhotos = []" @place-focus-consumed="homePlaceFocus = null; emit('place-focus-consumed')" @open-travel="changeMode('travel')" />
+    <RecordSharingWorkspace v-else-if="mode === 'shares'" kind="TRAVEL" :initial-share-id="homeShareId" @initial-share-consumed="homeShareId = null" />
+    <TravelWorkspace v-else :route="legacyRoute" :record-focus-request="homeTravelFocus || recordFocusRequest" @open-household-travel-ledger="emit('open-household-travel-ledger')" @record-focus-consumed="homeTravelFocus = null; emit('record-focus-consumed', $event)" />
   </div>
 </template>
 <style scoped>
+:global(.main-shell--standalone:has(.record-map-home)) { max-width: none; width: 100%; box-sizing: border-box; margin: 0; padding: clamp(0.5rem, 1vw, 1rem); }
 .record-map-mode-switch { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 8px; min-height: 0; }
 .record-map-mode-switch .button { min-height: 40px !important; }
 .record-map-mode-switch .record-share-badge { margin-left: 6px; }

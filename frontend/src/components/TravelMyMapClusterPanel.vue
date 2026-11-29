@@ -98,6 +98,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
+  'viewport-change',
   'select-cluster',
   'select-marker',
   'select-photo-pin',
@@ -1214,6 +1215,10 @@ function cancelFocusZoom() {
 function handleViewportEnd() {
   isMapMoving.value = false
   zoomLabel.value = mapInstance?.getZoom() ?? DEFAULT_ZOOM
+  if (mapInstance) {
+    const bounds = mapInstance.getBounds()
+    emit('viewport-change', { south: bounds.getSouth(), west: bounds.getWest(), north: bounds.getNorth(), east: bounds.getEast(), zoom: zoomLabel.value })
+  }
 
   if (focusZoomInFlight != null && Math.abs(zoomLabel.value - focusZoomInFlight) < 0.001) {
     focusZoomInFlight = null
@@ -1529,7 +1534,7 @@ onMounted(() => {
   zoomLabel.value = mapInstance.getZoom()
   emit('fullscreen-change', isFullscreen.value)
   renderMap({ shouldFit: true })
-  mapInstance.whenReady(() => queueMapResize())
+  mapInstance.whenReady(() => { queueMapResize(); handleViewportEnd() })
   updatePreviewBounds()
   if (typeof ResizeObserver !== 'undefined') {
     mapResizeObserver = new ResizeObserver(() => {

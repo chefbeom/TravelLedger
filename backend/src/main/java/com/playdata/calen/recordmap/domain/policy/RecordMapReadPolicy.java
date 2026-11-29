@@ -24,10 +24,12 @@ public final class RecordMapReadPolicy {
             throw new BadRequestException("조회 시작일은 종료일보다 늦을 수 없습니다.");
         if (filter.page() < 0) throw new BadRequestException("페이지를 확인해 주세요.");
         if (filter.size() < 1 || filter.size() > 100) throw new BadRequestException("목록 크기는 1~100개로 선택해 주세요.");
+        if (filter.bounds() != null && (long) filter.page() * filter.size() > Integer.MAX_VALUE)
+            throw new BadRequestException("페이지를 확인해 주세요.");
         String keyword = filter.keyword() == null ? "" : filter.keyword().trim();
         if (keyword.length() > 100) throw new BadRequestException("검색어는 100자 이하로 입력해 주세요.");
         return new Selection(filter.state(), filter.from(), filter.to(), keyword,
-                new Window(filter.map() ? 0 : filter.page(), filter.map() ? MAP_PLACES : filter.size()));
+                new Window(filter.map() ? 0 : filter.page(), filter.map() ? MAP_PLACES : filter.size()), filter.bounds());
     }
 
     public static boolean inRange(LocalDate date, LocalDate from, LocalDate to) {

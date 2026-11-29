@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { HOME_DEFAULTS, normalizeHomePreferences, toCanvasLayers, fromCanvasLayers, buildHomeMapLayers, buildSharedTripMapLayers, normalizeHomeViewport, runHomeRequest } from '../../src/lib/recordMapHomeLayers.js'
 import { buildTravelMapPhotoGroups } from '../../src/lib/travelMapPhotoGroups.js'
+import { filterRecordMarkersRepresentedByPhotos } from '../../src/lib/travelMapMarkerVisibility.js'
 
 test('defaults are private and canvas layer keys map both ways', () => {
   assert.deepEqual(normalizeHomePreferences(null), { myPlaces: true, myTrips: true, sharedTrips: false })
@@ -50,7 +51,9 @@ test('shared API projection produces renderable markers, photo groups and routes
   assert.equal(result.markers[0].shareId, 5)
   assert.equal(result.markers[0].sourceId, 4)
   assert.equal(result.markers[0].sourceLayer, 'sharedTrips')
-  assert.equal(result.photoPins[0].recordId, 4)
+  assert.equal(result.photoPins[0].recordId, result.markers[0].id)
+  assert.equal(result.photoPins[0].sourceRecordId, 4)
+  assert.equal(result.photoClusters[0].representativeRecordId, result.markers[0].id)
   assert.equal(result.photoPins[0].sourceMediaId, 6)
   assert.equal(result.photoPins[0].photoUrl, response.items[0].photos[0].contentUrl)
   assert.equal(result.photoPins[0].clusterId, result.photoClusters[0].id)
@@ -62,6 +65,50 @@ test('shared API projection produces renderable markers, photo groups and routes
   assert.equal(result.routes[0].points.length, 2)
   assert.equal(result.routes[0].shareId, 5)
   assert.deepEqual(response, original)
+})
+
+test('record identities link photos without hiding other records or other sources', () => {
+  const point = { latitude: 37, longitude: 127, planId: 9 }
+  const trips = {
+    markers: [1, 2, 3].map(id => ({ ...point, id, title: 'same' })),
+    photoPins: [{ ...point, mediaId: 10, clusterId: 20, recordId: 1 }],
+    photoClusters: [{ ...point, id: 20, representativeMediaId: 10, representativeRecordId: 1, photoCount: 1 }],
+  }
+  const shared = { items: [5, 6].map(shareId => ({ shareId, planId: 9,
+    records: [1, 2].map(id => ({ ...point, id, title: 'same' })),
+    photos: shareId === 5 ? [{ ...point, id: 10, recordId: 1, contentUrl: '/photo' }] : [],
+  })) }
+  const original = structuredClone({ trips, shared })
+  const result = buildHomeMapLayers(null, trips, { myPlaces: false, myTrips: true, sharedTrips: true }, shared)
+  const [privateMarker, , privateNoPhoto] = result.markers
+  assert.equal(privateMarker.sourceRecordId, 1)
+  assert.equal(result.photoPins[0].recordId, privateMarker.id)
+  assert.equal(result.photoPins[0].sourceRecordId, 1)
+  assert.equal(result.photoClusters[0].representativeRecordId, privateMarker.id)
+  assert.equal(result.photoClusters[0].sourceRepresentativeRecordId, 1)
+  assert.equal(result.photoPins[1].recordId, result.markers[3].id)
+  assert.equal(result.markers[3].sourceRecordId, 1)
+  const groups = buildTravelMapPhotoGroups(result.photoClusters, result.photoPins).map(group => ({
+    representative: group.representative, photoMembers: group.photos, photoCount: group.photoCount,
+  }))
+  const markers = result.markers.map(marker => ({ representative: { ...marker, markerId: marker.id } }))
+  const remaining = filterRecordMarkersRepresentedByPhotos(markers, groups).map(item => item.representative)
+  assert.deepEqual(remaining.map(marker => marker.id), [result.markers[1].id, privateNoPhoto.id,
+    result.markers[4].id, result.markers[5].id, result.markers[6].id])
+  assert.deepEqual({ trips, shared }, original)
+})
+
+test('cluster-only representative record links and missing references remain missing', () => {
+  const trips = { markers: [{ id: 0 }, { id: 1 }], photoPins: [{ mediaId: 2, recordId: null }],
+    photoClusters: [{ id: 3, representativeRecordId: 0, latitude: 1, longitude: 2, photoCount: 1 }] }
+  const result = buildHomeMapLayers(null, trips, { myTrips: true })
+  assert.equal(result.photoPins[0].recordId, null)
+  assert.equal(result.photoClusters[0].representativeRecordId, result.markers[0].id)
+  const groups = buildTravelMapPhotoGroups(result.photoClusters, []).map(group => ({
+    representative: group.representative, photoMembers: group.photos, photoCount: group.photoCount,
+  }))
+  const markers = result.markers.map(marker => ({ representative: { ...marker, markerId: marker.id } }))
+  assert.deepEqual(filterRecordMarkersRepresentedByPhotos(markers, groups).map(item => item.representative.id), [result.markers[1].id])
 })
 
 test('shared IDs cannot collide across shares, kinds, or private layers', () => {

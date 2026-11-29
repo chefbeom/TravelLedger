@@ -95,6 +95,7 @@ const props = defineProps({
   workspaceLayout: { type: Boolean, default: false },
   workspaceSidebarOpen: { type: Boolean, default: false },
   overlayRevision: { type: String, default: '' },
+  preserveUserView: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
@@ -132,6 +133,7 @@ const pinPopupContent = shallowRef(null)
 const previewPhoto = computed(() => {
   const aggregate = previewAggregate.value
   if (!aggregate) return null
+  if (props.preserveUserView && clickedPreviewAnchor && !props.journeyPlaybackActive) return aggregate.representative
   const photos = aggregate.isClientCluster
     ? aggregate.members.flatMap((member) => member.photoMembers ?? [])
     : (aggregate.photoMembers ?? [])
@@ -147,9 +149,13 @@ let routeRenderer = null
 let tileLayer = null
 let hasFittedInitialView = false
 let hasFittedDataView = false
+let hasUserNavigated = false
 let renderedMarkers = new Map()
 let renderedAggregates = new Map()
 let pendingPreviewMarkerKey = null
+// A viewport cell key can be reused for different members after a pan or zoom.
+// Keep the clicked marker's identity and geometry, not just its cell key.
+let clickedPreviewAnchor = null
 let mapRenderFrame = 0
 let mapRenderTimer = 0
 let mapResizeFrame = 0
@@ -215,7 +221,7 @@ function scheduleMarkerPreview(markerKey, remainingAttempts = 6, sequence = prev
     }
 
     if (remainingAttempts > 0) {
-      scheduleMarkerPreview(normalizedKey, remainingAttempts - 1)
+      scheduleMarkerPreview(normalizedKey, remainingAttempts - 1, sequence)
     }
   })
 }
@@ -684,11 +690,11 @@ function queueMapResize() {
       debounceMoveend: true,
     })
     updatePinPopupLayout()
-    if (previewAggregate.value && !props.journeyPlaybackActive && focusZoomInFlight == null) {
+    if (previewAggregate.value && !props.journeyPlaybackActive && focusZoomInFlight == null && !(props.preserveUserView && hasUserNavigated)) {
       // Fullscreen/window resize may run Leaflet's own resize first. Reapply
       // the selected position so its anchor is centered in the actual canvas.
       map.setView(getUnobscuredCenter(center, zoom, true), zoom, { animate: false })
-    } else if (!previewAggregate.value && layoutChanged && !props.focusTarget?.requestId && !props.journeyPlaybackActive && !isPreparingJourneyLeg) {
+    } else if (!props.preserveUserView && !previewAggregate.value && layoutChanged && !props.focusTarget?.requestId && !props.journeyPlaybackActive && !isPreparingJourneyLeg) {
       fitToAll({ animate: false })
     }
   }
@@ -835,6 +841,11 @@ function formatCompactCount(value) {
   return String(count)
 }
 
+function usesThumbnailIcon(aggregate) {
+  return !aggregate?.isRecordPin && props.displayMode === 'cluster'
+    && !(aggregate?.representative?.recordMap && !aggregate?.photoCount)
+}
+
 function buildClusterIcon(aggregate, active) {
   if (aggregate?.isRecordPin) {
     return buildRecordMarkerIcon(aggregate?.representative, active)
@@ -842,7 +853,7 @@ function buildClusterIcon(aggregate, active) {
 
   const clusterCount = aggregate?.photoCount || aggregate?.placeCount || 0
   const colorHex = normalizeColorHex(aggregate?.representative?.planColorHex, '#3182F6')
-  if (props.displayMode === 'cluster' && !(aggregate?.representative?.recordMap && !aggregate?.photoCount)) {
+  if (usesThumbnailIcon(aggregate)) {
     const photoUrl = aggregate?.representative?.representativePhotoUrl || aggregate?.representative?.photoUrl
     const image = photoUrl
       ? `<img class="travel-map-photo-cluster__image" src="${escapeHtml(buildThumbnailUrl(photoUrl, THUMBNAIL_VARIANTS.pin))}" alt="" decoding="async" draggable="false" />`
@@ -919,6 +930,7 @@ function renderRoutes() {
 
 function closeMapPreview({ resetDismissal = false } = {}) {
   endPreviewResize()
+  clickedPreviewAnchor = null
   previewAggregate.value = null
   pinPopup?.remove()
   if (resetDismissal) dismissedJourneyPreviewPhotoId = null
@@ -1020,7 +1032,8 @@ async function syncPinPopup() {
       if (previewPhoto.value) dismissMapPreview()
     })
   }
-  const position = props.journeyPlaybackActive ? photo : aggregate
+  const position = props.journeyPlaybackActive ? photo : (clickedPreviewAnchor ?? aggregate)
+  pinPopup.options.offset = L.point(0, props.journeyPlaybackActive ? -46 : (clickedPreviewAnchor?.offset ?? -46))
   pinPopup.setLatLng([position.latitude, position.longitude])
   if (!mapInstance.hasLayer(pinPopup)) pinPopup.openOn(mapInstance)
   await nextTick()
@@ -1083,9 +1096,14 @@ function renderClusters() {
   renderedAggregates = new Map()
 
   const aggregates = buildViewportAggregates(resolveRenderableItems())
+  if (clickedPreviewAnchor && !props.journeyPlaybackActive && !aggregates.some((item) => previewAnchorIdentity(item) === clickedPreviewAnchor.identity)) {
+    dismissMapPreview()
+  }
   let selectedMarkerKey = null
   aggregates.forEach((aggregate) => {
-    const containsSelected = aggregateContainsSelection(aggregate)
+    const containsSelected = clickedPreviewAnchor && !props.journeyPlaybackActive
+      ? previewAnchorIdentity(aggregate) === clickedPreviewAnchor.identity
+      : aggregateContainsSelection(aggregate)
     if (containsSelected) {
       selectedMarkerKey = aggregate.markerKey
     }
@@ -1106,6 +1124,14 @@ function renderClusters() {
         L.DomEvent.preventDefault(event.originalEvent)
       }
 
+      if (props.preserveUserView && !props.journeyPlaybackActive) {
+        clickedPreviewAnchor = {
+          identity: previewAnchorIdentity(aggregate),
+          latitude: marker.getLatLng().lat,
+          longitude: marker.getLatLng().lng,
+          offset: marker.options.icon.options.popupAnchor[1],
+        }
+      }
       previewAggregate.value = aggregate
       requestMarkerPreview(aggregate.markerKey)
       selectRepresentativeAggregate(aggregate)
@@ -1120,7 +1146,7 @@ function renderClusters() {
 
   if (props.journeyPlaybackActive && syncJourneyPreview()) {
     pendingPreviewMarkerKey = null
-  } else if (pendingPreviewMarkerKey) {
+  } else if (pendingPreviewMarkerKey && !clickedPreviewAnchor) {
     const normalizedPendingKey = String(pendingPreviewMarkerKey)
     if (renderedMarkers.has(normalizedPendingKey)) {
       scheduleMarkerPreview(normalizedPendingKey, 6, previewOpenSequence)
@@ -1131,11 +1157,20 @@ function renderClusters() {
   }
 }
 
+function previewAnchorIdentity(aggregate) {
+  const members = aggregate.isClientCluster ? aggregate.members : [aggregate]
+  return JSON.stringify([
+    members.map((item) => String(item.markerKey)).sort(),
+    aggregate.latitude, aggregate.longitude,
+    usesThumbnailIcon(aggregate) ? -28 : -46,
+  ])
+}
+
 function renderMap({ shouldFit = false } = {}) {
   renderRoutes()
 
   const hasDataBounds = collectBounds().length > 0
-  if (!hasFittedInitialView || shouldFit || (hasDataBounds && !hasFittedDataView)) {
+  if ((!props.preserveUserView || !hasUserNavigated) && (!hasFittedInitialView || shouldFit || (hasDataBounds && !hasFittedDataView))) {
     hasFittedInitialView = true
     hasFittedDataView = hasDataBounds || hasFittedDataView
     fitToAll({ animate: !shouldFit })
@@ -1212,6 +1247,21 @@ function cancelFocusZoom() {
   focusZoomInFlight = null
 }
 
+function markUserNavigation() {
+  if (!props.preserveUserView) return
+  hasUserNavigated = true
+  mapInstance?.stop()
+}
+
+function handleCanvasWheel() {
+  markUserNavigation()
+  cancelFocusZoom()
+}
+
+function handleCanvasKeydown(event) {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '+', '-', '=', 'PageUp', 'PageDown'].includes(event.key)) markUserNavigation()
+}
+
 function handleViewportEnd() {
   isMapMoving.value = false
   zoomLabel.value = mapInstance?.getZoom() ?? DEFAULT_ZOOM
@@ -1238,6 +1288,7 @@ function handleZoomEnd() {
 }
 
 function zoomMap(direction) {
+  markUserNavigation()
   focusZoomInFlight = null
   if (direction > 0) {
     mapInstance?.zoomIn()
@@ -1420,6 +1471,7 @@ function handleCanvasBackgroundClick(event) {
 
 let canvasPointerGesture = null
 function beginCanvasPointer(event) {
+  markUserNavigation()
   cancelFocusZoom()
   canvasPointerGesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
 }
@@ -1433,6 +1485,9 @@ function handleOutsidePreviewPointer(event) {
   // Photo details may be teleported outside the map in non-fullscreen mode.
   // Closing that newer layer must not also dismiss the underlying preview.
   if (event.target?.closest?.('[data-map-photo-detail="true"]')) return
+  const home = mapRootElement.value?.closest('.record-map-home')
+  const selectionControls = event.target?.closest?.('[data-map-selection-controls]')
+  if (home && selectionControls?.closest('.record-map-home') === home) return
   if (props.active && previewPhoto.value && !mapRootElement.value?.contains(event.target)) dismissMapPreview()
 }
 
@@ -1648,7 +1703,7 @@ watch(
 watch(
   () => props.fitRequestKey,
   () => {
-    if (!mapInstance) {
+    if (!mapInstance || (props.preserveUserView && hasUserNavigated)) {
       return
     }
 
@@ -1778,7 +1833,7 @@ watch(
           <span aria-hidden="true">⤡</span>
         </button>
       </aside>
-      <div ref="mapElement" class="travel-map__canvas" @pointerdown="beginCanvasPointer" @pointermove="moveCanvasPointer" @pointercancel="cancelCanvasPointer" @wheel.passive="cancelFocusZoom" @click="handleCanvasBackgroundClick" />
+      <div ref="mapElement" class="travel-map__canvas" @pointerdown="beginCanvasPointer" @pointermove="moveCanvasPointer" @pointercancel="cancelCanvasPointer" @wheel.passive="handleCanvasWheel" @keydown="handleCanvasKeydown" @click="handleCanvasBackgroundClick" />
       <Teleport v-if="previewPhoto && pinPopupContent" :to="pinPopupContent">
         <TravelMapPhotoPreview
           compact

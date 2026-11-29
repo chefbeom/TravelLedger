@@ -1,4 +1,5 @@
 <script setup>
+import { nextTick, ref } from 'vue'
 import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
 
 // Data is already filtered by the parent according to layers. No source data is
@@ -32,12 +33,26 @@ const emit = defineEmits([
 function setLayer(layers, key, checked) {
   emit('update:layers', { ...layers, [key]: checked })
 }
+function closeOtherMenus(event) {
+  if (!event.target.open) return
+  event.target.parentElement?.querySelectorAll('details[open]').forEach(menu => {
+    if (menu !== event.target) menu.open = false
+  })
+}
+const fullscreenButton = ref(null)
+let fullscreenActive = false
+function onFullscreenChange(value) {
+  const exiting = fullscreenActive && !value
+  fullscreenActive = value
+  emit('fullscreen-change', value)
+  if (exiting) nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }))
+}
 </script>
 
 <template>
   <section class="unified-map" aria-label="통합 기록 지도" :aria-busy="loading">
     <TravelMyMapClusterPanel
-      :active="active" workspace-layout include-record-markers
+      :active="active" workspace-layout include-record-markers preserve-user-view
       :markers="markers" :photo-pins="photoPins" :photo-clusters="photoClusters" :routes="routes"
       :display-mode="displayMode" :tile-provider="tileProvider"
       :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId" :selected-cluster-id="selectedClusterId"
@@ -45,7 +60,7 @@ function setLayer(layers, key, checked) {
       @select-marker="emit('select-marker', $event)" @select-photo-pin="emit('select-photo-pin', $event)"
       @select-cluster="emit('select-cluster', $event)" @preview-cluster="emit('preview-cluster', $event)"
       @clear-selection="emit('clear-selection')" @pick-location="emit('pick-location', $event)"
-      @fullscreen-change="emit('fullscreen-change', $event)"
+      @fullscreen-change="onFullscreenChange"
       @viewport-change="emit('viewport-change', $event)"
     >
       <template #navigation="controls">
@@ -56,13 +71,13 @@ function setLayer(layers, key, checked) {
             <button type="button" aria-label="지도 확대" @click="controls.zoomIn">+</button>
           </div>
           <button type="button" @click="controls.fitAll">전체 보기</button>
-          <button type="button" :aria-pressed="controls.isFullscreen" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
+          <button ref="fullscreenButton" type="button" :aria-pressed="controls.isFullscreen" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
         </nav>
       </template>
       <template #workspace-overlays>
         <div class="unified-map__overlays">
           <div class="unified-map__tools">
-            <details class="unified-map__menu">
+            <details class="unified-map__menu" @toggle="closeOtherMenus">
               <summary>레이어 및 설정</summary>
               <div class="unified-map__menu-content">
                 <fieldset>
@@ -81,7 +96,7 @@ function setLayer(layers, key, checked) {
               </div>
             </details>
             <button type="button" @click="emit('add')">추가</button>
-            <details v-if="routes.length" class="unified-map__menu">
+            <details v-if="routes.length" class="unified-map__menu" @toggle="closeOtherMenus">
               <summary>경로 선택</summary>
               <div class="unified-map__menu-content unified-map__routes">
                 <button v-for="(route, index) in routes" :key="route.id ?? index" type="button" @click="emit('select-route', route)">{{ route.title || `경로 ${index + 1}` }}</button>
@@ -91,6 +106,8 @@ function setLayer(layers, key, checked) {
           <p v-if="loading" class="unified-map__message" role="status">지도를 불러오는 중입니다.</p>
           <p v-if="error" class="unified-map__message unified-map__message--error" role="alert">{{ error }}</p>
         </div>
+        <div id="unified-map-home-controls" class="unified-map__home-controls"><slot name="home-controls" /></div>
+        <div id="unified-map-home-dialog" />
       </template>
     </TravelMyMapClusterPanel>
   </section>
@@ -103,7 +120,7 @@ function setLayer(layers, key, checked) {
 .unified-map :deep(.travel-map--record-workspace > .travel-map__toolbar) { position: absolute !important; z-index: 1002; top: 8px !important; right: 8px !important; bottom: auto !important; left: auto !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; margin: 0; padding: 0 !important; border: 0 !important; background: transparent !important; transform: none !important; overflow: visible !important; }
 .unified-map :deep(.travel-map__stage), .unified-map :deep(.travel-map__canvas) { width: 100%; height: 100% !important; min-height: 0 !important; }
 .unified-map :deep(.travel-map__stage) { position: relative; padding: 0; }
-.unified-map__overlays { position: absolute; z-index: 1001; top: 8px; left: 8px; width: min(240px, calc(100% - 120px)); max-height: calc(100% - 16px); overflow: visible; pointer-events: none; }
+.unified-map__overlays { position: absolute; z-index: 500; top: 8px; left: 8px; width: min(240px, calc(100% - 132px)); max-height: calc(100% - 16px); overflow: visible; pointer-events: none; }
 .unified-map__tools { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px; }
 .unified-map__navigation { display: grid; gap: 4px; justify-items: stretch; }
 .unified-map__zoom { display: flex; align-items: center; justify-content: center; gap: 2px; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; }
@@ -111,10 +128,11 @@ function setLayer(layers, key, checked) {
 .unified-map button, .unified-map summary { padding: 8px 10px; }
 .unified-map__zoom button { min-width: 44px; font-size: 1.25rem; }
 .unified-map__tools > button, .unified-map__menu, .unified-map__message { pointer-events: auto; }
-.unified-map__menu { position: relative; }
+.unified-map__menu { position: static; }
 .unified-map summary { display: flex; align-items: center; list-style: none; }
 .unified-map summary::-webkit-details-marker { display: none; }
-.unified-map__menu-content { position: absolute; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: min(240px, calc(100vw - 24px)); max-height: min(60dvh, 400px); overflow: auto; overscroll-behavior: contain; padding: 10px; box-sizing: border-box; background: var(--panel-bg, #fff); color: var(--text, #17202a); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; box-shadow: 0 4px 16px #0003; }
+.unified-map__menu-content { position: absolute; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: 100%; max-height: min(60dvh, 400px); overflow: auto; overscroll-behavior: contain; padding: 10px; box-sizing: border-box; background: var(--panel-bg, #fff); color: var(--text, #17202a); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; box-shadow: 0 4px 16px #0003; }
+.unified-map__home-controls { position: absolute; z-index: 450; bottom: 8px; left: 8px; width: min(440px, calc(100% - 16px)); max-height: 40%; overflow: auto; overscroll-behavior: contain; pointer-events: none; }
 .unified-map fieldset { display: grid; margin: 0; padding: 0; border: 0; }
 .unified-map fieldset label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .unified-map input { width: 20px; height: 20px; }
@@ -124,5 +142,12 @@ function setLayer(layers, key, checked) {
 .unified-map__message--error { color: #b42318; }
 .unified-map :is(button, summary, input, select):focus-visible { outline: 3px solid #3182f6; outline-offset: 2px; }
 .unified-map button:disabled { cursor: wait; opacity: .65; }
-@media (max-width: 480px) { .unified-map__overlays { width: calc(100% - 120px); } .unified-map__navigation { font-size: .8rem; } }
+@media (max-width: 480px) { .unified-map__overlays { width: calc(100% - 132px); } .unified-map__navigation { font-size: .8rem; } }
+</style>
+
+<style>
+/* The app chrome sits outside the map's stacking context. Hide only while
+   this workspace owns fullscreen; it returns unchanged on exit. */
+.app-shell:has(.unified-map .travel-map--fullscreen) > .theme-switcher,
+.app-shell:has(.unified-map .travel-map--fullscreen) .pet-companion { display: none !important; }
 </style>

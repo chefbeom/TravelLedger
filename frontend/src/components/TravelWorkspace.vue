@@ -236,10 +236,11 @@ function openPhotoEditor(photo) {
 
   hubRecordFocusRequest.value = null
   if (String(photo.recordType || '').toUpperCase() === 'MEMORY') {
+    currentPlanId.value = String(photo.planId)
     hubPlaceFocusRequest.value = {
       type: 'memory',
       id: String(photo.recordId),
-      planId: String(photo.planId),
+      planId: currentPlanId.value,
       token: Date.now(),
     }
     openMemories(false)

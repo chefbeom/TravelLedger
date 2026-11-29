@@ -95,7 +95,7 @@ export function buildSharedTripMapLayers(response) {
       if (!coordinates) continue
       const id = unique('record', record.id)
       if (!id) continue
-      map.markers.push({ ...common, ...coordinates, id, sourceId: record.id, recordId: record.id,
+      map.markers.push({ ...common, ...coordinates, id, sourceId: record.id, sourceRecordId: record.id, recordId: id,
         title: record.title || record.placeName || '', placeName: record.placeName || '', memoryDate: record.date || '' })
     }
     for (const photo of Array.isArray(trip.photos) ? trip.photos : []) {
@@ -104,9 +104,12 @@ export function buildSharedTripMapLayers(response) {
       const mediaId = unique('photo', photo.id)
       if (!mediaId) continue
       const clusterId = sharedId(shareId, 'photo-cluster', photo.id)
-      const details = { ...common, ...coordinates, recordId: photo.recordId ?? null, sourceMediaId: photo.id }
+      const sourceRecordId = validId(photo.recordId) ? photo.recordId : null
+      const recordId = sourceRecordId == null ? null : sharedId(shareId, 'record', sourceRecordId)
+      const details = { ...common, ...coordinates, recordId, sourceRecordId, sourceMediaId: photo.id }
       map.photoPins.push({ ...details, mediaId, clusterId, photoUrl: photo.contentUrl })
-      map.photoClusters.push({ ...details, id: clusterId, sourceId: photo.id, representativeMediaId: mediaId,
+      map.photoClusters.push({ ...details, id: clusterId, sourceId: photo.id, representativeRecordId: recordId,
+        sourceRepresentativeRecordId: sourceRecordId, representativeMediaId: mediaId,
         representativePhotoUrl: photo.contentUrl, photoCount: 1, memoryCount: 1 })
     }
     for (const route of Array.isArray(trip.routes) ? trip.routes : []) {
@@ -128,7 +131,12 @@ export function buildHomeMapLayers(places, trips, visible, sharedResponse = null
     for (const type of Object.keys(map)) {
       const rows = Array.isArray(data?.[type]) ? data[type] : []
       const fields = type === 'photoPins' ? ['mediaId', 'clusterId'] : type === 'photoClusters' ? ['id', 'representativeMediaId'] : ['id']
-      map[type].push(...rows.filter(row => row && typeof row === 'object').map(row => tag(row, layer, fields)))
+      if (layer === 'myTrips') fields.push('recordId', 'representativeRecordId')
+      map[type].push(...rows.filter(row => row && typeof row === 'object').map(row => {
+        const tagged = tag(row, layer, fields)
+        if (layer === 'myTrips' && type === 'markers' && tagged.sourceRecordId == null) tagged.sourceRecordId = row.id
+        return tagged
+      }))
     }
   }
   if (visible.myPlaces) append(buildRecordMapData(places || {}), 'myPlaces')

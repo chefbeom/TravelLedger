@@ -16,6 +16,7 @@ const fitKey = ref(0), displayMode = ref('cluster'), addOpen = ref(false)
 const selectedMarkerId = ref(null), selectedPhotoId = ref(null), selectedClusterId = ref(null)
 const selection = ref(null), mapElement = ref(null), mapHeight = ref(360)
 const photoInput = ref(null)
+const mapFullscreen = ref(false)
 const viewport = ref(null)
 const selectedCollection = ref(''), selectedTrip = ref(''), selectedSharedTrip = ref('')
 defineExpose({ viewport })
@@ -51,7 +52,7 @@ function openSelection() {
   if (item.sourceLayer === 'independent') { editingRoute.value = item; routeError.value = ''; routeEditing.value = true; return }
   if (item.sourceLayer === 'sharedTrips') { emit('open-shares', { shareId: item.shareId }); return }
   const target = { kind, sourceLayer: item.sourceLayer, id: item.sourceId ?? item.sourceMediaId ?? null,
-    placeId: item.recordMapPlaceId ?? null, recordId: item.recordId ?? null,
+    placeId: item.recordMapPlaceId ?? null, recordId: item.sourceRecordId ?? item.sourceRepresentativeRecordId ?? item.recordId ?? null,
     mediaId: item.sourceMediaId ?? null, clusterId: item.sourceClusterId ?? null, planId: item.planId ?? null }
   emit(item.sourceLayer === 'myPlaces' ? 'open-places' : 'open-travel', target)
 }
@@ -197,33 +198,39 @@ onBeforeUnmount(() => { epoch++; sharedSequence++; viewportSequence++; clearTime
 
 <template>
   <section class="record-map-home" aria-label="통합 기록 지도">
-    <nav class="record-map-home__nav" aria-label="기록 관리">
+    <nav v-show="!mapFullscreen" class="record-map-home__nav" aria-label="기록 관리">
       <button type="button" @click="emit('open-places')">장소 관리</button>
       <button type="button" @click="emit('open-travel')">여행 관리</button>
       <button type="button" @click="emit('open-shares')">공유받은 여행<span v-if="pendingShares" class="record-share-badge" :aria-label="`승인 대기 ${pendingShares}건`">{{ pendingShares }}</span></button>
     </nav>
+    <Teleport defer to="#unified-map-home-controls" :disabled="!mapFullscreen">
     <div v-if="addOpen" class="record-map-home__add" aria-label="추가 메뉴">
       <button type="button" @click="addOpen = false; emit('add-place')">장소 추가</button>
       <button type="button" @click="photoInput?.click()">사진 추가</button>
       <input ref="photoInput" type="file" accept="image/*" multiple hidden @change="selectPhotos" />
       <button type="button" @click="addOpen = false; editingRoute = null; routeError = ''; routeEditing = true">경로 추가</button>
     </div>
+    </Teleport>
     <p v-if="preferences.sharedTrips && sharedLimited" role="status">공유 여행이 많거나 경로가 길어 일부만 표시됩니다. 전체 내용은 공유받은 여행에서 확인하세요.</p>
     <div v-if="preferences.myPlaces && (places?.placesLimited || places?.visitsLimited)" role="status">
       <p v-if="places.placesLimited || viewportLimited">현재 지도 범위에 표시할 장소 또는 방문 기록이 많아 일부만 표시됩니다. 확대하거나 장소 상세에서 확인하세요.</p>
     </div>
-    <div v-if="selection" class="record-map-home__selection" role="region" aria-label="선택한 지도 항목">
+    <Teleport defer to="#unified-map-home-controls" :disabled="!mapFullscreen">
+    <div v-if="selection" class="record-map-home__selection" data-map-selection-controls role="region" aria-label="선택한 지도 항목">
       <span>{{ selection.item.title || selection.item.placeName || '선택한 기록' }}</span>
       <button type="button" @click="openSelection">상세 보기 및 관리</button>
       <button v-if="selection.item.sourceLayer === 'independent'" type="button" :disabled="routeSaving" @click="deleteRoute">경로 삭제</button>
       <button type="button" @click="clearSelection">닫기</button>
     </div>
+    </Teleport>
+    <Teleport defer to="#unified-map-home-dialog" :disabled="!mapFullscreen">
     <div v-if="routeEditing" class="travel-modal" role="dialog" aria-modal="true" aria-label="지도 경로 편집">
       <section class="travel-modal__dialog record-map-home__editor">
         <p v-if="routeError" class="feedback feedback--error" role="alert">{{ routeError }}</p>
         <RecordMapRouteEditor :initial-route="editingRoute" :saving="routeSaving" @dirty-change="routeDirty = $event" @save="saveRoute" @cancel="routeEditing = false; routeDirty = false; editingRoute = null" />
       </section>
     </div>
+    </Teleport>
     <div v-if="currentUser && validUser(currentUser)" ref="mapElement" class="record-map-home__map" :style="{ height: `${mapHeight}px` }">
       <UnifiedRecordMapCanvas v-bind="data" :layers="canvasLayers" :loading="loading" :error="errorText"
         :saving-defaults="saving" :display-mode="displayMode" :fit-request-key="fitKey"
@@ -232,6 +239,7 @@ onBeforeUnmount(() => { epoch++; sharedSequence++; viewportSequence++; clearTime
         @update:display-mode="preferenceRevision++; displayMode = $event" @clear-selection="clearSelection"
         @select-marker="selectItem('marker', $event)" @select-photo-pin="selectItem('photo', $event)"
         @select-cluster="selectItem('cluster', $event)" @select-route="selectItem('route', $event)"
+        @fullscreen-change="mapFullscreen = $event"
         @viewport-change="viewport = normalizeHomeViewport($event)">
         <template #filters>
           <label v-if="preferences.myPlaces">장소 모음<select v-model="selectedCollection" @change="preferenceRevision++; clearSelection()"><option value="">모든 모음</option><option v-for="item in places?.collections || []" :key="item.id" :value="String(item.id)">{{ item.name }}</option></select></label>
@@ -247,6 +255,7 @@ onBeforeUnmount(() => { epoch++; sharedSequence++; viewportSequence++; clearTime
 .record-map-home { width: 100%; min-width: 0; }
 .record-map-home__nav, .record-map-home__add, .record-map-home__selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .record-map-home__nav, .record-map-home__add, .record-map-home__selection { position: relative; z-index: 1101; }
+.record-map-home__add, .record-map-home__selection { pointer-events: auto; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; padding: 8px; }
 .record-map-home__nav button, .record-map-home__add button, .record-map-home__selection button { min-height: 44px; padding: 8px 12px; }
 .record-map-home__map { width: 100%; min-width: 0; }
 .record-map-home__editor { width: min(96vw, 75rem); max-height: 94dvh; overflow: auto; }

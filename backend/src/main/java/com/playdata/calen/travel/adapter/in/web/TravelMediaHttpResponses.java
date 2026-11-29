@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class TravelMediaHttpResponses {
+    private static final CacheControl MEDIA_CACHE_CONTROL = CacheControl.noStore().cachePrivate();
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger("com.playdata.calen.travel.web.TravelController");
     private final TravelMediaStorageService travelMediaStorageService;
 
@@ -31,7 +32,7 @@ public class TravelMediaHttpResponses {
                         .contentType(MediaType.parseMediaType(resolveThumbnailContentType(download.contentType())))
                         .contentLength(thumbnailBytes.length)
                         .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                        .header("Cache-Control", "public, max-age=86400")
+                        .cacheControl(MEDIA_CACHE_CONTROL)
                         .header("X-Content-Type-Options", "nosniff")
                         .body(new ByteArrayResource(thumbnailBytes));
             }
@@ -40,6 +41,7 @@ public class TravelMediaHttpResponses {
 
         Resource originalResource = travelMediaStorageService.loadAsResource(download.storagePath());
         return ResponseEntity.ok()
+                .cacheControl(MEDIA_CACHE_CONTROL)
                 .contentType(MediaType.parseMediaType(download.contentType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header("X-Content-Type-Options", "nosniff")

@@ -907,7 +907,9 @@ function renderRoutes() {
     })
 
     if (route.title) {
-      polyline.bindTooltip(route.title)
+      const label = document.createElement('span')
+      label.textContent = route.title
+      polyline.bindTooltip(label)
     }
 
     polyline.addTo(routeLayer)

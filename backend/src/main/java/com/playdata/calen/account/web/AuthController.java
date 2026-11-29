@@ -151,7 +151,6 @@ public class AuthController {
                         "로그인 성공", current);
                 signInStarted[0] = true;
                 signIn(authenticatedPrincipal(current), request.rememberDevice(), httpRequest, httpResponse);
-                secondaryPinSessionSupport.storeVerifiedSecondaryPin(httpRequest, normalizedSecondaryPin);
                 return appUserService.toResponse(current);
             });
             // Redis-backed rate-limit cleanup need not hold the account's DB lock.
@@ -441,7 +440,6 @@ public class AuthController {
                         httpRequest.getHeader("User-Agent"), LoginAuditStatus.SUCCESS, "카카오 가입 후 로그인 성공", current);
                 signInStarted[0] = true;
                 signIn(authenticatedPrincipal(current), request.rememberDevice(), httpRequest, httpResponse);
-                secondaryPinSessionSupport.storeVerifiedSecondaryPin(httpRequest, request.secondaryPin().trim());
                 return appUserService.toResponse(current);
             });
         } catch (RuntimeException exception) {
@@ -504,11 +502,9 @@ public class AuthController {
     @PostMapping("/profile/verify-secondary-pin")
     public ResponseEntity<Void> verifyProfileSecondaryPin(
             @Valid @RequestBody ProfileSecondaryPinVerifyRequest request,
-            Authentication authentication,
-            HttpServletRequest httpRequest
+            Authentication authentication
     ) {
         appUserService.verifySecondaryPin(requireAuthenticatedUserId(authentication), request.secondaryPin());
-        secondaryPinSessionSupport.storeVerifiedSecondaryPin(httpRequest, request.secondaryPin().trim());
         return ResponseEntity.noContent().build();
     }
 
@@ -518,12 +514,14 @@ public class AuthController {
             Authentication authentication,
             HttpServletRequest httpRequest
     ) {
-        String verifiedSecondaryPin = appUserService.verifyPrivacyAccess(
-                requireAuthenticatedUserId(authentication),
+        long userId = requireAuthenticatedUserId(authentication);
+        secondaryPinSessionSupport.clearPrivacyVerification(httpRequest);
+        appUserService.verifyPrivacyAccess(
+                userId,
                 request.password(),
                 request.secondaryPin()
         );
-        secondaryPinSessionSupport.storeVerifiedSecondaryPin(httpRequest, verifiedSecondaryPin);
+        secondaryPinSessionSupport.markPrivacyVerified(httpRequest, userId);
         return ResponseEntity.noContent().build();
     }
 
@@ -539,6 +537,7 @@ public class AuthController {
                 request.secondaryPin(),
                 request.newPassword()
         );
+        secondaryPinSessionSupport.clearPrivacyVerification(httpRequest);
         revokeRememberMeTokens(authentication, httpRequest, httpResponse);
         return ResponseEntity.noContent().build();
     }
@@ -550,12 +549,12 @@ public class AuthController {
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ) {
-        String updatedSecondaryPin = appUserService.updateSecondaryPin(
+        appUserService.updateSecondaryPin(
                 requireAuthenticatedUserId(authentication),
                 request.secondaryPin(),
                 request.newSecondaryPin()
         );
-        secondaryPinSessionSupport.storeVerifiedSecondaryPin(httpRequest, updatedSecondaryPin);
+        secondaryPinSessionSupport.clearPrivacyVerification(httpRequest);
         revokeRememberMeTokens(authentication, httpRequest, httpResponse);
         return ResponseEntity.noContent().build();
     }
@@ -622,10 +621,7 @@ public class AuthController {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            return forwardedFor.split(",")[0].trim();
-        }
+        // The ingress replaces forwarding headers; Spring resolves the address once.
         return request.getRemoteAddr();
     }
 
@@ -636,6 +632,7 @@ public class AuthController {
             HttpServletResponse httpResponse
     ) {
         if (httpRequest.getSession(false) != null) {
+            secondaryPinSessionSupport.clearPrivacyVerification(httpRequest);
             httpRequest.changeSessionId();
         }
 

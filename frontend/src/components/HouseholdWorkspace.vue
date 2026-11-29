@@ -1028,6 +1028,8 @@ const trashPageInfo = computed(() => trashPageState.value)
 const isEditingEntry = computed(() => editingEntryId.value !== null)
 const dataActionMenuRef = ref(null)
 const dataActionMenuOpen = ref(false)
+const csvExportPin = ref('')
+watch(dataActionMenuOpen, open => { if (!open) csvExportPin.value = '' })
 const ledgerChangeHistoryPageLabel = computed(() => Math.max(ledgerChangeHistory.totalPages || 0, 1))
 
 function normalizeTitleSuggestionText(value) {
@@ -5055,6 +5057,9 @@ async function handleImported(result) {
 }
 
 async function exportEntriesToCsv() {
+  const secondaryPin = csvExportPin.value
+  if (isSubmitting.value || !/^[0-9]{8}$/.test(secondaryPin)) return
+  csvExportPin.value = ''
   isSubmitting.value = true
   activeSubmit.value = 'export-csv'
   dataActionMenuOpen.value = false
@@ -5063,7 +5068,7 @@ async function exportEntriesToCsv() {
     if (!csvExportRange.value.isAll && (!csvExportRange.value.from || !csvExportRange.value.to)) {
       throw new Error('CSV 조회 범위를 먼저 확인해 주세요.')
     }
-    await downloadLedgerCsv(csvExportRange.value.from, csvExportRange.value.to)
+    await downloadLedgerCsv(csvExportRange.value.from, csvExportRange.value.to, secondaryPin)
     setFeedback(`현재 로그인에 사용하는 2차 비밀번호로 보호한 CSV 압축 파일을 생성했습니다. (${csvExportLabel.value})`)
   } catch (error) {
     setFeedback('', error.message)
@@ -5810,7 +5815,11 @@ async function activatePayment(paymentId) {
               <span class="field__label">종료일</span>
               <input v-model="csvExportControls.customTo" type="date" />
             </label>
-            <button class="button button--secondary household-data-actions__menu-button" :disabled="isSubmitting" @click="exportEntriesToCsv">
+            <label class="field">
+              <span class="field__label">내보내기용 2차 비밀번호</span>
+              <input v-model="csvExportPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="숫자 8자리" @keydown.enter.prevent="exportEntriesToCsv" />
+            </label>
+            <button class="button button--secondary household-data-actions__menu-button" :disabled="isSubmitting || !/^[0-9]{8}$/.test(csvExportPin)" @click="exportEntriesToCsv">
               {{ isSubmitting && activeSubmit === 'export-csv' ? 'CSV 내보내는 중...' : `CSV 내보내기 (${csvExportLabel})` }}
             </button>
             <small>취소·되돌린 기록과 금액 0원 기록은 CSV에서 제외됩니다. 환불은 수입으로 내보내며 원거래 연결은 CSV에 포함되지 않습니다.</small>

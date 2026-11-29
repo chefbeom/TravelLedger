@@ -206,7 +206,7 @@ public class AppUserService {
     }
 
     @Transactional
-    public String verifyPrivacyAccess(Long userId, String passwordRaw, String secondaryPinRaw) {
+    public void verifyPrivacyAccess(Long userId, String passwordRaw, String secondaryPinRaw) {
         AppUser user = lockCurrentActiveUser(userId);
         String password = passwordRaw != null ? passwordRaw.trim() : "";
         if (user.getPasswordHash() == null && !socialAccounts.existsByUserIdAndProvider(userId, SocialLoginProvider.KAKAO)) {
@@ -218,9 +218,7 @@ public class AppUserService {
             throw new BadRequestException("현재 비밀번호가 일치하지 않습니다.");
         }
 
-        String secondaryPin = normalizeSecondaryPin(secondaryPinRaw);
-        ensureSecondaryPinMatches(user, secondaryPin);
-        return secondaryPin;
+        ensureSecondaryPinMatches(user, secondaryPinRaw);
     }
 
     @Transactional

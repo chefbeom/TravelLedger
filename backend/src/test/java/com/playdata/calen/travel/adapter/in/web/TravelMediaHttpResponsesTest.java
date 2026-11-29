@@ -34,7 +34,7 @@ class TravelMediaHttpResponsesTest {
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.parseMediaType(thumbnailType));
         assertThat(response.getHeaders().getContentLength()).isEqualTo(bytes.length);
-        assertThat(response.getHeaders().getCacheControl()).isEqualTo("public, max-age=86400");
+        assertThat(response.getHeaders().getCacheControl()).contains("private", "no-store").doesNotContain("public");
         assertThat(response.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(response.getHeaders().getContentDisposition().getFilename()).isEqualTo(download.fileName());
         assertThat(response.getHeaders().getContentDisposition().getType()).isEqualTo(originalType.equals("application/pdf") ? "attachment" : "inline");
@@ -43,7 +43,7 @@ class TravelMediaHttpResponsesTest {
         verify(storage, never()).loadAsResource(any());
     }
 
-    @Test void originalPdfIsAnAttachmentWithUtf8NameAndNoNewCacheHeader() {
+    @Test void originalPdfIsAnAttachmentWithUtf8NameAndIsNotCached() {
         var resource = new ByteArrayResource("synthetic pdf".getBytes(StandardCharsets.UTF_8));
         when(storage.loadAsResource("test-only/pdf")).thenReturn(resource);
         var response = responses.render(new Download("test-only/pdf", "application/pdf", "영수증.pdf"), false, null);
@@ -51,7 +51,7 @@ class TravelMediaHttpResponsesTest {
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PDF);
         assertThat(response.getHeaders().getContentDisposition().isAttachment()).isTrue();
         assertThat(response.getHeaders().getContentDisposition().getFilename()).isEqualTo("영수증.pdf");
-        assertThat(response.getHeaders().getCacheControl()).isNull();
+        assertThat(response.getHeaders().getCacheControl()).contains("private", "no-store");
         verify(storage, never()).loadThumbnail(any(), any(), any());
     }
 
@@ -66,7 +66,7 @@ class TravelMediaHttpResponsesTest {
         var generic = responses.render(download, true, null);
         assertThat(generic.getBody()).isSameAs(original);
         assertThat(generic.getHeaders().getContentDisposition().getFilename()).isEqualTo("media");
-        assertThat(generic.getHeaders().getCacheControl()).isNull();
+        assertThat(generic.getHeaders().getCacheControl()).contains("private", "no-store");
         clearInvocations(storage);
 
         var preview = responses.thumbnailOnly(download, null);

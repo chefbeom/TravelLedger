@@ -2,7 +2,6 @@ package com.playdata.calen.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -12,9 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.playdata.calen.account.domain.AppUser;
-import com.playdata.calen.account.domain.AppUserRole;
 import com.playdata.calen.account.repository.AppUserRepository;
-import com.playdata.calen.account.security.AppUserPrincipal;
 import com.playdata.calen.travel.domain.TravelShareGroup;
 import com.playdata.calen.travel.domain.TravelShareGroupMember;
 import com.playdata.calen.travel.domain.TravelPlan;
@@ -247,7 +244,7 @@ class PrivacyControllerIntegrationTest {
     }
 
     @Test
-    void aiAnalysisHistoryDeletionRequiresAuthenticationAndCsrf() throws Exception {
+    void aiAnalysisHistoryDeletionRequiresAuthenticationCsrfAndPrivacyVerification() throws Exception {
         MockHttpSession session = login("hana", "test1234", "12345678");
 
         mockMvc.perform(delete("/api/privacy/ai-analysis-history").with(csrf()))
@@ -256,6 +253,14 @@ class PrivacyControllerIntegrationTest {
         mockMvc.perform(delete("/api/privacy/ai-analysis-history").session(session))
                 .andExpect(status().isForbidden());
 
+        mockMvc.perform(post("/api/auth/profile/verify-secondary-pin").session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("secondaryPin", "12345678"))))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/privacy/ai-analysis-history").session(session).with(csrf()))
+                .andExpect(status().isForbidden());
+
+        verifyPrivacy(session);
         mockMvc.perform(delete("/api/privacy/ai-analysis-history")
                         .session(session)
                         .with(csrf()))
@@ -277,6 +282,7 @@ class PrivacyControllerIntegrationTest {
         mockMvc.perform(delete("/api/privacy/public-download-links").session(session))
                 .andExpect(status().isForbidden());
 
+        verifyPrivacy(session);
         mockMvc.perform(delete("/api/privacy/public-download-links")
                         .session(session)
                         .with(csrf()))
@@ -298,6 +304,7 @@ class PrivacyControllerIntegrationTest {
         mockMvc.perform(delete("/api/privacy/travel-public-media-shares").session(session))
                 .andExpect(status().isForbidden());
 
+        verifyPrivacy(session);
         mockMvc.perform(delete("/api/privacy/travel-public-media-shares")
                         .session(session)
                         .with(csrf()))
@@ -319,6 +326,7 @@ class PrivacyControllerIntegrationTest {
         mockMvc.perform(delete("/api/privacy/photo-location-metadata").session(session))
                 .andExpect(status().isForbidden());
 
+        verifyPrivacy(session);
         mockMvc.perform(delete("/api/privacy/photo-location-metadata")
                         .session(session)
                         .with(csrf()))
@@ -340,6 +348,7 @@ class PrivacyControllerIntegrationTest {
         mockMvc.perform(post("/api/privacy/cleanup").session(session))
                 .andExpect(status().isForbidden());
 
+        verifyPrivacy(session);
         mockMvc.perform(post("/api/privacy/cleanup")
                         .session(session)
                         .with(csrf()))
@@ -352,9 +361,8 @@ class PrivacyControllerIntegrationTest {
     }
 
     @Test
-    void dataExportRequiresAuthenticationCsrfAndVerifiedSecondaryPin() throws Exception {
+    void dataExportRequiresAuthenticationCsrfAndFreshSecondaryPin() throws Exception {
         MockHttpSession session = login("hana", "test1234", "12345678");
-        AppUserPrincipal hanaPrincipal = new AppUserPrincipal(2L, "hana", "hana", "password", AppUserRole.USER, true);
         String payload = objectMapper.writeValueAsString(Map.of(
                 "from", "2026-06-01",
                 "to", "2026-06-30"
@@ -373,7 +381,7 @@ class PrivacyControllerIntegrationTest {
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/api/privacy/data-export")
-                        .with(user(hanaPrincipal))
+                        .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
@@ -383,10 +391,19 @@ class PrivacyControllerIntegrationTest {
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(payload))
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "from", "2026-06-01", "to", "2026-06-30", "secondaryPin", "12345678"))))
                 .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, org.hamcrest.Matchers.containsString("travelledger-user-data")))
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE, org.hamcrest.Matchers.containsString("application/zip")));
+    }
+
+    private void verifyPrivacy(MockHttpSession session) throws Exception {
+        mockMvc.perform(post("/api/auth/profile/verify-privacy-access").session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("password", "test1234", "secondaryPin", "12345678"))))
+                .andExpect(status().isNoContent());
     }
 
     private MockHttpSession login(String loginId, String password, String secondaryPin) throws Exception {

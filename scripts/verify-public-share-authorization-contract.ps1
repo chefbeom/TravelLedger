@@ -51,6 +51,8 @@ $exhibitProjectionTest = Read-RequiredFile 'backend/src/test/java/com/playdata/c
 $exhibitLegacyOracle = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/travel/adapter/support/TravelPlanDetailLegacyOracle.java'
 $travelSharing = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/application/service/ManageTravelSharingService.java'
 $travelSharingStore = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/adapter/out/persistence/JpaTravelSharingAdapter.java'
+$travelPlanShareRepo = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/repository/TravelPlanShareRepository.java'
+$travelShareGroupRepo = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/repository/TravelShareGroupRepository.java'
 $travelSharingPolicy = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/domain/policy/TravelSharingPolicy.java'
 $travelSharingTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/travel/TravelSharingRefactoringIntegrationTest.java'
 $travelIntegrationTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/travel/TravelPlanUserScopeIntegrationTest.java'
@@ -135,9 +137,12 @@ Assert-ContainsAll 'DriveDownloadLinkServiceTest' $downloadLinkTest @(
 
 Assert-ContainsAll 'DriveDownloadLinkAccessLogServiceTest' $accessLogTest @(
     'recordStoresTokenFingerprintWithoutRawToken',
-    'recordDirectShareAccessUsesSyntheticFingerprintAndScopedStatus',
+    'recordDirectShareAccessDoesNotStoreRecipientOrClientIdentifiers',
     'doesNotContain(rawToken)',
-    'shared_permission_denied'
+    'shared_permission_denied',
+    'ANONYMOUS_DIRECT_SHARE_FINGERPRINT',
+    'getClientAddress()).isNull()',
+    'getUserAgent()).isNull()'
 )
 
 Assert-ContainsAll 'DriveShareService' $driveShareService @(
@@ -254,10 +259,22 @@ Assert-ContainsAll 'Travel sharing management scope and transaction boundary' $t
     'implements TravelSharingStore',
     '@Transactional(propagation = Propagation.MANDATORY)',
     'findByIdAndOwnerId(id, owner)',
-    'findByIdAndPlanIdAndSharedById(id, plan, owner)',
+    'findOwnedForUpdate(id, plan, owner)',
     'findAllByOwnerIdOrderByUpdatedAtDescIdDesc(owner)',
-    'findByOwnerIdAndNameIgnoreCase(owner, name)',
+    'findOwnedByNameForUpdate(owner, name)',
     'members.flush()'
+)
+
+Assert-ContainsAll 'Travel sharing owner-scoped repository queries' $travelPlanShareRepo @(
+    'share.id = :id and share.plan.id = :plan and share.sharedBy.id = :owner',
+    'findOwnedForUpdate(',
+    '@Lock(LockModeType.PESSIMISTIC_WRITE)'
+)
+
+Assert-ContainsAll 'Travel group owner-scoped repository queries' $travelShareGroupRepo @(
+    'g.owner.id = :ownerId and lower(g.name) = lower(:name)',
+    'findOwnedByNameForUpdate(',
+    '@Lock(LockModeType.PESSIMISTIC_WRITE)'
 )
 
 Assert-ContainsAll 'Travel sharing management workflow' $travelSharing @(

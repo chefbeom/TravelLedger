@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import javax.crypto.Cipher;
@@ -18,7 +20,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class SecondaryPinSessionSupport {
 
-    public static final String VERIFIED_SECONDARY_PIN_KEY = "VERIFIED_SECONDARY_PIN";
+    static final String PRIVACY_PROOF_KEY = "CALEN_PRIVACY_STEP_UP_V1";
+    private static final String LEGACY_PIN_KEY = "VERIFIED_SECONDARY_PIN";
+    private static final Duration PRIVACY_PROOF_TTL = Duration.ofMinutes(5);
     private static final String CIPHER_ALGORITHM = "AES/GCM/NoPadding";
     private static final int GCM_TAG_LENGTH = 128;
     private static final int IV_LENGTH = 12;
@@ -32,27 +36,35 @@ public class SecondaryPinSessionSupport {
         this.secretKey = new SecretKeySpec(deriveKey(SecuritySecretSupport.resolve(sealKey, "secondary-pin-session")), "AES");
     }
 
-    public void storeVerifiedSecondaryPin(HttpServletRequest request, String secondaryPin) {
+    public void markPrivacyVerified(HttpServletRequest request, long userId) {
         HttpSession session = request.getSession(true);
-        session.setAttribute(VERIFIED_SECONDARY_PIN_KEY, encrypt(secondaryPin));
+        removeLegacyPin(session);
+        session.setAttribute(PRIVACY_PROOF_KEY, userId + ":" + Instant.now().plus(PRIVACY_PROOF_TTL).toEpochMilli());
     }
 
-    public String getVerifiedSecondaryPin(HttpServletRequest request) {
+    public boolean isPrivacyVerified(HttpServletRequest request, long userId) {
         HttpSession session = request.getSession(false);
-        if (session == null) {
-            return null;
+        if (session == null) return false;
+        String prefix = userId + ":";
+        if (!(session.getAttribute(PRIVACY_PROOF_KEY) instanceof String proof) || !proof.startsWith(prefix)) return false;
+        try {
+            return Long.parseLong(proof.substring(prefix.length())) > Instant.now().toEpochMilli();
+        } catch (NumberFormatException invalid) {
+            return false;
         }
-        Object value = session.getAttribute(VERIFIED_SECONDARY_PIN_KEY);
-        if (!(value instanceof String text) || text.isBlank()) {
-            return null;
-        }
-        return decrypt(text);
     }
 
-    public void clearVerifiedSecondaryPin(HttpServletRequest request) {
+    public void clearPrivacyVerification(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         if (session != null) {
-            session.removeAttribute(VERIFIED_SECONDARY_PIN_KEY);
+            session.removeAttribute(PRIVACY_PROOF_KEY);
+            removeLegacyPin(session);
+        }
+    }
+
+    static void removeLegacyPin(HttpSession session) {
+        if (session != null && session.getAttribute(LEGACY_PIN_KEY) != null) {
+            session.removeAttribute(LEGACY_PIN_KEY);
         }
     }
 

@@ -591,7 +591,12 @@ async function runPrivacyAction(action) {
     privacy.lastResult = await action.run()
     privacy.successMessage = `${action.resultLabel} 작업이 완료되었습니다.`
   } catch (error) {
-    privacy.errorMessage = error.message
+    if (error.status === 403) {
+      resetPrivacyAccess()
+      privacy.errorMessage = '개인정보 관리 작업을 계속하려면 본인 확인을 다시 해 주세요.'
+    } else {
+      privacy.errorMessage = error.message
+    }
   } finally {
     privacy.busyAction = ''
   }
@@ -613,10 +618,10 @@ async function handlePrivacyExport() {
     }
 
     privacy.exporting = true
-    await verifyProfileSecondaryPin(privacy.secondaryPin)
     await downloadPrivacyDataExport({
       from: privacy.exportFrom || undefined,
       to: privacy.exportTo || undefined,
+      secondaryPin: privacy.secondaryPin.trim(),
     })
     privacy.successMessage = '암호화된 데이터 압축 파일 다운로드를 시작했습니다.'
     privacy.exportGateVisible = false
@@ -625,6 +630,7 @@ async function handlePrivacyExport() {
     privacy.errorMessage = error.message
   } finally {
     privacy.exporting = false
+    privacy.secondaryPin = ''
   }
 }
 

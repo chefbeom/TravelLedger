@@ -30,6 +30,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.rememberme.PersistentTokenBasedRememberMeServices;
 import org.springframework.beans.factory.ObjectProvider;
@@ -98,7 +99,7 @@ public class PrivacyController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             HttpServletRequest httpRequest
     ) {
-        requireVerifiedSecondaryPin(httpRequest);
+        requirePrivacyVerification(httpRequest, currentUser.userId());
         return privacyManagementService.deleteAiAnalysisHistories(currentUser.userId());
     }
 
@@ -107,7 +108,7 @@ public class PrivacyController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             HttpServletRequest httpRequest
     ) {
-        requireVerifiedSecondaryPin(httpRequest);
+        requirePrivacyVerification(httpRequest, currentUser.userId());
         return privacyManagementService.revokePublicDownloadLinks(currentUser.userId());
     }
 
@@ -116,7 +117,7 @@ public class PrivacyController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             HttpServletRequest httpRequest
     ) {
-        requireVerifiedSecondaryPin(httpRequest);
+        requirePrivacyVerification(httpRequest, currentUser.userId());
         return privacyManagementService.revokeTravelPublicMediaShares(currentUser.userId());
     }
 
@@ -125,7 +126,7 @@ public class PrivacyController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             HttpServletRequest httpRequest
     ) {
-        requireVerifiedSecondaryPin(httpRequest);
+        requirePrivacyVerification(httpRequest, currentUser.userId());
         return privacyManagementService.removePhotoLocationMetadata(currentUser.userId());
     }
 
@@ -134,32 +135,29 @@ public class PrivacyController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             HttpServletRequest httpRequest
     ) {
-        requireVerifiedSecondaryPin(httpRequest);
+        requirePrivacyVerification(httpRequest, currentUser.userId());
         return privacyManagementService.cleanupSensitiveData(currentUser.userId());
     }
 
-    private String requireVerifiedSecondaryPin(HttpServletRequest httpRequest) {
-        String verifiedSecondaryPin = secondaryPinSessionSupport.getVerifiedSecondaryPin(httpRequest);
-        if (verifiedSecondaryPin == null || verifiedSecondaryPin.isBlank()) {
-            throw new BadRequestException("개인정보 관리 작업을 실행하려면 본인 확인을 다시 해 주세요.");
+    private void requirePrivacyVerification(HttpServletRequest httpRequest, long userId) {
+        if (!secondaryPinSessionSupport.isPrivacyVerified(httpRequest, userId)) {
+            throw new AccessDeniedException("개인정보 관리 작업을 실행하려면 본인 확인을 다시 해 주세요.");
         }
-        return verifiedSecondaryPin;
     }
     @PostMapping("/data-export")
     public ResponseEntity<ByteArrayResource> exportUserDataArchive(
             @AuthenticationPrincipal AppUserPrincipal currentUser,
-            @Valid @RequestBody DataPortabilityExportRequest request,
-            HttpServletRequest httpRequest
+            @Valid @RequestBody DataPortabilityExportRequest request
     ) {
-        String verifiedSecondaryPin = requireVerifiedSecondaryPin(httpRequest);
         DataPortabilityExportService.UserDataArchive archive = dataPortabilityExportService.exportUserDataArchive(
                 currentUser.userId(),
                 request.from(),
                 request.to(),
-                verifiedSecondaryPin
+                request.secondaryPin()
         );
         String encodedFileName = URLEncoder.encode(archive.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedFileName)
                 .contentType(MediaType.parseMediaType(archive.contentType()))
                 .contentLength(archive.content().length)

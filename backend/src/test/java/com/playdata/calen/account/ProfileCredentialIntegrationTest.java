@@ -9,7 +9,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.playdata.calen.account.security.SecondaryPinSessionSupport;
 import com.playdata.calen.account.domain.AppUser;
 import com.playdata.calen.account.repository.AppUserRepository;
 import com.playdata.calen.account.service.AppUserService;
@@ -174,12 +173,13 @@ class ProfileCredentialIntegrationTest {
     }
 
     @Test
-    void loginStoresProtectedSecondaryPinInsteadOfRawValue() throws Exception {
+    void loginDoesNotStorePinAndExistingSessionsDropTheirLegacyPin() throws Exception {
         MockHttpSession session = login("hana", "test1234", "12345678");
 
-        Object storedValue = session.getAttribute(SecondaryPinSessionSupport.VERIFIED_SECONDARY_PIN_KEY);
-        assertThat(storedValue).isInstanceOf(String.class);
-        assertThat(storedValue).isNotEqualTo("12345678");
+        assertThat(session.getAttribute("VERIFIED_SECONDARY_PIN")).isNull();
+        session.setAttribute("VERIFIED_SECONDARY_PIN", "legacy-session-fixture");
+        mockMvc.perform(get("/api/auth/me").session(session)).andExpect(status().isOk());
+        assertThat(session.getAttribute("VERIFIED_SECONDARY_PIN")).isNull();
     }
 
     @Test

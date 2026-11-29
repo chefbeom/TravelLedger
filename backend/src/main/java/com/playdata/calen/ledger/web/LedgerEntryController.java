@@ -1,8 +1,6 @@
 package com.playdata.calen.ledger.web;
 
 import com.playdata.calen.account.security.AppUserPrincipal;
-import com.playdata.calen.account.security.SecondaryPinSessionSupport;
-import com.playdata.calen.common.exception.BadRequestException;
 import com.playdata.calen.ledger.dto.LedgerCsvExportRequest;
 import com.playdata.calen.ledger.dto.LedgerEntryBulkUpdateRequest;
 import com.playdata.calen.ledger.dto.LedgerEntryBulkUpdateResponse;
@@ -29,7 +27,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -53,7 +50,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class LedgerEntryController {
 
     private final LedgerEntryService ledgerEntryService;
-    private final SecondaryPinSessionSupport secondaryPinSessionSupport;
     private final LedgerAdjustmentService ledgerAdjustmentService;
 
     @GetMapping
@@ -167,21 +163,17 @@ public class LedgerEntryController {
     @PostMapping("/export/csv")
     public ResponseEntity<ByteArrayResource> exportEntriesCsv(
             @AuthenticationPrincipal AppUserPrincipal currentUser,
-            @Valid @RequestBody LedgerCsvExportRequest request,
-            HttpServletRequest httpRequest
+            @Valid @RequestBody LedgerCsvExportRequest request
     ) {
-        String verifiedSecondaryPin = secondaryPinSessionSupport.getVerifiedSecondaryPin(httpRequest);
-        if (verifiedSecondaryPin == null || verifiedSecondaryPin.isBlank()) {
-            throw new BadRequestException("CSV를 저장하려면 2차 비밀번호가 검증된 로그인 세션이 필요합니다. 다시 로그인해 주세요.");
-        }
         LedgerEntryService.LedgerProtectedExport export = ledgerEntryService.exportEntriesCsvProtected(
                 currentUser.userId(),
                 request.from(),
                 request.to(),
-                verifiedSecondaryPin
+                request.secondaryPin()
         );
         String encodedFileName = URLEncoder.encode(export.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedFileName)
                 .contentType(MediaType.parseMediaType(export.contentType()))
                 .contentLength(export.content().length)

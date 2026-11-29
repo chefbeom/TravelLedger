@@ -51,6 +51,7 @@ public class ActiveAccountFilter extends OncePerRequestFilter {
             mapper.writeValue(response.getWriter(), Map.of("status", 401, "message", "로그인이 필요합니다."));
             return;
         }
+        SecondaryPinSessionSupport.removeLegacyPin(request.getSession(false));
         chain.doFilter(request, response);
     }
 }

@@ -69,6 +69,43 @@ async function mountMap(page, kind = 'panel', day = false) {
 
 const markerSelector = '.leaflet-marker-pane .leaflet-marker-icon'
 
+for (const name of ['TravelMapPanel', 'TravelMyMapClusterPanel']) {
+  test(`${name} renders saved route titles as text`, async ({ page }) => {
+    const fixture = await mockMap(page)
+    const title = '경로 <b>제목</b>'
+    const point = await page.evaluate(async ({ name, title }) => {
+      const { createApp } = await import('/node_modules/.vite/deps/vue.js')
+      const componentUrl = `/src/components/${name}.vue`
+      const source = await (await fetch(componentUrl)).text()
+      const leafletUrl = source.match(/"(\/node_modules\/\.vite\/deps\/leaflet\.js[^"\s]*)"/)[1]
+      const { default: L } = await import(leafletUrl)
+      const { default: Component } = await import(componentUrl)
+      let map
+      L.Map.addInitHook(function () { map = this })
+      document.querySelector('#app').style.display = 'none'
+      const host = document.createElement('div')
+      host.className = 'app-shell'
+      document.body.appendChild(host)
+      const latitude = 37.5547, longitude = 126.9706
+      const route = { id: 1, title, points: [
+        { latitude, longitude: longitude - .012 }, { latitude, longitude: longitude + .012 },
+      ] }
+      createApp(Component, { routes: [route] }).mount(host)
+      await new Promise(resolve => map.whenReady(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const container = map.getContainer()
+      container.scrollIntoView({ block: 'center' })
+      const bounds = container.getBoundingClientRect()
+      const center = map.latLngToContainerPoint([latitude, longitude])
+      return { x: bounds.left + center.x, y: bounds.top + center.y }
+    }, { name, title })
+    await page.mouse.move(point.x, point.y)
+    const tooltip = page.locator('.leaflet-tooltip')
+    await expect(tooltip).toHaveText(title)
+    await expect(tooltip.locator('b')).toHaveCount(0)
+    expect(fixture.errors).toEqual([])
+  })
+}
+
 test('periodless route and overview show all saved dates without generated day tabs', async ({ page }) => {
   const fixture = await mockMap(page)
   await page.evaluate(async () => {

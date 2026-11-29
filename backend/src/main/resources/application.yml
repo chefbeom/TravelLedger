@@ -23,6 +23,8 @@ spring:
     properties:
       mail.smtp.auth: ${MAIL_SMTP_AUTH:true}
       mail.smtp.starttls.enable: ${MAIL_SMTP_STARTTLS_ENABLE:true}
+      mail.smtp.starttls.required: ${MAIL_SMTP_STARTTLS_ENABLE:true}
+      mail.smtp.ssl.checkserveridentity: true
       mail.smtp.connectiontimeout: ${MAIL_SMTP_CONNECTION_TIMEOUT:5000}
       mail.smtp.timeout: ${MAIL_SMTP_TIMEOUT:10000}
       mail.smtp.writetimeout: ${MAIL_SMTP_WRITE_TIMEOUT:10000}

@@ -803,7 +803,9 @@ function renderMapLayers({ shouldFit = false } = {}) {
     const polyline = L.polyline(linePoints, buildPolylineOptions(route.lineColorHex || route.colorHex || route.planColorHex, route.lineStyle))
 
     if (route.title) {
-      polyline.bindTooltip(route.title)
+      const label = document.createElement('span')
+      label.textContent = route.title
+      polyline.bindTooltip(label)
     }
 
     polyline.addTo(routesLayer)

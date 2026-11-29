@@ -756,7 +756,7 @@ async function downloadFile(path, fallbackFileName, options = {}) {
   window.URL.revokeObjectURL(objectUrl)
 }
 
-export function downloadLedgerCsv(from, to) {
+export function downloadLedgerCsv(from, to, secondaryPin) {
   const fallbackFileName = from && to
     ? `ledger-${from}_to_${to}.csv.zip`
     : 'ledger-all.csv.zip'
@@ -768,6 +768,7 @@ export function downloadLedgerCsv(from, to) {
       body: JSON.stringify({
         from,
         to,
+        secondaryPin,
       }),
     },
   )
@@ -2116,8 +2117,8 @@ export function cleanupPrivacySensitiveData() {
   })
 }
 
-export function downloadPrivacyDataExport({ from, to } = {}) {
-  const payload = {}
+export function downloadPrivacyDataExport({ from, to, secondaryPin } = {}) {
+  const payload = { secondaryPin }
   if (from) {
     payload.from = from
   }

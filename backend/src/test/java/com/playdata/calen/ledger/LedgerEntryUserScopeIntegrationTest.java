@@ -217,19 +217,33 @@ class LedgerEntryUserScopeIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
     @Test
-    void csvExportUsesVerifiedSecondaryPinFromSession() throws Exception {
+    void csvExportRequiresFreshSecondaryPinAndStillEncryptsTheZip() throws Exception {
         MockHttpSession hanaSession = loginAndGetSession("hana", false);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("from", null);
         payload.put("to", null);
 
+        mockMvc.perform(post("/api/entries/export/csv")
+                        .with(csrf()).session(hanaSession).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        payload.put("secondaryPin", "87654321");
+        mockMvc.perform(post("/api/entries/export/csv")
+                        .with(csrf()).session(hanaSession).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("Content-Disposition"));
+
+        payload.put("secondaryPin", "12345678");
         MvcResult result = mockMvc.perform(post("/api/entries/export/csv")
                         .with(csrf())
                         .session(hanaSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(payload)))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("ledger-all.csv.zip")))
                 .andReturn();
 

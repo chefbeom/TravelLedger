@@ -29,6 +29,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 @SpringBootTest(properties = {
         "app.seed.enabled=true",
@@ -56,6 +57,10 @@ class AdminDashboardIntegrationTest {
     @Test
     void unknownLoginAuditIsAnonymousButIpRateLimitStillWorks() throws Exception {
         String ip = "198.51.100.219";
+        RequestPostProcessor address = request -> {
+            request.setRemoteAddr(ip);
+            return request;
+        };
         String unknownId = "unknown-" + UUID.randomUUID();
         var before = auditLogs.findAll().stream().map(log -> log.getId()).collect(java.util.stream.Collectors.toSet());
         String payload = objectMapper.writeValueAsString(Map.of(
@@ -63,11 +68,11 @@ class AdminDashboardIntegrationTest {
         try {
             loginAttempts.clearFailures(ip);
             for (int index = 0; index < 5; index++) {
-                mockMvc.perform(post("/api/auth/login").header("X-Forwarded-For", ip).header("User-Agent", "test-agent")
+                mockMvc.perform(post("/api/auth/login").with(address).header("User-Agent", "test-agent")
                                 .with(csrf()).contentType(MediaType.APPLICATION_JSON).content(payload))
                         .andExpect(status().isUnauthorized());
             }
-            mockMvc.perform(post("/api/auth/login").header("X-Forwarded-For", ip).header("User-Agent", "test-agent")
+            mockMvc.perform(post("/api/auth/login").with(address).header("User-Agent", "test-agent")
                             .with(csrf()).contentType(MediaType.APPLICATION_JSON).content(payload))
                     .andExpect(status().isTooManyRequests());
             var created = auditLogs.findAll().stream().filter(log -> !before.contains(log.getId())).toList();

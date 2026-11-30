@@ -54,6 +54,7 @@ import {
   fetchLatestLedgerAiAnalysis,
   deleteLedgerAiAnalysisHistory,
   fetchEntrySearchPage,
+  fetchAdvancedEntrySearchPage,
   fetchEntries,
   fetchHouseholdAggregatePreferences,
   fetchTravelPlans,
@@ -674,6 +675,7 @@ const foreignExchangeState = reactive({
 })
 let feedbackTimerId = null
 let searchRequestTimerId = null
+let searchResultsRequestId = 0
 let titleSuggestionSearchTimerId = null
 let titleSuggestionSearchRequestId = 0
 let receiptOcrItemSequence = 0
@@ -760,6 +762,8 @@ const searchForm = reactive({
   sortBy: 'DATE_DESC',
 })
 const searchKeywordDraft = ref('')
+const searchMode = ref('basic')
+const appliedAdvancedSearch = ref(null)
 
 const csvExportControls = reactive({
   preset: 'ALL',
@@ -1427,6 +1431,13 @@ watch(
 watch(
   householdTab,
   async (value, previousValue) => {
+    if (previousValue === 'stats-search' && value !== previousValue) {
+      searchResultsRequestId += 1
+      if (searchRequestTimerId) {
+        window.clearTimeout(searchRequestTimerId)
+        searchRequestTimerId = null
+      }
+    }
     if (isHouseholdAnalysisRoute(value)) {
       setHouseholdTab(value)
       return
@@ -1517,6 +1528,7 @@ onMounted(async () => {
     resetHouseholdTravelPlanForm()
     calendarReady.value = true
     statsReady.value = true
+    if (householdTab.value === 'stats-search') await loadSearchResults(0)
   } catch (error) {
     undoableEntryAction.value = null
     setFeedback('', error.message)
@@ -1529,6 +1541,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  searchResultsRequestId += 1
+  titleSuggestionSearchRequestId += 1
   window.clearTimeout(aggregatePreviewTimer)
   calendarDataLoadSequence++
   calendarAggregateLoadSequence++
@@ -2794,6 +2808,8 @@ async function rerunAiAnalysis(historyId) {
   }
 }
 function queueSearchResultsReload() {
+  // Invalidate an in-flight response immediately, not after the debounce expires.
+  searchResultsRequestId += 1
   if (searchRequestTimerId) {
     window.clearTimeout(searchRequestTimerId)
   }
@@ -2814,6 +2830,7 @@ function updateSearchKeywordDraft(value) {
 }
 
 async function submitSearch() {
+  if (searchMode.value !== 'basic') return
   if (searchRequestTimerId) {
     window.clearTimeout(searchRequestTimerId)
     searchRequestTimerId = null
@@ -2821,7 +2838,49 @@ async function submitSearch() {
   const normalizedKeyword = searchKeywordDraft.value.trim()
   searchKeywordDraft.value = normalizedKeyword
   searchForm.keyword = normalizedKeyword
-  await loadSearchResults(0)
+  if (statsReady.value) await loadSearchResults(0)
+}
+
+function clearSearchResults() {
+  searchPageState.value = {
+    content: [], page: 0, size: SEARCH_PAGE_SIZE, totalElements: 0, totalPages: 0,
+    summary: { income: 0, expense: 0, balance: 0, count: 0 },
+  }
+}
+
+async function updateSearchMode(mode) {
+  if (!['basic', 'advanced'].includes(mode) || mode === searchMode.value) return
+  searchResultsRequestId += 1
+  if (searchRequestTimerId) {
+    window.clearTimeout(searchRequestTimerId)
+    searchRequestTimerId = null
+  }
+  searchMode.value = mode
+  clearSearchResults()
+  if (statsReady.value && (mode === 'basic' || appliedAdvancedSearch.value)) await loadSearchResults(0)
+}
+
+async function submitAdvancedSearch(payload) {
+  if (searchMode.value !== 'advanced') return
+  const conditions = Array.isArray(payload?.conditions)
+    ? payload.conditions.map((condition) => ({ kind: condition.kind, keyword: String(condition.keyword ?? '').trim() })) : []
+  const fields = Array.isArray(payload?.fields) ? [...payload.fields] : []
+  const validKinds = ['AND', 'OR', 'EXCLUDE']
+  const validFields = ['TITLE', 'MEMO', 'CATEGORY_GROUP', 'CATEGORY_DETAIL', 'PAYMENT_METHOD']
+  if (conditions.length < 2 || conditions.length > 5 || conditions[0]?.kind !== 'INCLUDE'
+    || conditions.some((condition, index) => !condition.keyword || condition.keyword.length > 80 || (index > 0 && !validKinds.includes(condition.kind)))
+    || !fields.length || fields.some((field) => !validFields.includes(field))) {
+    setFeedback('', '검색어 2~5개와 검색 범위를 확인해 주세요.')
+    return
+  }
+  if (searchRequestTimerId) {
+    window.clearTimeout(searchRequestTimerId)
+    searchRequestTimerId = null
+  }
+  appliedAdvancedSearch.value = { conditions, fields }
+  searchResultsRequestId += 1
+  clearSearchResults()
+  if (statsReady.value) await loadSearchResults(0)
 }
 
 function clearTitleSuggestionSearch() {
@@ -2873,11 +2932,17 @@ async function loadTitleSuggestionSearch() {
 }
 
 async function loadSearchResults(page = 0) {
+  const requestId = ++searchResultsRequestId
+  const advanced = searchMode.value === 'advanced' ? appliedAdvancedSearch.value : null
+  if (searchMode.value === 'advanced' && !advanced) {
+    clearSearchResults()
+    return
+  }
   const range = statsRange.value
   const paymentMethodOther = searchForm.paymentMethodId === SEARCH_OTHER_FILTER_VALUE
   const categoryGroupOther = searchForm.categoryGroupId === SEARCH_OTHER_FILTER_VALUE
   const categoryDetailOther = searchForm.categoryDetailId === SEARCH_OTHER_FILTER_VALUE
-  const response = await fetchEntrySearchPage({
+  const params = {
     from: range.from,
     to: range.to,
     keyword: searchForm.keyword,
@@ -2894,7 +2959,33 @@ async function loadSearchResults(page = 0) {
     sortBy: searchForm.sortBy,
     page,
     size: SEARCH_PAGE_SIZE,
-  })
+  }
+  // GET uses URL strings; POST needs numeric ids/amounts and real booleans.
+  const postPayload = {
+    ...advanced,
+    from: params.from,
+    to: params.to,
+    ...(params.entryType ? { entryType: params.entryType } : {}),
+    ...(params.paymentMethodId ? { paymentMethodId: Number(params.paymentMethodId) } : {}),
+    ...(params.categoryGroupId ? { categoryGroupId: Number(params.categoryGroupId) } : {}),
+    ...(params.categoryDetailId ? { categoryDetailId: Number(params.categoryDetailId) } : {}),
+    paymentMethodOther,
+    categoryGroupOther,
+    categoryDetailOther,
+    ...(params.minAmount !== '' && params.minAmount != null ? { minAmount: Number(params.minAmount) } : {}),
+    ...(params.maxAmount !== '' && params.maxAmount != null ? { maxAmount: Number(params.maxAmount) } : {}),
+    sortBy: params.sortBy,
+    page,
+    size: SEARCH_PAGE_SIZE,
+  }
+  let response
+  try {
+    response = advanced ? await fetchAdvancedEntrySearchPage(postPayload) : await fetchEntrySearchPage(params)
+  } catch (error) {
+    if (requestId === searchResultsRequestId) setFeedback('', error.message || '검색 결과를 불러오지 못했습니다.')
+    return
+  }
+  if (requestId !== searchResultsRequestId) return
 
   if (response.totalPages > 0 && page >= response.totalPages) {
     await loadSearchResults(response.totalPages - 1)
@@ -3254,6 +3345,8 @@ async function openTravelLedgerSearch(payload = '여행') {
   const keyword = typeof payload === 'object' && payload !== null ? payload.keyword : payload
   const entryType = typeof payload === 'object' && payload !== null ? payload.entryType : ''
   const normalizedKeyword = String(keyword || '여행').trim() || '여행'
+  searchResultsRequestId += 1
+  searchMode.value = 'basic'
   searchKeywordDraft.value = normalizedKeyword
   searchForm.keyword = normalizedKeyword
   searchForm.entryType = entryType === 'INCOME' || entryType === 'EXPENSE' ? entryType : ''
@@ -6006,6 +6099,7 @@ async function activatePayment(paymentId) {
       :stats-controls="statsControls"
       :search-form="searchForm"
       :search-keyword-draft="searchKeywordDraft"
+      :search-mode="searchMode"
       :preset-options="presetOptions"
       :stats-cards="statsCards"
       :stats-range-label="statsRangeLabel"
@@ -6040,6 +6134,8 @@ async function activatePayment(paymentId) {
       :ai-analysis-modal-request-key="aiAnalysisModalRequestKey"
       @update-search-keyword-draft="updateSearchKeywordDraft"
       @submit-search="submitSearch"
+      @update-search-mode="updateSearchMode"
+      @submit-advanced-search="submitAdvancedSearch"
       @change-search-page="loadSearchResults"
       @change-trash-page="loadTrashResults"
       @move-search-entry="moveEntryFromSearch"

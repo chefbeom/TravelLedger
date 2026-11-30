@@ -5,6 +5,7 @@ import BreakdownList from './BreakdownList.vue'
 import ComparisonTable from './ComparisonTable.vue'
 import DonutChartCard from './DonutChartCard.vue'
 import SummaryCard from './SummaryCard.vue'
+import LedgerAdvancedSearch from './LedgerAdvancedSearch.vue'
 import { useTableSelection } from '../lib/tableSelection'
 import { ledgerEntryStatusLabel } from '../lib/ledgerSheetGroups'
 import { ledgerEntryCapabilities } from '../lib/ledgerEntryCapabilities'
@@ -22,6 +23,8 @@ const emit = defineEmits([
   'empty-trash',
   'update-search-keyword-draft',
   'submit-search',
+  'update-search-mode',
+  'submit-advanced-search',
   'request-ai-analysis',
   'load-latest-ai-analysis',
   'load-ai-analysis-history',
@@ -46,6 +49,10 @@ const props = defineProps({
   searchKeywordDraft: {
     type: String,
     default: '',
+  },
+  searchMode: {
+    type: String,
+    default: 'basic',
   },
   presetOptions: {
     type: Array,
@@ -1496,6 +1503,7 @@ watch(
 </script>
 
 <style scoped>
+.ledger-search-modes { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 
 .ai-analysis-panel,
 .ai-history-panel,
@@ -2317,8 +2325,13 @@ watch(
           </div>
         </div>
 
+        <div class="ledger-search-modes" role="group" aria-label="검색 방법">
+          <button type="button" class="button" :class="searchMode === 'basic' ? 'button--primary' : 'button--ghost'" :aria-pressed="searchMode === 'basic'" @click="emit('update-search-mode', 'basic')">일반 검색</button>
+          <button type="button" class="button" :class="searchMode === 'advanced' ? 'button--primary' : 'button--ghost'" :aria-pressed="searchMode === 'advanced'" @click="emit('update-search-mode', 'advanced')">고급 검색</button>
+        </div>
+
         <div class="search-grid">
-          <div class="field field--full search-keyword-field">
+          <div v-show="searchMode === 'basic'" class="field field--full search-keyword-field">
             <label class="field__label" for="stats-search-keyword">키워드</label>
             <div class="search-keyword-field__control">
               <input
@@ -2339,6 +2352,8 @@ watch(
             </label>
             <p class="search-keyword-field__hint">예: 네이버 + 컴퓨터, 네이버 -취소, 네이버 + (컴퓨터 | CPU)</p>
           </div>
+
+          <LedgerAdvancedSearch v-show="searchMode === 'advanced'" class="field--full" @submit="emit('submit-advanced-search', $event)" />
 
           <label class="field">
             <span class="field__label">구분</span>

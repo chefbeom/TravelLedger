@@ -1035,6 +1035,71 @@ class LedgerEntryUserScopeIntegrationTest {
 
     @Test
     @Transactional
+    void advancedSearchUsesSharedFilteringPaginationAndOwnerScope() throws Exception {
+        MockHttpSession session = loginAndGetSession("hana", false);
+        AppUser hana = appUserRepository.findByLoginId("hana").orElseThrow();
+        AppUser minsu = appUserRepository.findByLoginId("minsu").orElseThrow();
+        LocalDate day = LocalDate.of(2042, 7, 21);
+        PaymentMethod payment = savePaymentMethod(hana, "advanced-card-2042", true);
+        CategoryGroup group = saveCategoryGroup(hana, "advanced-hobby-2042", true);
+        CategoryDetail detail = saveCategoryDetail(group, "advanced-detail-2042", true);
+        saveLedgerEntry(hana, day, "alpha C++", payment, group, detail);
+        saveLedgerEntry(hana, day, "alpha Claude C++", payment, group, detail);
+        saveLedgerEntry(hana, day, "beta C++", payment, group, detail);
+        saveLedgerEntry(hana, day, "beta alone", payment, group, detail);
+        saveLedgerEntry(hana, day, "beta Claude C++", payment, group, detail);
+        LedgerEntry deleted = saveLedgerEntry(hana, day, "alpha deleted C++", payment, group, detail);
+        deleted.setDeletedAt(java.time.LocalDateTime.now());
+        ledgerEntryRepository.saveAndFlush(deleted);
+        PaymentMethod otherPayment = savePaymentMethod(minsu, "advanced-other-card-2042", true);
+        CategoryGroup otherGroup = saveCategoryGroup(minsu, "advanced-hobby-other-2042", true);
+        saveLedgerEntry(minsu, day, "alpha C++", otherPayment, otherGroup, null);
+        String body = """
+            {"from":"2042-07-21","to":"2042-07-21","size":1,
+             "fields":["TITLE","CATEGORY_GROUP"],
+             "conditions":[{"kind":"INCLUDE","keyword":"alpha"},
+               {"kind":"EXCLUDE","keyword":"Claude"},{"kind":"AND","keyword":"hobby"},
+               {"kind":"OR","keyword":"beta"},{"kind":"AND","keyword":"C++"}]}
+            """;
+        mockMvc.perform(post("/api/entries/search").with(csrf()).session(session)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.count").value(2))
+                .andExpect(jsonPath("$.summary.expense").value(2000))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.totalElements").value(2)).andExpect(jsonPath("$.content.length()").value(1));
+        mockMvc.perform(post("/api/entries/search").with(csrf()).session(session)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("\"size\":1", "\"size\":1,\"page\":1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.count").value(2))
+                .andExpect(jsonPath("$.content.length()").value(1));
+        mockMvc.perform(post("/api/entries/search").with(csrf()).session(session)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("\"TITLE\",\"CATEGORY_GROUP\"", "\"TITLE\"")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.count").value(1));
+        mockMvc.perform(get("/api/entries/search").session(session).param("from", day.toString())
+                        .param("to", day.toString()).param("keyword", "alpha"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.count").value(2));
+        mockMvc.perform(post("/api/entries/search").session(session)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @Transactional
+    void advancedSearchRejectsInvalidConditionsAndJson() throws Exception {
+        MockHttpSession session = loginAndGetSession("hana", false);
+        for (String body : List.of(
+                "{\"conditions\":[{\"kind\":\"INCLUDE\",\"keyword\":\"a\"}]}",
+                "{\"conditions\":[{\"kind\":\"INCLUDE\",\"keyword\":\"a\"},{\"kind\":\"AND\",\"keyword\":\" \"}],\"fields\":[\"TITLE\"]}",
+                "{\"conditions\":[{\"kind\":\"INCLUDE\",\"keyword\":\"a\"},{\"kind\":\"AND\",\"keyword\":\"b\"}],\"fields\":[]}",
+                "{\"conditions\":[{\"kind\":\"INCLUDE\",\"keyword\":\"a\"},{\"kind\":\"X\",\"keyword\":\"b\"}]}",
+                "{\"conditions\":{}}", "{\"entryType\":\"UNKNOWN\"}")) {
+            mockMvc.perform(post("/api/entries/search").with(csrf()).session(session)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    @Transactional
     void managementRejectsDuplicateClassificationNames() throws Exception {
         MockHttpSession hanaSession = loginAndGetSession("hana", false);
 

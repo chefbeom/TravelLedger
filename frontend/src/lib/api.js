@@ -688,6 +688,10 @@ export function fetchEntrySearchPage(params) {
   return request(buildUrl('/entries/search', params).replace(API_BASE, ''))
 }
 
+export function fetchAdvancedEntrySearchPage(payload) {
+  return request('/entries/search', { method: 'POST', body: JSON.stringify(payload) })
+}
+
 export function fetchEntryDateRange() {
   return request('/entries/date-range')
 }

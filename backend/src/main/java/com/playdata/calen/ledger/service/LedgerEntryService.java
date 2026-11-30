@@ -31,6 +31,7 @@ import com.playdata.calen.ledger.dto.LedgerEntryDateRangeResponse;
 import com.playdata.calen.ledger.dto.LedgerExchangeRateResponse;
 import com.playdata.calen.ledger.dto.LedgerEntryPageResponse;
 import com.playdata.calen.ledger.dto.LedgerEntrySearchPageResponse;
+import com.playdata.calen.ledger.dto.LedgerAdvancedSearchRequest;
 import com.playdata.calen.ledger.dto.LedgerEntrySearchSummaryResponse;
 import com.playdata.calen.ledger.dto.LedgerEntryRequest;
 import com.playdata.calen.ledger.dto.LedgerEntryResponse;
@@ -187,9 +188,27 @@ public class LedgerEntryService {
             int page,
             int size
     ) {
+        return searchEntriesWithExpression(userId, from, to, LedgerSearchExpression.parse(keyword, keywordSpaceAnd), entryType,
+                paymentMethodId, categoryGroupId, categoryDetailId, paymentMethodOther, categoryGroupOther,
+                categoryDetailOther, minAmount, maxAmount, sortBy, page, size);
+    }
+
+    public LedgerEntrySearchPageResponse advancedSearchEntries(Long userId, LedgerAdvancedSearchRequest request) {
+        if (request == null) throw new com.playdata.calen.common.exception.BadRequestException("검색 조건을 입력해 주세요.");
+        return searchEntriesWithExpression(userId, request.from(), request.to(),
+                LedgerSearchExpression.advanced(request.conditions(), request.fields()), request.entryType(),
+                request.paymentMethodId(), request.categoryGroupId(), request.categoryDetailId(),
+                request.paymentMethodOther(), request.categoryGroupOther(), request.categoryDetailOther(),
+                request.minAmount(), request.maxAmount(), request.sortBy() == null ? "DATE_DESC" : request.sortBy(),
+                request.page() == null ? 0 : request.page(), request.size() == null ? 100 : request.size());
+    }
+
+    private LedgerEntrySearchPageResponse searchEntriesWithExpression(Long userId, LocalDate from, LocalDate to,
+            LedgerSearchExpression searchExpression, EntryType entryType, Long paymentMethodId, Long categoryGroupId,
+            Long categoryDetailId, boolean paymentMethodOther, boolean categoryGroupOther, boolean categoryDetailOther,
+            BigDecimal minAmount, BigDecimal maxAmount, String sortBy, int page, int size) {
         appUserService.getRequiredUser(userId);
         DateRange range = normalizeRange(from, to);
-        LedgerSearchExpression searchExpression = LedgerSearchExpression.parse(keyword, keywordSpaceAnd);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_SEARCH_PAGE_SIZE);
         Pageable pageable = PageRequest.of(safePage, safeSize, resolveSearchSort(sortBy));
@@ -378,7 +397,7 @@ public class LedgerEntryService {
         predicates.add(criteriaBuilder.isNull(entry.get("deletedAt")));
         predicates.add(criteriaBuilder.between(entry.<LocalDate>get(FIELD_ENTRY_DATE), range.from(), range.to()));
         if (!searchExpression.isEmpty()) {
-            predicates.add(buildSearchExpressionPredicate(criteriaBuilder, entry, joins, searchExpression.root()));
+            predicates.add(buildSearchExpressionPredicate(criteriaBuilder, entry, joins, searchExpression.root(), searchExpression.fields()));
         }
         if (entryType != null) {
             predicates.add(criteriaBuilder.equal(entry.<EntryType>get(FIELD_ENTRY_TYPE), entryType));
@@ -414,23 +433,24 @@ public class LedgerEntryService {
             CriteriaBuilder criteriaBuilder,
             Root<LedgerEntry> entry,
             LedgerSearchJoins joins,
-            LedgerSearchExpression.Node node
+            LedgerSearchExpression.Node node,
+            java.util.Set<LedgerSearchExpression.SearchField> fields
     ) {
         if (node instanceof LedgerSearchExpression.TermNode termNode) {
-            return buildSearchTermPredicate(criteriaBuilder, entry, joins, termNode.term());
+            return buildSearchTermPredicate(criteriaBuilder, entry, joins, termNode.term(), fields);
         }
         if (node instanceof LedgerSearchExpression.AndNode andNode) {
             return criteriaBuilder.and(andNode.children().stream()
-                    .map(child -> buildSearchExpressionPredicate(criteriaBuilder, entry, joins, child))
+                    .map(child -> buildSearchExpressionPredicate(criteriaBuilder, entry, joins, child, fields))
                     .toArray(Predicate[]::new));
         }
         if (node instanceof LedgerSearchExpression.OrNode orNode) {
             return criteriaBuilder.or(orNode.children().stream()
-                    .map(child -> buildSearchExpressionPredicate(criteriaBuilder, entry, joins, child))
+                    .map(child -> buildSearchExpressionPredicate(criteriaBuilder, entry, joins, child, fields))
                     .toArray(Predicate[]::new));
         }
         if (node instanceof LedgerSearchExpression.NotNode notNode) {
-            return criteriaBuilder.not(buildSearchExpressionPredicate(criteriaBuilder, entry, joins, notNode.child()));
+            return criteriaBuilder.not(buildSearchExpressionPredicate(criteriaBuilder, entry, joins, notNode.child(), fields));
         }
         return criteriaBuilder.conjunction();
     }
@@ -439,16 +459,17 @@ public class LedgerEntryService {
             CriteriaBuilder criteriaBuilder,
             Root<LedgerEntry> entry,
             LedgerSearchJoins joins,
-            String term
+            String term,
+            java.util.Set<LedgerSearchExpression.SearchField> fields
     ) {
         String pattern = "%" + escapeLikePattern(term.toLowerCase(Locale.ROOT)) + "%";
-        return criteriaBuilder.or(
-                buildLikePredicate(criteriaBuilder, entry.get(FIELD_TITLE), pattern),
-                buildLikePredicate(criteriaBuilder, entry.get(FIELD_MEMO), pattern),
-                buildLikePredicate(criteriaBuilder, joins.categoryGroup().get("name"), pattern),
-                buildLikePredicate(criteriaBuilder, joins.categoryDetail().get("name"), pattern),
-                buildLikePredicate(criteriaBuilder, joins.paymentMethod().get("name"), pattern)
-        );
+        List<Predicate> terms = new ArrayList<>();
+        if (fields.contains(LedgerSearchExpression.SearchField.TITLE)) terms.add(buildLikePredicate(criteriaBuilder, entry.get(FIELD_TITLE), pattern));
+        if (fields.contains(LedgerSearchExpression.SearchField.MEMO)) terms.add(buildLikePredicate(criteriaBuilder, entry.get(FIELD_MEMO), pattern));
+        if (fields.contains(LedgerSearchExpression.SearchField.CATEGORY_GROUP)) terms.add(buildLikePredicate(criteriaBuilder, joins.categoryGroup().get("name"), pattern));
+        if (fields.contains(LedgerSearchExpression.SearchField.CATEGORY_DETAIL)) terms.add(buildLikePredicate(criteriaBuilder, joins.categoryDetail().get("name"), pattern));
+        if (fields.contains(LedgerSearchExpression.SearchField.PAYMENT_METHOD)) terms.add(buildLikePredicate(criteriaBuilder, joins.paymentMethod().get("name"), pattern));
+        return criteriaBuilder.or(terms.toArray(Predicate[]::new));
     }
 
     private Predicate buildLikePredicate(CriteriaBuilder criteriaBuilder, Expression<String> expression, String pattern) {

@@ -15,6 +15,7 @@ import com.playdata.calen.ledger.dto.LedgerSplitPaymentRequest;
 import com.playdata.calen.ledger.dto.LedgerSplitPaymentUpdateRequest;
 import com.playdata.calen.ledger.dto.LedgerAdjustmentRequest;
 import com.playdata.calen.ledger.dto.LedgerEntrySearchPageResponse;
+import com.playdata.calen.ledger.dto.LedgerAdvancedSearchRequest;
 import com.playdata.calen.ledger.dto.LedgerExchangeRateResponse;
 import com.playdata.calen.ledger.domain.EntryType;
 import com.playdata.calen.ledger.service.LedgerEntryService;
@@ -43,11 +44,19 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/entries")
 @RequiredArgsConstructor
 public class LedgerEntryController {
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> invalidRequestBody(HttpMessageNotReadableException exception) {
+        return ResponseEntity.badRequest().body(Map.of("message", "요청 데이터의 형식을 확인해 주세요."));
+    }
 
     private final LedgerEntryService ledgerEntryService;
     private final LedgerAdjustmentService ledgerAdjustmentService;
@@ -100,6 +109,14 @@ public class LedgerEntryController {
                 page,
                 size
         );
+    }
+
+    @PostMapping("/search")
+    public LedgerEntrySearchPageResponse advancedSearchEntries(
+            @AuthenticationPrincipal AppUserPrincipal currentUser,
+            @RequestBody LedgerAdvancedSearchRequest request
+    ) {
+        return ledgerEntryService.advancedSearchEntries(currentUser.userId(), request);
     }
 
     @GetMapping("/date-range")

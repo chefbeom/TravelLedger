@@ -4,6 +4,8 @@ import com.playdata.calen.common.exception.BadRequestException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.EnumSet;
 
 public final class LedgerSearchExpression {
 
@@ -15,11 +17,69 @@ public final class LedgerSearchExpression {
     private final Node root;
     private final int termCount;
     private final int nodeCount;
+    private final Set<SearchField> fields;
+
+    public enum SearchField { TITLE, MEMO, CATEGORY_GROUP, CATEGORY_DETAIL, PAYMENT_METHOD }
+    public record AdvancedCondition(String kind, String keyword) {}
+
+    public Set<SearchField> fields() { return fields; }
+
+    public static LedgerSearchExpression advanced(List<AdvancedCondition> conditions, List<String> rawFields) {
+        if (conditions == null || conditions.size() < 2 || conditions.size() > 5) {
+            throw new BadRequestException("검색 조건은 2개 이상 5개 이하로 입력해 주세요.");
+        }
+        Set<SearchField> selected = EnumSet.noneOf(SearchField.class);
+        if (rawFields == null) selected = EnumSet.allOf(SearchField.class);
+        else {
+            for (String field : rawFields) {
+                try { selected.add(SearchField.valueOf(field)); }
+                catch (IllegalArgumentException | NullPointerException ex) { throw new BadRequestException("검색 범위를 확인해 주세요."); }
+            }
+            if (selected.isEmpty()) throw new BadRequestException("검색 범위를 하나 이상 선택해 주세요.");
+        }
+        List<Node> groups = new ArrayList<>();
+        List<Node> group = new ArrayList<>();
+        List<Node> exclusions = new ArrayList<>();
+        for (int i = 0; i < conditions.size(); i++) {
+            AdvancedCondition condition = conditions.get(i);
+            String keyword = condition == null || condition.keyword() == null ? "" : stripSpaces(condition.keyword());
+            if (keyword.isBlank() || keyword.length() > MAX_TERM_LENGTH)
+                throw new BadRequestException("검색어는 각 1자 이상 80자 이하로 입력해 주세요.");
+            String kind = condition.kind();
+            if (kind == null || (i == 0 ? !kind.equals("INCLUDE") : !(kind.equals("AND") || kind.equals("OR") || kind.equals("EXCLUDE"))))
+                throw new BadRequestException("검색 조건을 확인해 주세요.");
+            Node term = new TermNode(keyword);
+            if (kind.equals("EXCLUDE")) exclusions.add(new NotNode(term));
+            else {
+                if (kind.equals("OR")) { groups.add(new AndNode(group)); group = new ArrayList<>(); }
+                group.add(term);
+            }
+        }
+        groups.add(new AndNode(group));
+        List<Node> all = new ArrayList<>();
+        all.add(new OrNode(groups));
+        all.addAll(exclusions);
+        return new LedgerSearchExpression(new AndNode(all), conditions.size(),
+                2 + groups.size() + conditions.size() + exclusions.size(), selected);
+    }
+
+    private static String stripSpaces(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && (Character.isWhitespace(value.charAt(start)) || Character.isSpaceChar(value.charAt(start)) || value.charAt(start) == '\uFEFF')) start++;
+        while (end > start && (Character.isWhitespace(value.charAt(end - 1)) || Character.isSpaceChar(value.charAt(end - 1)) || value.charAt(end - 1) == '\uFEFF')) end--;
+        return value.substring(start, end);
+    }
 
     private LedgerSearchExpression(Node root, int termCount, int nodeCount) {
+        this(root, termCount, nodeCount, EnumSet.allOf(SearchField.class));
+    }
+
+    private LedgerSearchExpression(Node root, int termCount, int nodeCount, Set<SearchField> fields) {
         this.root = root;
         this.termCount = termCount;
         this.nodeCount = nodeCount;
+        this.fields = Set.copyOf(fields);
     }
 
     public static LedgerSearchExpression empty() {

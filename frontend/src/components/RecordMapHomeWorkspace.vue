@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import UnifiedRecordMapCanvas from './UnifiedRecordMapCanvas.vue'
 import RecordMapRouteEditor from './RecordMapRouteEditor.vue'
+import TravelPhotoLightbox from './TravelPhotoLightbox.vue'
 import { recordMapApi } from '../lib/recordMapApi.js'
 import { fetchLayoutSetting, saveLayoutSetting, fetchTravelMyMapOverview, requestRecordMap } from '../lib/api.js'
 import { HOME_DEFAULTS, HOME_SCOPE, normalizeHomePreferences, toCanvasLayers, fromCanvasLayers, buildHomeMapLayers, normalizeHomeViewport, runHomeRequest } from '../lib/recordMapHomeLayers.js'
@@ -17,6 +18,30 @@ const selectedMarkerId = ref(null), selectedPhotoId = ref(null), selectedCluster
 const selection = ref(null), mapElement = ref(null), mapHeight = ref(360)
 const photoInput = ref(null)
 const mapFullscreen = ref(false)
+const viewerPhoto = ref(null), viewerPhotos = ref([])
+let viewerTrigger = null
+function closeViewer() {
+  viewerPhoto.value = null; viewerPhotos.value = []
+  const trigger = viewerTrigger; viewerTrigger = null
+  nextTick(() => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }) })
+}
+function openPhotoPreview(item) {
+  const url = item?.representativePhotoUrl || item?.photoUrl || item?.contentUrl
+  if (!url) { openSelection(); return }
+  // Resolve the displayed image itself, not an unrelated representative in an
+  // aggregate containing photos from multiple sources or shares.
+  const pin = data.value.photoPins.find(row => row.photoUrl === url) || item
+  const photo = { ...pin, id: pin.mediaId ?? item.representativeMediaId ?? item.id, contentUrl: url }
+  const focused = document.activeElement
+  viewerTrigger = focused && focused !== document.body
+    ? focused
+    : mapElement.value?.querySelector('.travel-map-preview__open')
+  viewerPhotos.value = [photo]
+  viewerPhoto.value = photo
+  nextTick(() => {
+    document.querySelector('#unified-map-home-dialog [data-map-photo-detail="true"] [data-modal-close]')?.focus({ preventScroll: true })
+  })
+}
 const viewport = ref(null)
 const selectedCollection = ref(''), selectedTrip = ref(''), selectedSharedTrip = ref('')
 defineExpose({ viewport })
@@ -71,6 +96,7 @@ function selectPhotos(event) {
 }
 
 async function initialize(user) {
+  closeViewer()
   const session = ++epoch
   preferenceRevision++
   preferences.value = { ...HOME_DEFAULTS }; displayMode.value = 'cluster'; selectedCollection.value = ''; selectedTrip.value = ''; selectedSharedTrip.value = ''; places.value = null; trips.value = null; independentRoutes.value = []; sharedSequence++; viewportSequence++; clearTimeout(viewportTimer); viewportLimited.value = false; sharedTrips.value = []; sharedLimited.value = false; routeEditing.value = false; routeDirty.value = false
@@ -131,6 +157,7 @@ function scheduleViewport() {
 }
 
 async function refreshShared() {
+  if (viewerPhoto.value?.sourceLayer === 'sharedTrips') closeViewer()
   const sequence = ++sharedSequence, session = epoch
   sharedTrips.value = []; sharedLimited.value = false; setError('shared', '')
   if (selection.value?.item?.sourceLayer === 'sharedTrips') clearSelection()
@@ -178,6 +205,9 @@ async function deleteRoute() {
 }
 watch(routeDirty, value => window.dispatchEvent(new CustomEvent('calen-route-leave-guard', { detail: { active: value, message: '작성 중인 경로를 저장하지 않고 나갈까요?' } })))
 watch(() => preferences.value.sharedTrips, refreshShared)
+watch(() => [preferences.value.myPlaces, preferences.value.myTrips, preferences.value.sharedTrips], () => {
+  if (viewerPhoto.value && !preferences.value[viewerPhoto.value.sourceLayer]) closeViewer()
+})
 watch([viewport, () => preferences.value.myPlaces], scheduleViewport)
 
 async function saveDefaults() {
@@ -203,7 +233,7 @@ onBeforeUnmount(() => { epoch++; sharedSequence++; viewportSequence++; clearTime
       <button type="button" @click="emit('open-travel')">여행 관리</button>
       <button type="button" @click="emit('open-shares')">공유받은 여행<span v-if="pendingShares" class="record-share-badge" :aria-label="`승인 대기 ${pendingShares}건`">{{ pendingShares }}</span></button>
     </nav>
-    <Teleport defer to="#unified-map-home-controls" :disabled="!mapFullscreen">
+    <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-controls">
     <div v-if="addOpen" class="record-map-home__add" aria-label="추가 메뉴">
       <button type="button" @click="addOpen = false; emit('add-place')">장소 추가</button>
       <button type="button" @click="photoInput?.click()">사진 추가</button>
@@ -215,13 +245,16 @@ onBeforeUnmount(() => { epoch++; sharedSequence++; viewportSequence++; clearTime
     <div v-if="preferences.myPlaces && (places?.placesLimited || places?.visitsLimited)" role="status">
       <p v-if="places.placesLimited || viewportLimited">현재 지도 범위에 표시할 장소 또는 방문 기록이 많아 일부만 표시됩니다. 확대하거나 장소 상세에서 확인하세요.</p>
     </div>
-    <Teleport defer to="#unified-map-home-controls" :disabled="!mapFullscreen">
+    <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-controls">
     <div v-if="selection" class="record-map-home__selection" data-map-selection-controls role="region" aria-label="선택한 지도 항목">
       <span>{{ selection.item.title || selection.item.placeName || '선택한 기록' }}</span>
       <button type="button" @click="openSelection">상세 보기 및 관리</button>
       <button v-if="selection.item.sourceLayer === 'independent'" type="button" :disabled="routeSaving" @click="deleteRoute">경로 삭제</button>
       <button type="button" @click="clearSelection">닫기</button>
     </div>
+    </Teleport>
+    <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-dialog">
+      <TravelPhotoLightbox v-if="viewerPhoto" :photo="viewerPhoto" :photos="viewerPhotos" @close="closeViewer" @select-photo="viewerPhoto = $event" />
     </Teleport>
     <Teleport defer to="#unified-map-home-dialog" :disabled="!mapFullscreen">
     <div v-if="routeEditing" class="travel-modal" role="dialog" aria-modal="true" aria-label="지도 경로 편집">
@@ -239,6 +272,7 @@ onBeforeUnmount(() => { epoch++; sharedSequence++; viewportSequence++; clearTime
         @update:display-mode="preferenceRevision++; displayMode = $event" @clear-selection="clearSelection"
         @select-marker="selectItem('marker', $event)" @select-photo-pin="selectItem('photo', $event)"
         @select-cluster="selectItem('cluster', $event)" @select-route="selectItem('route', $event)"
+        @preview-cluster="openPhotoPreview"
         @fullscreen-change="mapFullscreen = $event"
         @viewport-change="viewport = normalizeHomeViewport($event)">
         <template #filters>

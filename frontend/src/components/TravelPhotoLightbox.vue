@@ -116,10 +116,12 @@ const activePhoto = computed(() => {
 const activePhotoUrl = computed(() => String(activePhoto.value?.contentUrl ?? '').trim())
 const displayedImageUrl = ref('')
 const isImagePreparing = ref(false)
+const imageError = ref(false)
 let imageRequestId = 0
 
 async function prepareImage(url) {
   const requestId = ++imageRequestId
+  imageError.value = false
 
   if (!url) {
     displayedImageUrl.value = ''
@@ -156,6 +158,8 @@ async function prepareImage(url) {
   image.onerror = () => {
     if (requestId === imageRequestId) {
       isImagePreparing.value = false
+      displayedImageUrl.value = ''
+      imageError.value = true
     }
   }
 
@@ -362,6 +366,10 @@ onBeforeUnmount(() => {
           </button>
           <div v-if="isImagePreparing && !displayedImageUrl" class="travel-lightbox__image-state" role="status">
             사진을 준비하고 있습니다.
+          </div>
+          <div v-if="imageError || (!activePhotoUrl && !isImagePreparing)" class="travel-lightbox__image-state" role="alert">
+            사진을 불러오지 못했습니다. 연결 상태나 사진 열람 권한을 확인해 주세요.
+            <button v-if="activePhotoUrl" type="button" @click="prepareImage(activePhotoUrl)">다시 시도</button>
           </div>
           <img
             v-if="displayedImageUrl"

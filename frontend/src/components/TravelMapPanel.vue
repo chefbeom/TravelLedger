@@ -164,7 +164,7 @@ function createMapOptions() {
     zoomControl: true,
     zoomAnimation: props.zoomAnimation,
     markerZoomAnimation: props.zoomAnimation,
-    scrollWheelZoom: !touchDevice,
+    scrollWheelZoom: true,
     dragging: true,
     touchZoom: 'center',
     tap: true,

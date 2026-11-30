@@ -186,7 +186,9 @@ function createMapOptions(extra = {}) {
 
   return {
     zoomControl: true,
-    scrollWheelZoom: !touchDevice,
+    // Hybrid touch laptops also have a mouse or trackpad. Leaflet only acts
+    // on actual wheel events, so touch capability must not disable them.
+    scrollWheelZoom: true,
     dragging: true,
     touchZoom: 'center',
     tap: true,
@@ -1038,6 +1040,18 @@ async function syncPinPopup() {
   if (!mapInstance.hasLayer(pinPopup)) pinPopup.openOn(mapInstance)
   await nextTick()
   updatePinPopupLayout()
+  if (props.preserveUserView && clickedPreviewAnchor && !props.journeyPlaybackActive) {
+    const popup = pinPopup.getElement()?.getBoundingClientRect()
+    const map = mapElement.value?.getBoundingClientRect()
+    if (popup && map) {
+      const margin = 8
+      const dx = popup.left < map.left + margin ? popup.left - map.left - margin
+        : popup.right > map.right - margin ? popup.right - map.right + margin : 0
+      const dy = popup.top < map.top + margin ? popup.top - map.top - margin
+        : popup.bottom > map.bottom - margin ? popup.bottom - map.bottom + margin : 0
+      if (dx || dy) mapInstance.panBy([dx, dy], { animate: false })
+    }
+  }
 }
 
 function updatePinPopupLayout() {
@@ -1076,6 +1090,16 @@ function openPreviewPhoto() {
   if (previewPhoto.value) emit('preview-cluster', previewPhoto.value)
 }
 
+function updateMarkerSelection() {
+  for (const [key, marker] of renderedMarkers) {
+    const aggregate = renderedAggregates.get(key)
+    const selected = clickedPreviewAnchor && aggregate
+      ? previewAnchorIdentity(aggregate) === clickedPreviewAnchor.identity
+      : aggregate && aggregateContainsSelection(aggregate)
+    marker.getElement()?.querySelector('.travel-map-photo-cluster, .travel-map-pin-glyph')?.classList.toggle('is-active', Boolean(selected))
+  }
+}
+
 async function centerPreviewAggregate(aggregate) {
   await nextTick()
   if (!mapInstance || previewAggregate.value !== aggregate) return
@@ -1091,7 +1115,7 @@ function renderClusters() {
   }
 
   cancelScheduledClusterRender()
-  markerLayer.clearLayers()
+  const previousMarkers = renderedMarkers
   renderedMarkers = new Map()
   renderedAggregates = new Map()
 
@@ -1108,14 +1132,35 @@ function renderClusters() {
       selectedMarkerKey = aggregate.markerKey
     }
 
+    const key = String(aggregate.markerKey)
+    const icon = buildClusterIcon(aggregate, false)
+    const signature = JSON.stringify([previewAnchorIdentity(aggregate), icon.options.html])
+    const title = aggregate.representative?.recordMapLocation
+      ? `검색 후보 ${aggregate.representative.searchResultNumber} · ${aggregate.representative.title}`
+      : `${aggregate.representative?.title || aggregate.representative?.placeName || '여행 사진'} · 사진 ${aggregate.photoCount}장`
+    const zIndexOffset = aggregate.representative?.recordMapLocation && aggregate.representative.searchResultFocused ? 1000 : 0
+    const previous = previousMarkers.get(key)
+    if (previous && previous._recordMapSignature === signature) {
+      renderedMarkers.set(key, previous)
+      renderedAggregates.set(key, aggregate)
+      previousMarkers.delete(key)
+      previous.options.title = title
+      previous.getElement()?.setAttribute('title', title)
+      previous.setZIndexOffset(zIndexOffset)
+      previous.getElement()?.querySelector('.travel-map-photo-cluster, .travel-map-pin-glyph')?.classList.toggle('is-active', Boolean(containsSelected))
+      return
+    }
+    if (previous) {
+      markerLayer.removeLayer(previous)
+      previousMarkers.delete(key)
+    }
     const marker = L.marker([aggregate.latitude, aggregate.longitude], {
-      icon: buildClusterIcon(aggregate, containsSelected),
-      title: aggregate.representative?.recordMapLocation
-        ? `검색 후보 ${aggregate.representative.searchResultNumber} · ${aggregate.representative.title}`
-        : `${aggregate.representative?.title || aggregate.representative?.placeName || '여행 사진'} · 사진 ${aggregate.photoCount}장`,
+      icon,
+      title,
       bubblingMouseEvents: false,
-      zIndexOffset: aggregate.representative?.recordMapLocation && aggregate.representative.searchResultFocused ? 1000 : 0,
+      zIndexOffset,
     })
+    marker._recordMapSignature = signature
 
     marker.on('click', (event) => {
       if (event?.originalEvent) {
@@ -1124,25 +1169,39 @@ function renderClusters() {
         L.DomEvent.preventDefault(event.originalEvent)
       }
 
+      const aggregate = renderedAggregates.get(key)
+      if (!aggregate) return
       if (props.preserveUserView && !props.journeyPlaybackActive) {
+        const identity = previewAnchorIdentity(aggregate)
+        if (clickedPreviewAnchor?.identity === identity && previewAggregate.value) {
+          const photo = previewPhoto.value
+          if (photo && (photo.representativePhotoUrl || photo.photoUrl || photo.contentUrl)) openPreviewPhoto()
+          return
+        }
         clickedPreviewAnchor = {
-          identity: previewAnchorIdentity(aggregate),
+          identity,
           latitude: marker.getLatLng().lat,
           longitude: marker.getLatLng().lng,
           offset: marker.options.icon.options.popupAnchor[1],
         }
       }
       previewAggregate.value = aggregate
-      requestMarkerPreview(aggregate.markerKey)
       selectRepresentativeAggregate(aggregate)
-      centerPreviewAggregate(aggregate)
-      scheduleRenderClusters(0)
+      if (props.preserveUserView && !props.journeyPlaybackActive) {
+        updateMarkerSelection()
+      } else {
+        requestMarkerPreview(aggregate.markerKey)
+        centerPreviewAggregate(aggregate)
+        scheduleRenderClusters(0)
+      }
     })
-    renderedMarkers.set(String(aggregate.markerKey), marker)
-    renderedAggregates.set(String(aggregate.markerKey), aggregate)
+    renderedMarkers.set(key, marker)
+    renderedAggregates.set(key, aggregate)
 
     marker.addTo(markerLayer)
+    marker.getElement()?.querySelector('.travel-map-photo-cluster, .travel-map-pin-glyph')?.classList.toggle('is-active', Boolean(containsSelected))
   })
+  previousMarkers.forEach((marker) => markerLayer.removeLayer(marker))
 
   if (props.journeyPlaybackActive && syncJourneyPreview()) {
     pendingPreviewMarkerKey = null
@@ -1634,7 +1693,7 @@ watch([previewPhoto, previewSize, mapSettingsOpen], async () => {
     observedPreviewElement = previewElement.value
     if (observedPreviewElement) mapResizeObserver?.observe(observedPreviewElement)
   }
-  queueMapResize()
+  if (!props.preserveUserView) queueMapResize()
 }, { flush: 'post' })
 
 watch(
@@ -1659,6 +1718,14 @@ watch(
       pendingPreviewMarkerKey = selectedKey
     }
 
+    if (props.preserveUserView && !props.journeyPlaybackActive && mode === previousMode) {
+      const clicked = [...renderedAggregates.values()].find((item) => clickedPreviewAnchor && previewAnchorIdentity(item) === clickedPreviewAnchor.identity)
+      if (!selectedKey || (clicked && aggregateContainsSelection(clicked))) {
+        updateMarkerSelection()
+        return
+      }
+      clickedPreviewAnchor = null
+    }
     scheduleRenderClusters(0)
   },
   { immediate: true },

@@ -8,6 +8,8 @@ const TravelImportDialog = defineAsyncComponent(() => import('./travel-import/Tr
 const TravelRecordEditDialog = defineAsyncComponent(() => import('./travel-import/TravelRecordEditDialog.vue'))
 
 const props = defineProps({
+  embedded: Boolean,
+  initialAction: { type: String, default: '' },
   route: {
     type: String,
     default: 'travel',
@@ -18,7 +20,11 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['open-household-travel-ledger', 'record-focus-consumed'])
+const emit = defineEmits(['open-household-travel-ledger', 'record-focus-consumed', 'initial-action-consumed', 'records-changed'])
+function recordsChanged(payload) { if (props.embedded) payload ? emit('records-changed', payload) : emit('records-changed') }
+function handlePlanCreated(payload) {
+  if (payload?.id != null) recordsChanged({ kind: 'trip', id: payload.id })
+}
 
 const primaryTab = ref('map')
 const workflowMode = ref('')
@@ -294,6 +300,7 @@ function openPhotos(focusRequest = null) {
 }
 
 async function handleWorkflowComplete(payload) {
+  recordsChanged()
   const knownPlanIds = new Set((travelPortfolio.value?.plans || []).map((plan) => String(plan.id)))
   if (payload?.planId) currentPlanId.value = String(payload.planId)
   hubPlaceFocusRequest.value = null
@@ -322,6 +329,7 @@ async function refreshTravelPortfolio() {
 }
 
 async function handleImportSaved(result) {
+  recordsChanged()
   importDialog.open = false
   importDialog.files = []
   showNotice(formatImportNotice(result))
@@ -341,6 +349,7 @@ function openRecordEditor({ planId, recordId, files } = {}) {
 }
 
 async function handleRecordEdited(kind, payload) {
+  recordsChanged()
   recordEditor.open = false
   recordEditor.files = []
   showNotice(kind === 'deleted' ? '기록을 삭제했습니다.' : formatRecordPhotoNotice(payload || {}))
@@ -355,6 +364,7 @@ function openRouteEditorFromImport({ planId }) {
 }
 
 async function closeTravelSetup() {
+  recordsChanged()
   hubPlaceFocusRequest.value = null
   await loadTravelSummary()
   openMap()
@@ -436,9 +446,38 @@ watch(
       emit('record-focus-consumed', { token })
       return
     }
+    if (props.embedded && request?.sourceType === 'routes') {
+      openRoutes(request)
+      emit('record-focus-consumed', { token })
+      return
+    }
+    if (props.embedded && request?.sourceType === 'memory-create') {
+      openMemories({ planId: request.planId, create: true, point: request.point })
+      emit('record-focus-consumed', { token })
+      return
+    }
+    if (props.embedded && (request?.sourceType === 'import' || request?.sourceType === 'photos')) {
+      if (request.planId) currentPlanId.value = String(request.planId)
+      openImport({ ...request, mode: request.sourceType === 'photos' ? 'photos' : request.mode })
+      emit('record-focus-consumed', { token })
+      return
+    }
+    if (request?.sourceType === 'map' || request?.sourceType === 'photo-editor') {
+      currentPlanId.value = String(request.planId)
+      openMap()
+      if (request.sourceType === 'photo-editor') openRecordEditor(request)
+      emit('record-focus-consumed', { token })
+      return
+    }
     if (request?.sourceType === 'plan') {
       currentPlanId.value = String(request.planId)
       openTravelManager()
+      emit('record-focus-consumed', { token })
+      return
+    }
+    if (props.embedded && request?.sourceType === 'finance') {
+      if (request.planId) currentPlanId.value = String(request.planId)
+      openFinanceEditor()
       emit('record-focus-consumed', { token })
       return
     }
@@ -447,12 +486,32 @@ watch(
   { immediate: true },
 )
 
-onMounted(loadTravelSummary)
+onMounted(async () => {
+  await loadTravelSummary()
+  if (props.embedded && props.initialAction === 'create-plan' && !props.recordFocusRequest?.token) {
+    createTravel()
+    emit('initial-action-consumed')
+  }
+})
 </script>
 
 <template>
   <div class="workspace-stack travel-unified-shell">
-    <section v-if="primaryTab !== 'map' && primaryTab !== 'setup'" class="panel travel-record-switcher">
+    <section v-if="embedded && primaryTab === 'map'" class="panel">
+      <div class="entry-editor__actions" aria-label="여행 기록 도구">
+        <label>여행 선택 <select v-model="currentPlanId"><option value="">여행 선택</option><option v-for="plan in travelPortfolio?.plans || []" :key="plan.id" :value="String(plan.id)">{{ plan.name }}</option></select></label>
+        <button class="button" type="button" @click="createTravel">여행 만들기</button>
+        <button class="button" type="button" @click="openTravelManager">여행 관리</button>
+        <button class="button" type="button" @click="openMemories({ planId: currentPlanId, create: true })">장소 기록</button>
+        <button class="button" type="button" @click="openRoutes({ planId: currentPlanId })">경로 관리</button>
+        <button class="button" type="button" @click="openImport({ planId: currentPlanId })">사진·GPX 가져오기</button>
+        <button class="button" type="button" @click="openPhotos({ planId: currentPlanId })">사진 보기</button>
+        <button class="button" type="button" @click="openFinance">여행 가계부</button>
+      </div>
+      <p v-if="travelSummaryError" role="alert">{{ travelSummaryError }}</p>
+      <p v-if="importNotice" role="status">{{ importNotice }}</p>
+    </section>
+    <section v-if="!embedded && primaryTab !== 'map' && primaryTab !== 'setup'" class="panel travel-record-switcher">
       <div class="panel__header">
         <div>
           <h2>여행 기록</h2>
@@ -498,7 +557,7 @@ onMounted(loadTravelSummary)
       </div>
     </section>
 
-    <div v-show="primaryTab === 'map'" class="workspace-stack">
+    <div v-if="!embedded" v-show="primaryTab === 'map'" class="workspace-stack">
       <TravelMyMapWorkspace
         :active="primaryTab === 'map'"
         :plans="travelPortfolio?.plans || []"
@@ -548,6 +607,7 @@ onMounted(loadTravelSummary)
         <button class="button button--ghost" type="button" @click="financeLegacyOpen = true">
           기존 여행 예산/지출 보기
         </button>
+        <button v-if="embedded" class="button button--ghost" type="button" @click="closeTravelSetup">여행 도구로 돌아가기</button>
       </div>
     </section>
 
@@ -568,6 +628,7 @@ onMounted(loadTravelSummary)
         @request-open-finance="handleRequestOpenFinance"
         @request-open-log="handleRequestOpenLog"
         @workflow-complete="handleWorkflowComplete"
+        @plan-created="handlePlanCreated"
         :external-refresh-key="hubRefreshKey"
         :external-notice="hubNotice"
         @request-open-import="openImport"

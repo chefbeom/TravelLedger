@@ -35,7 +35,7 @@ test('통합 지도는 출처를 조합하고 화면 너비에 맞으며 독립 
   await expect.poll(() => requests.some(r => r.path === '/api/record-map/home/shared-trips')).toBeTruthy()
   await expect(page.getByLabel('공유 여행 선택')).toHaveValue('')
   await expect(page.getByLabel('공유 여행 선택').locator('option')).toHaveCount(2)
-  await page.getByRole('button', { name: '기본 표시 저장' }).click()
+  await page.getByRole('button', { name: '현재 보기 저장' }).click()
   await expect.poll(() => requests.some(r => r.path.endsWith('/record-map-display') && r.method === 'PUT' && r.body.payload.sharedTrips)).toBeTruthy()
   await page.getByText('레이어 및 설정', { exact: true }).click()
   await page.getByRole('button', { name: '추가', exact: true }).click()

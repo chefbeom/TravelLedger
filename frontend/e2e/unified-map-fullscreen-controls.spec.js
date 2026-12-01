@@ -55,7 +55,7 @@ test('전체 화면은 앱 도구와 분리되고 지도 도구와 선택을 사
   await map.getByText('경로 선택', { exact: true }).click()
   await map.getByRole('button', { name: '추가', exact: true }).click()
   await expect(map.getByRole('button', { name: '장소 추가' })).toBeVisible()
-  await map.getByRole('button', { name: '경로 추가' }).click()
+  await map.getByRole('button', { name: '경로 추가', exact: true }).click()
   await expect(map.getByRole('dialog', { name: '지도 경로 편집' })).toBeVisible()
   await map.getByRole('dialog', { name: '지도 경로 편집' }).getByRole('button', { name: '취소' }).click()
   await map.getByRole('button', { name: '추가', exact: true }).click()

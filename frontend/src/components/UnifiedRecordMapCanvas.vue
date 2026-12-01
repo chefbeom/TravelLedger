@@ -1,10 +1,12 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
+import { travelMapRouteSummary } from '../lib/travelMapDetails.js'
+import { formatDate } from '../lib/uiFormat.js'
 
 // Data is already filtered by the parent according to layers. No source data is
 // mutated here; saving preferences and opening details also belong to the parent.
-defineProps({
+const props = defineProps({
   markers: { type: Array, default: () => [] },
   photoPins: { type: Array, default: () => [] },
   photoClusters: { type: Array, default: () => [] },
@@ -28,6 +30,7 @@ const emit = defineEmits([
   'update:layers', 'save-defaults', 'add', 'update:display-mode',
   'select-marker', 'select-photo-pin', 'select-cluster', 'select-route',
   'preview-cluster', 'clear-selection', 'pick-location', 'fullscreen-change', 'viewport-change',
+  'fit-all',
 ])
 
 function setLayer(layers, key, checked) {
@@ -40,6 +43,25 @@ function closeOtherMenus(event) {
   })
 }
 const fullscreenButton = ref(null)
+const panel = ref(null)
+const routeGroups = computed(() => {
+  const groups = new Map()
+  for (const route of props.routes) {
+    const key = JSON.stringify([route.sourceLayer, route.shareId, route.planId ?? route.planName])
+    if (!groups.has(key)) groups.set(key, { key, title: route.planName || (route.sourceLayer === 'independent' ? '독립 경로' : '여행 미지정'), routes: [] })
+    groups.get(key).routes.push(route)
+  }
+  return [...groups.values()]
+})
+function focusRoute(route) { panel.value?.focusRoute(route) }
+async function chooseRoute(route, event) {
+  emit('select-route', route)
+  const menu = event.currentTarget?.closest('details')
+  if (menu) { menu.open = false; menu.querySelector('summary')?.focus({ preventScroll: true }) }
+  await nextTick()
+  focusRoute(route)
+}
+defineExpose({ focusRoute, fitAll: () => panel.value?.fitToAll() })
 let fullscreenActive = false
 function onFullscreenChange(value) {
   const exiting = fullscreenActive && !value
@@ -52,13 +74,14 @@ function onFullscreenChange(value) {
 <template>
   <section class="unified-map" aria-label="통합 기록 지도" :aria-busy="loading">
     <TravelMyMapClusterPanel
-      :active="active" workspace-layout include-record-markers preserve-user-view
+      ref="panel" :active="active" :auto-fit-ready="!loading" workspace-layout include-record-markers preserve-user-view
       :markers="markers" :photo-pins="photoPins" :photo-clusters="photoClusters" :routes="routes"
       :display-mode="displayMode" :tile-provider="tileProvider"
       :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId" :selected-cluster-id="selectedClusterId"
       :fit-request-key="fitRequestKey" :focus-target="focusTarget" :enable-pick-location="enablePickLocation"
       @select-marker="emit('select-marker', $event)" @select-photo-pin="emit('select-photo-pin', $event)"
       @select-cluster="emit('select-cluster', $event)" @preview-cluster="emit('preview-cluster', $event)"
+      @select-route="emit('select-route', $event)"
       @clear-selection="emit('clear-selection')" @pick-location="emit('pick-location', $event)"
       @fullscreen-change="onFullscreenChange"
       @viewport-change="emit('viewport-change', $event)"
@@ -70,7 +93,7 @@ function onFullscreenChange(value) {
             <span aria-label="지도 확대 수준">{{ controls.zoom }}</span>
             <button type="button" aria-label="지도 확대" @click="controls.zoomIn">+</button>
           </div>
-          <button type="button" @click="controls.fitAll">전체 보기</button>
+          <button type="button" @click="emit('fit-all')">전체 보기</button>
           <button ref="fullscreenButton" type="button" :aria-pressed="controls.isFullscreen" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
         </nav>
       </template>
@@ -92,14 +115,20 @@ function onFullscreenChange(value) {
                     <option value="cluster">사진 보기</option><option value="pin">핀 보기</option>
                   </select>
                 </label>
-                <button type="button" :disabled="savingDefaults" @click="emit('save-defaults', { layers: { ...layers }, displayMode })">{{ savingDefaults ? '저장 중…' : '기본 표시 저장' }}</button>
+                <button type="button" :disabled="savingDefaults" @click="emit('save-defaults', { layers: { ...layers }, displayMode })">{{ savingDefaults ? '저장 중…' : '현재 보기 저장' }}</button>
               </div>
             </details>
             <button type="button" @click="emit('add')">추가</button>
             <details v-if="routes.length" class="unified-map__menu" @toggle="closeOtherMenus">
               <summary>경로 선택</summary>
               <div class="unified-map__menu-content unified-map__routes">
-                <button v-for="(route, index) in routes" :key="route.id ?? index" type="button" @click="emit('select-route', route)">{{ route.title || `경로 ${index + 1}` }}</button>
+                <section v-for="group in routeGroups" :key="group.key" class="unified-map__route-group">
+                  <strong>{{ group.title }}</strong>
+                  <button v-for="(route, index) in group.routes" :key="route.id ?? index" type="button" @click="chooseRoute(route, $event)">
+                    {{ route.title || `경로 ${index + 1}` }}
+                    <small v-if="route.routeDate || travelMapRouteSummary(route)">{{ [route.routeDate && formatDate(route.routeDate), travelMapRouteSummary(route)].filter(Boolean).join(' · ') }}</small>
+                  </button>
+                </section>
               </div>
             </details>
           </div>
@@ -107,6 +136,8 @@ function onFullscreenChange(value) {
           <p v-if="error" class="unified-map__message unified-map__message--error" role="alert">{{ error }}</p>
         </div>
         <div id="unified-map-home-controls" class="unified-map__home-controls"><slot name="home-controls" /></div>
+      </template>
+      <template #workspace-dialogs>
         <div id="unified-map-home-dialog" />
       </template>
     </TravelMyMapClusterPanel>
@@ -138,6 +169,8 @@ function onFullscreenChange(value) {
 .unified-map input { width: 20px; height: 20px; }
 .unified-map__mode { display: grid; gap: 4px; }
 .unified-map__routes button { text-align: left; }
+.unified-map__route-group { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.unified-map__route-group small { display: block; }
 .unified-map__message { width: fit-content; max-width: 100%; margin: 6px 0 0; padding: 8px; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; overflow-wrap: anywhere; }
 .unified-map__message--error { color: #b42318; }
 .unified-map :is(button, summary, input, select):focus-visible { outline: 3px solid #3182f6; outline-offset: 2px; }
@@ -146,6 +179,9 @@ function onFullscreenChange(value) {
 </style>
 
 <style>
+/* The dialog host must sit above the sibling toolbar without blocking the map. */
+#unified-map-home-dialog { position: absolute; inset: 0; z-index: 1100; pointer-events: none; }
+#unified-map-home-dialog > * { pointer-events: auto; }
 /* The app chrome sits outside the map's stacking context. Hide only while
    this workspace owns fullscreen; it returns unchanged on exit. */
 .app-shell:has(.unified-map .travel-map--fullscreen) > .theme-switcher,

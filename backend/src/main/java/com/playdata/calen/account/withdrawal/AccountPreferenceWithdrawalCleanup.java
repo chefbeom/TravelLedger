@@ -37,6 +37,8 @@ public class AccountPreferenceWithdrawalCleanup {
                 .setParameter("userId", userId).executeUpdate();
         entities.createQuery("delete from HouseholdGoal goal where goal.owner.id = :userId")
                 .setParameter("userId", userId).executeUpdate();
+        entities.createQuery("delete from PersonalMap map where map.owner.id = :userId")
+                .setParameter("userId", userId).executeUpdate();
         user.setHouseholdAggregateSettingsJson(null);
     }
 }

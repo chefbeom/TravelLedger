@@ -15,8 +15,9 @@ import TravelMapPanel from './TravelMapPanel.vue'
 import RecordMapDialog from './RecordMapDialog.vue'
 import RecordMapSidebar from './RecordMapSidebar.vue'
 
-const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number], initialAction: { type: String, default: '' }, initialPhotos: { type: Array, default: () => [] } })
-const emit = defineEmits(['open-travel', 'place-focus-consumed', 'initial-action-consumed'])
+const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number], embedded: Boolean, initialAction: { type: String, default: '' }, initialPhotos: { type: Array, default: () => [] }, initialPoint: Object, initialCollectionId: [String, Number] })
+const emit = defineEmits(['open-travel', 'place-focus-consumed', 'initial-action-consumed', 'records-changed'])
+function recordsChanged(payload) { if (props.embedded) payload ? emit('records-changed', payload) : emit('records-changed') }
 const readOnly = computed(() => props.publicView || Boolean(props.token))
 const snapshot = ref({ places: [], collections: [], visits: [], totalPlaces: 0, totalPages: 0 })
 const listSnapshot = ref({ places: [], collections: [], visits: [], totalPlaces: 0, totalPages: 0 })
@@ -159,10 +160,10 @@ async function submitSearch() {
     if (sequence !== locationSequence) return
     locationResults.value = rows; lastLocationQuery.value = query
     locationHistory.value = [...rows, ...locationHistory.value].slice(0, 40)
-    locationMessage.value = rows.length ? `검색 후보 ${rows.length}개 · 지도 핀의 번호와 목록을 함께 확인하세요.` : '검색 결과가 없습니다. 출구·상호 정보가 없으면 상세 주소나 주변 지역을 함께 검색해 주세요.'
+    locationMessage.value = rows.length ? (props.embedded ? `검색 후보 ${rows.length}개 · 원하는 위치를 선택하거나 저장하세요.` : `검색 후보 ${rows.length}개 · 지도 핀의 번호와 목록을 함께 확인하세요.`) : '검색 결과가 없습니다. 출구·상호 정보가 없으면 상세 주소나 주변 지역을 함께 검색해 주세요.'
     sidebarOpen.value = true
     await nextTick()
-    if (sequence === locationSequence && rows.length) focusLocation(rows[0], compact.value)
+    if (sequence === locationSequence && rows.length) focusLocation(rows[0], compact.value && !props.embedded)
   } catch (e) { if (sequence === locationSequence && e.name !== 'AbortError') locationMessage.value = e.message }
   finally { if (sequence === locationSequence) locationLoading.value = false }
 }
@@ -203,7 +204,8 @@ onMounted(() => {
   refreshFrame(); requestAnimationFrame(refreshFrame); window.addEventListener('resize', refreshFrame)
   frameObserver = new ResizeObserver(refreshFrame)
   if (frameRef.value) { frameObserver.observe(frameRef.value); frameObserver.observe(frameRef.value.parentElement) }
-  if (!readOnly.value && props.initialAction === 'place') beginPlace()
+  if (props.embedded) sidebarOpen.value = true
+  if (!readOnly.value && props.initialAction === 'place') beginPlace(props.initialPoint)
   if (!readOnly.value && props.initialAction === 'photo') nextTick(() => photoInput.value?.click())
   if (!readOnly.value && props.initialPhotos.length) photoPicked({ target: { files: props.initialPhotos, value: '' } })
   if (props.initialAction || props.initialPhotos.length) emit('initial-action-consumed')
@@ -226,7 +228,7 @@ async function act(action) {
   try { await action() } catch (e) { error.value = e.message || '요청을 처리하지 못했습니다.' }
   finally { busy.value = false }
 }
-function defaultCollections() { return filters.collectionId ? [Number(filters.collectionId)] : [] }
+function defaultCollections() { const id = props.embedded && props.initialCollectionId != null && props.initialCollectionId !== '' ? props.initialCollectionId : filters.collectionId; return id ? [Number(id)] : [] }
 function resetVisit(placeId = null) {
   Object.assign(visitForm, { id: null, placeId, title: '', memo: '', date: todayIso(), time: '' })
   photosPending.value = []
@@ -255,7 +257,7 @@ async function photoPicked(event) {
   const files = [...(event.target.files || [])]
   event.target.value = ''
   if (!files.length) return
-  beginPlace(null, false)
+  beginPlace(props.embedded ? props.initialPoint : null, false)
   visitForm.date = ''
   photosPending.value = files
   dirty.value = true
@@ -315,6 +317,7 @@ function validateFiles() {
 async function uploadPending(visitId) {
   while (photosPending.value.length) {
     await api.photo(visitId, photosPending.value[0])
+    recordsChanged()
     photosPending.value = photosPending.value.slice(1)
   }
 }
@@ -325,9 +328,11 @@ function savePlace() {
     if (placeForm.recordNow && !visitForm.date) throw new Error('방문 날짜를 입력해 주세요.')
     if (await photosHaveDistantLocations(photosPending.value)
         && !window.confirm('선택한 사진의 촬영 위치가 서로 멀리 떨어져 있습니다. 모두 이 장소에 함께 저장할까요?')) return
+    const creating = !placeForm.id
     const result = await api.place(placeForm.id, { name: placeForm.name, memo: placeForm.memo, country: placeForm.country, region: placeForm.region,
       latitude: Number(placeForm.latitude), longitude: Number(placeForm.longitude), visited: placeForm.visited, collectionIds: placeForm.collectionIds })
     placeForm.id = result.id
+    recordsChanged(creating && result.id != null ? { kind: 'place', id: result.id } : undefined)
     if (placeForm.recordNow || photosPending.value.length || visitForm.id) {
       const visit = await api.visit(result.id, visitForm.id, { title: visitForm.title || placeForm.name, memo: visitForm.memo, date: placeForm.recordNow ? visitForm.date : null, time: placeForm.recordNow ? (visitForm.time || null) : null })
       visitForm.id = visit.id
@@ -346,6 +351,7 @@ function addInlineCategory() {
     const existing = snapshot.value.collections.find(c => c.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())
     const category = existing || await api.collection(null, { name, memo: '', colorHex: '#009E8C' })
     if (!existing) {
+      recordsChanged()
       snapshot.value = { ...snapshot.value, collections: [...snapshot.value.collections, category] }
       listSnapshot.value = { ...listSnapshot.value, collections: [...listSnapshot.value.collections, category] }
     }
@@ -367,6 +373,7 @@ function saveVisit() {
         && !window.confirm('선택한 사진의 촬영 위치가 서로 멀리 떨어져 있습니다. 모두 이 장소에 함께 저장할까요?')) return
     const result = await api.visit(visitForm.placeId, visitForm.id, { title: visitForm.title || snapshot.value.places.find(p => p.id === visitForm.placeId)?.name || '방문 기록',
       memo: visitForm.memo, date: visitForm.date || null, time: visitForm.date ? (visitForm.time || null) : null })
+    recordsChanged()
     visitForm.id = result.id
     try { await uploadPending(result.id) }
     catch (e) { throw new Error('기록은 저장됐지만 일부 사진을 올리지 못했습니다. 창을 닫지 말고 다시 저장하면 남은 사진만 올립니다. ' + (e.message || '')) }
@@ -377,24 +384,25 @@ function beginCollections() { dirty.value = false; Object.assign(collectionForm,
 function saveCollection() {
   act(async () => {
     await api.collection(collectionForm.id, { name: collectionForm.name, memo: collectionForm.memo, colorHex: collectionForm.colorHex })
+    recordsChanged()
     dirty.value = false; Object.assign(collectionForm, { id: null, name: '', memo: '', colorHex: '#009E8C' }); await load(); feedback.value = '모음을 저장했습니다.'
   })
 }
 function deleteCollection(collection) {
   if (!window.confirm('“' + collection.name + '” 모음을 삭제할까요? 장소·방문 기록·사진은 유지되고 이 모음의 공유 링크는 종료됩니다.')) return
-  act(async () => { await api.deleteCollection(collection.id); if (String(filters.collectionId) === String(collection.id)) filters.collectionId = ''; await load(); feedback.value = '모음만 삭제했습니다.' })
+  act(async () => { await api.deleteCollection(collection.id); recordsChanged(); if (String(filters.collectionId) === String(collection.id)) filters.collectionId = ''; await load(); feedback.value = '모음만 삭제했습니다.' })
 }
 function deletePlace(place) {
   if (!window.confirm('“' + place.name + '” 저장 장소를 삭제할까요? 여행 원본은 유지됩니다. 사진이나 기록이 있으면 먼저 정리해야 합니다.')) return
-  act(async () => { await api.deletePlace(place.id); modal.value = ''; selectedPlaceId.value = null; await load() })
+  act(async () => { await api.deletePlace(place.id); recordsChanged(); modal.value = ''; selectedPlaceId.value = null; await load() })
 }
 function deleteVisit(visit) {
   if (!window.confirm(visit.date ? '이 방문 기록과 첨부 사진을 삭제할까요? 장소와 모음은 유지됩니다.' : '이 사진 묶음과 첨부 사진을 삭제할까요? 장소와 모음은 유지됩니다.')) return
-  act(async () => { await api.deleteVisit(Number(visit.id.split(':')[1])); await load(); await loadDetail(0) })
+  act(async () => { await api.deleteVisit(Number(visit.id.split(':')[1])); recordsChanged(); await load(); await loadDetail(0) })
 }
 function deletePhoto(photo) {
   if (!window.confirm('이 첨부 사진을 삭제할까요?')) return
-  act(async () => { await api.deletePhoto(Number(photo.id.split(':')[1])); await load(); await loadDetail(detailPage.value); modal.value = 'detail' })
+  act(async () => { await api.deletePhoto(Number(photo.id.split(':')[1])); recordsChanged(); await load(); await loadDetail(detailPage.value); modal.value = 'detail' })
 }
 function selectPlace(item) {
   if (item?.recordMapLocation) { focusLocation(item); return }
@@ -482,7 +490,7 @@ async function loadCandidates(page) {
   try { candidates.value = await api.candidates(page) } catch (e) { error.value = e.message }
 }
 function importTravel(item) {
-  act(async () => { const result = await api.importTravel(item.id, candidateCollections.value); modal.value = ''; await load(); selectedPlaceId.value = result.id; feedback.value = '여행 원본을 유지하며 장소를 연결했습니다.' })
+  act(async () => { const result = await api.importTravel(item.id, candidateCollections.value); recordsChanged(); modal.value = ''; await load(); selectedPlaceId.value = result.id; feedback.value = '여행 원본을 유지하며 장소를 연결했습니다.' })
 }
 async function beginShare() {
   dirty.value = false; shareUrl.value = ''; includeVisits.value = false
@@ -549,7 +557,13 @@ onBeforeUnmount(() => {
     </header>
     <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
     <p v-if="feedback" class="feedback feedback--success" role="status">{{ feedback }}</p>
-    <div ref="frameRef" class="record-map-frame" :style="{ '--record-map-height': frameHeight + 'px' }">
+    <div v-if="embedded" class="record-map-embedded-list">
+      <RecordMapSidebar :open="sidebarOpen" :tab="view" :read-only="readOnly" :busy="busy" :loading="loading || listLoading" :filters="filters" :snapshot="listSnapshot" :places="listPlaces" :visits="diaryVisits" :selected="selectedPlace"
+        :search-mode="searchMode" :search-text="searchText" :locations="locationResults" :location-loading="locationLoading" :location-message="locationMessage"
+        :selected-location-id="foundLocation?.id" :suggestions="suggestions" :related-queries="relatedQueries" :map-limits="snapshot"
+        @toggle="sidebarOpen = !sidebarOpen" @tab="switchTab" @search-text="updateSearch" @search-mode="changeSearchMode" @search="submitSearch" @filter="setFilter" @collection="selectCollection" @select="openDetail" @detail="openDetail" @photo="openPhoto" @location="focusLocation($event, false)" @save-location="saveLocation" @related="searchRelated" @page="filters.page = $event" @collections="beginCollections" @share="beginShare"><template #actions><div v-if="!readOnly" ref="sidebarActionsAnchor"></div></template></RecordMapSidebar>
+    </div>
+    <div v-else ref="frameRef" class="record-map-frame" :style="{ '--record-map-height': frameHeight + 'px' }">
     <TravelMyMapClusterPanel ref="mapRef" active workspace-layout include-record-markers :workspace-sidebar-open="sidebarOpen" :overlay-revision="String(sidebarOpen) + view + String(compact)" :markers="data.markers" :photo-pins="data.photoPins" :photo-clusters="data.photoClusters"
       :display-mode="displayMode" :fit-request-key="fitKey" :focus-target="focusTarget" :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId"
       :selected-cluster-id="selectedPlaceId ? 'place:' + selectedPlaceId : null"
@@ -677,6 +691,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.record-map-embedded-list :deep(.record-map-sidebar) { position: relative; inset: auto; width: 100%; max-width: 100%; max-height: 32rem; box-shadow: none; }
+.record-map-embedded-list :deep(.record-map-sidebar.is-open) { bottom: auto; }
 :global(body:has(.record-map-workspace .travel-map--fullscreen) .pet-companion) { display: none !important; }
 :global(body:has(.record-map-workspace .travel-map--fullscreen) .theme-switcher) { display:none !important; }
 .record-map-workspace > .feedback { margin:0; padding:6px 10px; font-size:.8rem; }

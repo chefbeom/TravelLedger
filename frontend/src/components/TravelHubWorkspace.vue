@@ -116,6 +116,7 @@ const emit = defineEmits([
   'request-open-public-trips',
   'record-focus-consumed',
   'workflow-complete',
+  'plan-created',
   'workflow-close',
   'request-open-import',
   'request-open-record-editor',
@@ -1880,6 +1881,7 @@ async function handleSubmitPlan() {
     } else {
       const created = await createTravelPlan(buildPlanPayload())
       preferredPlanId = String(created.id)
+      if (created.id != null) emit('plan-created', { id: created.id })
       setFeedback('새 여행을 만들었습니다.')
     }
     await refreshTravelData(preferredPlanId, props.route === 'photo-album')

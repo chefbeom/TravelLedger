@@ -96,12 +96,14 @@ const props = defineProps({
   workspaceSidebarOpen: { type: Boolean, default: false },
   overlayRevision: { type: String, default: '' },
   preserveUserView: { type: Boolean, default: false },
+  autoFitReady: { type: Boolean, default: true },
 })
 
 const emit = defineEmits([
   'viewport-change',
   'select-cluster',
   'select-marker',
+  'select-route',
   'select-photo-pin',
   'preview-cluster',
   'fullscreen-change',
@@ -743,16 +745,18 @@ function collectBounds() {
       points.push([normalized.latitude, normalized.longitude])
     }
   })
+  if (props.workspaceLayout) {
+    const alternate = props.displayMode === 'pin' ? props.photoClusters : props.photoPins
+    const normalize = props.displayMode === 'pin' ? normalizeCluster : normalizePhotoPin
+    for (const raw of alternate ?? []) {
+      const entry = normalize(raw)
+      if (entry) points.push([entry.latitude, entry.longitude])
+    }
+  }
 
-  ;(props.routes ?? []).forEach((route) => {
-    ;(route.points ?? []).forEach((point) => {
-      const latitude = Number(point?.latitude)
-      const longitude = Number(point?.longitude)
-      if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-        points.push([latitude, longitude])
-      }
-    })
-  })
+  for (const route of props.routes ?? []) {
+    for (const coordinate of routeCoordinates(route)) points.push(coordinate)
+  }
 
   return points
 }
@@ -810,6 +814,23 @@ function fitToAll({ animate = true } = {}) {
     duration: SMOOTH_ZOOM_DURATION,
     easeLinearity: 0.2,
   })
+}
+
+function routeCoordinates(route) {
+  return (Array.isArray(route?.points) ? route.points : []).flatMap(point => {
+    if (point?.latitude == null || point?.longitude == null || point.latitude === '' || point.longitude === '') return []
+    const latitude = Number(point.latitude), longitude = Number(point.longitude)
+    return Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+      ? [[latitude, longitude]] : []
+  })
+}
+
+function focusRoute(route) {
+  const coordinates = routeCoordinates(route)
+  if (!mapInstance || coordinates.length < 2) return
+  markUserNavigation()
+  cancelFocusZoom()
+  mapInstance.fitBounds(coordinates, { ...getMapFitPadding(), maxZoom: 16, animate: true, duration: SMOOTH_ZOOM_DURATION })
 }
 
 function buildRecordMarkerIcon(marker, active) {
@@ -893,16 +914,7 @@ function renderRoutes() {
   routeLayer.clearLayers()
 
   ;(props.routes ?? []).forEach((route) => {
-    const points = (route.points ?? [])
-      .map((point) => {
-        const latitude = Number(point?.latitude)
-        const longitude = Number(point?.longitude)
-        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-          return null
-        }
-        return [latitude, longitude]
-      })
-      .filter(Boolean)
+    const points = routeCoordinates(route)
 
     if (points.length < 2) {
       return
@@ -918,6 +930,7 @@ function renderRoutes() {
       if (event?.originalEvent) {
         L.DomEvent.stopPropagation(event.originalEvent)
       }
+      if (props.workspaceLayout) emit('select-route', route)
     })
 
     if (route.title) {
@@ -1229,10 +1242,10 @@ function renderMap({ shouldFit = false } = {}) {
   renderRoutes()
 
   const hasDataBounds = collectBounds().length > 0
-  if ((!props.preserveUserView || !hasUserNavigated) && (!hasFittedInitialView || shouldFit || (hasDataBounds && !hasFittedDataView))) {
+  if (props.autoFitReady && (!props.preserveUserView || !hasUserNavigated) && (!hasFittedInitialView || shouldFit || (hasDataBounds && !hasFittedDataView))) {
     hasFittedInitialView = true
     hasFittedDataView = hasDataBounds || hasFittedDataView
-    fitToAll({ animate: !shouldFit })
+    fitToAll({ animate: !shouldFit && !props.preserveUserView })
     queueMapResize()
     scheduleRenderClusters(0)
     return
@@ -1502,7 +1515,7 @@ async function focusJourneyRecord(point, zoom = 16) {
     if (sequence === journeyLegSequence) isPreparingJourneyLeg = false
   }
 }
-defineExpose({ prepareJourneyLeg, cancelJourneyLeg, previewRecordMarker, focusJourneyRecord })
+defineExpose({ prepareJourneyLeg, cancelJourneyLeg, previewRecordMarker, focusJourneyRecord, focusRoute, fitToAll })
 
 watch(() => props.overlayRevision, async () => {
   await nextTick()
@@ -1770,11 +1783,13 @@ watch(
 watch(
   () => props.fitRequestKey,
   () => {
-    if (!mapInstance || (props.preserveUserView && hasUserNavigated)) {
+    if (!mapInstance || !props.autoFitReady || (props.preserveUserView && hasUserNavigated)) {
       return
     }
 
-    fitToAll({ animate: true })
+    // The home overview is a starting view, not a delayed camera move. Apply
+    // it before the first rendered markers become interactive.
+    fitToAll({ animate: !props.preserveUserView })
     queueMapResize()
   },
 )
@@ -1914,6 +1929,7 @@ watch(
         <slot name="fullscreen-overlay" :is-fullscreen="isFullscreen" :has-preview="Boolean(previewPhoto)" />
       </div>
     </div>
+    <slot v-if="props.workspaceLayout" name="workspace-dialogs" :is-fullscreen="isFullscreen" />
     <div v-if="isFullscreen" class="travel-map__fullscreen-dialog" @pointerdown.stop @pointerup.stop @touchstart.stop @touchend.stop @click.stop>
       <slot name="fullscreen-dialog" :is-fullscreen="isFullscreen" />
     </div>

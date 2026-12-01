@@ -83,6 +83,8 @@ export function buildSharedTripMapLayers(response) {
     if (!trip || !validId(trip.shareId)) continue
     const { shareId, planId } = trip
     const common = { sourceLayer: 'sharedTrips', shareId, planId, planName: trip.name || '', planColorHex: trip.colorHex || '' }
+    const records = Array.isArray(trip.records) ? trip.records : []
+    const recordById = new Map(records.filter(record => validId(record?.id)).map(record => [String(record.id), record]))
     const unique = (kind, id) => {
       if (!validId(id)) return null
       const key = sharedId(shareId, kind, id)
@@ -90,7 +92,7 @@ export function buildSharedTripMapLayers(response) {
       seen.add(key)
       return key
     }
-    for (const record of Array.isArray(trip.records) ? trip.records : []) {
+    for (const record of records) {
       const coordinates = point(record)
       if (!coordinates) continue
       const id = unique('record', record.id)
@@ -106,7 +108,9 @@ export function buildSharedTripMapLayers(response) {
       const clusterId = sharedId(shareId, 'photo-cluster', photo.id)
       const sourceRecordId = validId(photo.recordId) ? photo.recordId : null
       const recordId = sourceRecordId == null ? null : sharedId(shareId, 'record', sourceRecordId)
-      const details = { ...common, ...coordinates, recordId, sourceRecordId, sourceMediaId: photo.id }
+      const record = recordById.get(String(sourceRecordId))
+      const details = { ...common, ...coordinates, recordId, sourceRecordId, sourceMediaId: photo.id,
+        title: record?.title || record?.placeName || '', placeName: record?.placeName || '', memoryDate: record?.date || '' }
       map.photoPins.push({ ...details, mediaId, clusterId, photoUrl: photo.contentUrl })
       map.photoClusters.push({ ...details, id: clusterId, sourceId: photo.id, representativeRecordId: recordId,
         sourceRepresentativeRecordId: sourceRecordId, representativeMediaId: mediaId,

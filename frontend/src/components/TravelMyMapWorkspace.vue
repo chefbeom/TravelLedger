@@ -7,6 +7,7 @@ import {
   updateTravelMyMapPhotoClusterRepresentative,
 } from '../lib/api'
 import { formatDate, safeNumber } from '../lib/uiFormat'
+import { normalizeTravelMapPhoto, travelMapRouteSummary } from '../lib/travelMapDetails'
 import {
   buildTravelJourneyDays,
   buildTravelJourneyRoutePhotoDistances,
@@ -103,19 +104,6 @@ function setDetailError(message = '') {
   detailErrorMessage.value = message
 }
 
-function routeSummary(route) {
-  const distanceKm = safeNumber(route?.distanceKm)
-  const durationMinutes = safeNumber(route?.durationMinutes)
-  const stepCount = safeNumber(route?.stepCount)
-
-  return [
-    route?.transportMode || '',
-    distanceKm ? `${distanceKm.toFixed(2)}km` : '',
-    durationMinutes ? `${durationMinutes}분` : '',
-    stepCount ? `${stepCount.toLocaleString('ko-KR')}걸음` : '',
-  ].filter(Boolean).join(' / ')
-}
-
 function mergeClusterPhotos(existingPhotos = [], nextPhotos = []) {
   const merged = new Map()
   ;[...existingPhotos, ...nextPhotos].forEach((photo) => {
@@ -165,38 +153,6 @@ function sortPhotosByTime(photos = []) {
 
     return String(left?.id ?? '').localeCompare(String(right?.id ?? ''))
   })
-}
-
-function normalizeGlobalLightboxPhoto(photoPin) {
-  if (!photoPin?.mediaId || !photoPin?.photoUrl) {
-    return null
-  }
-
-  return {
-    id: photoPin.mediaId,
-    clusterId: photoPin.clusterId,
-    recordId: photoPin.recordId,
-    planId: photoPin.planId,
-    recordType: 'MEMORY',
-    planName: photoPin.planName,
-    planColorHex: photoPin.planColorHex,
-    originalFileName: photoPin.title || null,
-    caption: photoPin.title || null,
-    uploadedBy: null,
-    uploadedAt: null,
-    contentUrl: photoPin.photoUrl,
-    expenseDate: photoPin.memoryDate,
-    expenseTime: photoPin.memoryTime,
-    title: photoPin.title,
-    country: photoPin.country,
-    region: photoPin.region,
-    placeName: photoPin.placeName,
-    latitude: photoPin.latitude,
-    longitude: photoPin.longitude,
-    gpsLatitude: photoPin.latitude,
-    gpsLongitude: photoPin.longitude,
-    representativeOverride: photoPin.representativeOverride,
-  }
 }
 
 function applySelectedPhoto(detail, preferredPhotoId = null) {
@@ -1441,7 +1397,7 @@ const selectedClusterPhotosInTimeOrder = computed(() =>
 const allMapPhotosInTimeOrder = computed(() =>
   sortPhotosByTime(
     mergeLightboxPhotos(
-      visiblePhotoPins.value.map(normalizeGlobalLightboxPhoto).filter(Boolean),
+      visiblePhotoPins.value.map(normalizeTravelMapPhoto).filter(Boolean),
       selectedClusterPhotos.value,
     ),
   ),
@@ -1876,7 +1832,7 @@ watch(journeyRoutePath, (path) => {
                 <tr v-for="route in group.routes" :key="route.id">
                   <td>{{ formatDate(route.routeDate) }}</td>
                   <td>{{ route.title || '이동 경로' }}</td>
-                  <td>{{ routeSummary(route) || '-' }}</td>
+                  <td>{{ travelMapRouteSummary(route) || '-' }}</td>
                 </tr>
               </tbody>
             </table>

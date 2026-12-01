@@ -58,6 +58,7 @@ public class FamilyAlbumService {
 
     private static final int DEFAULT_MEDIA_PAGE_SIZE = 10;
     private static final int MAX_MEDIA_PAGE_SIZE = 50;
+    private static final String MEDIA_CONTENT_CACHE_VERSION = "?v=private-1";
 
     private final AppUserService appUserService;
     private final AppUserRepository appUserRepository;
@@ -350,15 +351,9 @@ public class FamilyAlbumService {
             throw new BadRequestException("앨범에 담을 사진이나 동영상을 하나 이상 선택해 주세요.");
         }
 
-        List<FamilyMediaAsset> mediaAssets = familyMediaAssetRepository.findAllById(mediaIds);
+        List<FamilyMediaAsset> mediaAssets = familyMediaAssetRepository.findAccessibleMedia(userId, mediaIds, category.getId());
         if (mediaAssets.size() != mediaIds.size()) {
             throw new NotFoundException("앨범에 담을 파일을 찾을 수 없습니다.");
-        }
-
-        boolean hasDifferentCategory = mediaAssets.stream()
-                .anyMatch(asset -> !Objects.equals(asset.getCategory().getId(), category.getId()));
-        if (hasDifferentCategory) {
-            throw new BadRequestException("앨범에는 같은 카테고리의 파일만 담을 수 있습니다.");
         }
 
         // Do not create new references to files still owned by a withdrawing account.
@@ -403,8 +398,8 @@ public class FamilyAlbumService {
 
     public MediaDownload getMediaDownload(Long userId, Long mediaId) {
         appUserService.getRequiredUser(userId);
-        FamilyMediaAsset media = getRequiredMedia(mediaId);
-        verifyCategoryAccess(userId, media.getCategory());
+        FamilyMediaAsset media = familyMediaAssetRepository.findAccessibleMedia(userId, List.of(mediaId), null).stream()
+                .findFirst().orElseThrow(() -> new NotFoundException("사진 또는 동영상을 찾을 수 없습니다."));
         return new MediaDownload(
                 media.getStoragePath(),
                 familyMediaStorageService.loadAsResource(media.getStoragePath()),
@@ -483,11 +478,6 @@ public class FamilyAlbumService {
             return;
         }
         throw new NotFoundException("가족 카테고리를 찾을 수 없습니다.");
-    }
-
-    private FamilyMediaAsset getRequiredMedia(Long mediaId) {
-        return familyMediaAssetRepository.findById(mediaId)
-                .orElseThrow(() -> new NotFoundException("사진 또는 동영상을 찾을 수 없습니다."));
     }
 
     private Comparator<FamilyMediaAsset> mediaComparator() {
@@ -607,7 +597,7 @@ public class FamilyAlbumService {
                 asset.isShared(),
                 asset.getCapturedAt(),
                 asset.getUploadedAt(),
-                "/api/family-album/media/" + asset.getId() + "/content"
+                "/api/family-album/media/" + asset.getId() + "/content" + MEDIA_CONTENT_CACHE_VERSION
         );
     }
 

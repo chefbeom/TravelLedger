@@ -26,6 +26,8 @@ $downloadLinkTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/
 $accessLogTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/drive/service/DriveDownloadLinkAccessLogServiceTest.java'
 $driveShareService = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/drive/service/DriveShareService.java'
 $driveShareTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/drive/service/DriveShareServiceTest.java'
+$driveShareController = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/drive/web/DriveShareController.java'
+$driveShareControllerTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/drive/web/DriveShareControllerTest.java'
 $travelTokenService = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/service/TravelPublicMediaTokenService.java'
 $travelTokenTest = Read-RequiredFile 'backend/src/test/java/com/playdata/calen/travel/service/TravelPublicMediaTokenServiceTest.java'
 $travelService = Read-RequiredFile 'backend/src/main/java/com/playdata/calen/travel/service/TravelService.java'
@@ -87,7 +89,7 @@ Assert-ContainsAll 'docs/drive_share_permissions.md' $driveShareDoc @(
     'VIEW',
     'DOWNLOAD',
     'EDIT',
-    'Direct shared download URL requests write an owner-scoped audit log',
+    'Authorized streaming requests write an owner-scoped audit log',
     'GET /api/file/share/{fileId}/access-logs'
 )
 
@@ -163,11 +165,27 @@ Assert-ContainsAll 'DriveShareService' $driveShareService @(
 Assert-ContainsAll 'DriveShareServiceTest' $driveShareTest @(
     'shareFilesStoresRequestedViewPermission',
     'downloadSharedFileRejectsViewOnlyShareWithoutLoadingObject',
-    'sharedDownloadUrlRecordsSuccessfulAccess',
+    'sharedDownloadUrlReturnsAuthenticatedPathWithoutSigningOrRecordingRead',
+    'sharedDownloadRecordsAuthorizedAccessBeforeStreaming',
     'sharedDownloadUrlRecordsViewOnlyDeniedAccess',
     'Shared file permission does not allow download.',
     'recordDirectShareAccess(31L, 7L, 1L, 2L, "permission_denied"',
     'recordDirectShareAccess(31L, 7L, 1L, 2L, "success", metadata)'
+)
+
+if ($driveShareService -match 'generateDownloadUrl\s*\(' -or $driveShareService -match 'getPresignedObjectUrl\s*\(') {
+    throw 'Drive direct shares must never issue storage bearer URLs.'
+}
+Assert-ContainsAll 'Drive direct share protected responses' $driveShareController @(
+    'CacheControl.noStore().cachePrivate()',
+    '"X-Content-Type-Options", "nosniff"',
+    '"Content-Security-Policy", "sandbox"'
+)
+Assert-ContainsAll 'Drive direct share controller checks' $driveShareControllerTest @(
+    'compatibilityLinkIsPrivateAndGated',
+    'compatibilityLinkPropagatesAuthorizationFailure',
+    'sharedStreamKeepsPreviewAndProtectsResponse',
+    'sharedThumbnailIgnoresValidatorsAndUsesNoStoreIncludingEmpty'
 )
 
 Assert-ContainsAll 'TravelPublicMediaTokenService' $travelTokenService @(

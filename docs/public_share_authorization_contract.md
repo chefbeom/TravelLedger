@@ -46,7 +46,7 @@ flowchart TD
     D --> G
     E --> H["Serve media through existing media download path"]
     F --> H
-    G --> I["Return file bytes or presigned URL only when authorized"]
+    G --> I["Public link: existing public behavior; direct share: authenticated stream"]
 ```
 
 ## Required invariants
@@ -57,6 +57,8 @@ flowchart TD
 | Invalid public tokens fail closed | Blank, missing, revoked, expired, over-limit, invalid-item, and trashed-file tokens must not load file bytes or generate presigned URLs. |
 | Access logs are safe | Public link and direct-share logs must store owner/item/status metadata and token fingerprints, not raw tokens. User-agent/client address fields stay bounded. |
 | Direct share permissions are enforced | `VIEW` shares can list/preview only; download URL generation, object loading, and save-to-drive must require `DOWNLOAD` or `EDIT`. |
+| Direct share URLs remain gated | Compatibility lookup returns only an app-relative authenticated stream URL, never a storage bearer URL. Every stream request rechecks the recipient share and current permission under the existing account-withdrawal lock. Access is denied for an inactive recipient or an inactive owner with a pending withdrawal; ordinary owner deactivation alone does not revoke the share. `shared_success` records access allowed before streaming, not completed delivery. |
+| Protected Drive caches | Owner and recipient thumbnails and recipient streams use `private, no-store`; thumbnails omit validators. Existing browser/CDN cache entries and previously signed storage URLs cannot be revoked by these headers. |
 | Direct share failures are observable | `not_found`, `unavailable`, `permission_denied`, and `success` direct-share statuses remain bounded and owner-scoped. |
 | Access log visibility is owner-only | File owners can inspect public/direct-share access logs; non-owners must be rejected before log reads. |
 | Travel public media token is pair-bound | A token issued for one media id must not work for another media id, missing token, blank token, tampered token, or different secret. Rotating `app.security.public-media-key` must invalidate previously issued Travel public media URLs. |
@@ -74,7 +76,7 @@ flowchart TD
 | Public presigned URL tests | `resolveDownloadUrlByTokenRecordsAccessWithoutLoadingFileBytes` verifies successful public URL resolution logs access without loading raw bytes; `resolveDownloadUrlByTokenRejectsExpiredLinkWithoutGeneratingPresignedUrl` verifies expired public tokens cannot create presigned URLs. |
 | Public log safety | `DriveDownloadLinkAccessLogService.record`, `recordDirectShareAccess`, `listRecentLogs`, `listRecentDirectShareLogs`, and token-fingerprint tests. |
 | Direct share permission | `DriveShareService.shareFiles`, `normalizePermission`, `effectivePermission`, `ensureDownloadAllowed`, `getSharedFileDownloadUrl`, `downloadSharedFile`, and `listSharedFileAccessLogs`. |
-| Direct share tests | `DriveShareServiceTest.shareFilesStoresRequestedViewPermission`, `downloadSharedFileRejectsViewOnlyShareWithoutLoadingObject`, `sharedDownloadUrlRecordsSuccessfulAccess`, `sharedDownloadUrlRecordsViewOnlyDeniedAccess`, `sharedDownloadUrlRecordsMissingRecipientAsNotFoundWithoutGeneratingUrl`, and trashed/unavailable source tests. |
+| Direct share tests | `DriveShareServiceTest.shareFilesStoresRequestedViewPermission`, `downloadSharedFileRejectsViewOnlyShareWithoutLoadingObject`, `sharedDownloadUrlReturnsAuthenticatedPathWithoutSigningOrRecordingRead`, `sharedDownloadRecordsAuthorizedAccessBeforeStreaming`, `sharedDownloadUrlRecordsViewOnlyDeniedAccess`, and trashed/unavailable source tests; controller tests cover cache and response headers. |
 | Travel public token | `TravelPublicMediaTokenService.issueToken`, `matches`, `MessageDigest.isEqual`, `app.security.public-media-key`, and `TravelPublicMediaTokenServiceTest.rotatingPublicMediaKeyRevokesPreviouslyIssuedToken`. |
 | Travel public media | `TravelService.getSharedMediaDownload`, `TravelPlanUserScopeIntegrationTest` invalid-token coverage, public memory/community visibility, and completed public plan visibility. |
 | Travel shared exhibit | `TravelService.getSharedExhibitMediaDownload`, `getRequiredShare`, completed-plan check, and media-plan match check. |
@@ -92,6 +94,7 @@ A release is not ready if any of these are true:
 | Raw token is stored in access logs. | Converts logs into bearer-secret storage. |
 | Non-owner can read a public/direct-share access log. | Leaks forensic history across users. |
 | `VIEW` direct share can download, save, or generate a presigned URL. | Breaks the permission model promised to owners. |
+| Any direct recipient is issued a storage bearer URL. | Bypasses subsequent application authorization checks. |
 | Travel media token works across media ids or secrets, or key rotation fails to revoke old URLs. | Makes public URLs transferable beyond the intended media object or impossible to revoke during incident response. |
 | Valid Travel token bypasses public/community/completed-plan visibility. | Exposes private trip media. |
 | Privacy revocation updates another user's public links or travel share surfaces. | Breaks account isolation. |

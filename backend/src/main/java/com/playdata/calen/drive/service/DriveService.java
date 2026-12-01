@@ -571,7 +571,7 @@ public class DriveService {
                 .uploadDate(item.getUploadedAt())
                 .lastModifyDate(item.getLastModifiedAt())
                 .downloadUrl(item.isFile() && StringUtils.hasText(item.getStoragePath()) ? "/api/file/" + item.getId() + "/download" : null)
-                .thumbnailUrl(item.isFile() ? "/api/file/" + item.getId() + "/thumbnail" : null)
+                .thumbnailUrl(item.isFile() ? "/api/file/" + item.getId() + "/thumbnail?cache=private-v2" : null)
                 .presignedUrlExpiresIn(6000)
                 .ownerLoginId(item.getOwner().getLoginId())
                 .ownerDisplayName(item.getOwner().getDisplayName())

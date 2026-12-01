@@ -33,7 +33,11 @@ The share list responses include `permission` so clients can hide download/save 
 - Locked files still reject share creation, cancellation, and permission changes.
 - Trashed source files remain unavailable even when a share row exists.
 - `VIEW` shares cannot call shared download URL generation or save the shared file into the recipient drive.
-- Direct shared download URL requests write an owner-scoped audit log with status such as `shared_success`, `shared_permission_denied`, `shared_unavailable`, or `shared_not_found`.
+- The compatibility download-link API checks current authorization and returns only the same-origin authenticated streaming path with `private, no-store`; it does not issue a storage bearer URL.
+- Authorized streaming requests write an owner-scoped audit log with `shared_success` when access is allowed, before the body is streamed; it does not mean delivery completed. Denials can record `shared_permission_denied`, `shared_unavailable`, or `shared_not_found`. Link lookup alone is not a successful read.
+- Each stream request rechecks the current recipient share and download permission under the existing account-withdrawal lock. The lock's access check rejects an inactive recipient or an inactive owner with a pending withdrawal; ordinary owner deactivation without pending withdrawal does not revoke an otherwise valid share.
+- Protected thumbnails and streams use `private, no-store`; thumbnails omit validators and conditional responses.
+- The stream does not implement byte ranges/resume. Already cached browser/CDN content and previously issued storage URLs are not revoked by these response changes.
 - Unknown permission values fail fast with `400 Bad Request`.
 
 ## Next hardening steps

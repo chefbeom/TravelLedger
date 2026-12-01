@@ -7,8 +7,6 @@ import com.playdata.calen.drive.service.DriveDownloadLinkService;
 import com.playdata.calen.drive.service.DriveService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -26,7 +24,6 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -190,13 +187,12 @@ public class DriveFileController {
     @GetMapping("/{fileId}/thumbnail")
     public ResponseEntity<byte[]> getThumbnail(
             @AuthenticationPrincipal AppUserPrincipal currentUser,
-            @PathVariable Long fileId,
-            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch
+            @PathVariable Long fileId
     ) {
         if (!currentUser.isAdmin()) {
             driveService.requireTravelLinkedFile(currentUser.userId(), fileId);
         }
-        return buildThumbnailResponse(driveService.loadOwnedThumbnail(currentUser.userId(), fileId, 320), ifNoneMatch);
+        return buildThumbnailResponse(driveService.loadOwnedThumbnail(currentUser.userId(), fileId, 320));
     }
 
     @PostMapping("/folder")
@@ -341,29 +337,16 @@ public class DriveFileController {
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
-    private ResponseEntity<byte[]> buildThumbnailResponse(
-            DriveService.ThumbnailPayload payload,
-            String ifNoneMatch
-    ) {
-        CacheControl cacheControl = CacheControl.maxAge(Duration.ofDays(1)).cachePrivate().mustRevalidate();
+    private ResponseEntity<byte[]> buildThumbnailResponse(DriveService.ThumbnailPayload payload) {
+        CacheControl cacheControl = CacheControl.noStore().cachePrivate();
         if (payload == null || payload.bytes() == null || payload.bytes().length == 0) {
             return ResponseEntity.noContent()
                     .cacheControl(cacheControl)
                     .build();
         }
 
-        if (matchesEtag(ifNoneMatch, payload.eTag())) {
-            return ResponseEntity.status(304)
-                    .cacheControl(cacheControl)
-                    .eTag(payload.eTag())
-                    .lastModified(payload.lastModifiedEpochMillis())
-                    .build();
-        }
-
         return ResponseEntity.ok()
                 .cacheControl(cacheControl)
-                .eTag(payload.eTag())
-                .lastModified(payload.lastModifiedEpochMillis())
                 .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(payload.contentType()))
                 .body(payload.bytes());
@@ -397,25 +380,4 @@ public class DriveFileController {
         }
     }
 
-    private boolean matchesEtag(String ifNoneMatch, String eTag) {
-        if (ifNoneMatch == null || ifNoneMatch.isBlank() || eTag == null || eTag.isBlank()) {
-            return false;
-        }
-
-        return Arrays.stream(ifNoneMatch.split(","))
-                .map(String::trim)
-                .map(this::normalizeEtag)
-                .anyMatch(eTag::equals);
-    }
-
-    private String normalizeEtag(String rawEtag) {
-        String normalized = rawEtag == null ? "" : rawEtag.trim();
-        if (normalized.startsWith("W/")) {
-            normalized = normalized.substring(2).trim();
-        }
-        if (normalized.startsWith("\"") && normalized.endsWith("\"") && normalized.length() >= 2) {
-            normalized = normalized.substring(1, normalized.length() - 1);
-        }
-        return normalized;
-    }
 }

@@ -5,16 +5,12 @@ import com.playdata.calen.drive.dto.DriveDtos;
 import com.playdata.calen.drive.service.DriveDownloadLinkAccessLogService;
 import com.playdata.calen.drive.service.DriveService;
 import com.playdata.calen.drive.service.DriveShareService;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -135,29 +131,28 @@ public class DriveShareController {
     }
 
     @GetMapping("/shared/{fileId}/download-link")
-    public DriveDtos.DownloadUrlResponse getSharedDownloadLink(
+    public ResponseEntity<DriveDtos.DownloadUrlResponse> getSharedDownloadLink(
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             @PathVariable Long fileId,
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestHeader(value = "X-Real-IP", required = false) String realIp,
             @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent
     ) {
-        return DriveDtos.DownloadUrlResponse.builder()
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(DriveDtos.DownloadUrlResponse.builder()
                 .downloadUrl(driveShareService.getSharedFileDownloadUrl(
                         currentUser.userId(),
                         fileId,
                         accessMetadata(forwardedFor, realIp, userAgent)
                 ))
-                .build();
+                .build());
     }
 
     @GetMapping("/shared/{fileId}/thumbnail")
     public ResponseEntity<byte[]> getSharedThumbnail(
             @AuthenticationPrincipal AppUserPrincipal currentUser,
-            @PathVariable Long fileId,
-            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch
+            @PathVariable Long fileId
     ) {
-        return buildThumbnailResponse(driveShareService.loadSharedThumbnail(currentUser.userId(), fileId, 320), ifNoneMatch);
+        return buildThumbnailResponse(driveShareService.loadSharedThumbnail(currentUser.userId(), fileId, 320));
     }
 
     private DriveDownloadLinkAccessLogService.AccessMetadata accessMetadata(
@@ -187,6 +182,9 @@ public class DriveShareController {
 
         ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "sandbox")
                 .contentType(resolveMediaType(payload.contentType()));
         if (payload.contentLength() >= 0L) response.contentLength(payload.contentLength());
         return response.body(payload.body());
@@ -214,49 +212,17 @@ public class DriveShareController {
         }
     }
 
-    private ResponseEntity<byte[]> buildThumbnailResponse(
-            DriveService.ThumbnailPayload payload,
-            String ifNoneMatch
-    ) {
-        CacheControl cacheControl = CacheControl.maxAge(Duration.ofDays(1)).cachePrivate().mustRevalidate();
+    private ResponseEntity<byte[]> buildThumbnailResponse(DriveService.ThumbnailPayload payload) {
+        CacheControl cacheControl = CacheControl.noStore().cachePrivate();
         if (payload == null || payload.bytes() == null || payload.bytes().length == 0) {
             return ResponseEntity.noContent().cacheControl(cacheControl).build();
         }
 
-        if (matchesEtag(ifNoneMatch, payload.eTag())) {
-            return ResponseEntity.status(304)
-                    .cacheControl(cacheControl)
-                    .eTag(payload.eTag())
-                    .lastModified(payload.lastModifiedEpochMillis())
-                    .build();
-        }
-
         return ResponseEntity.ok()
                 .cacheControl(cacheControl)
-                .eTag(payload.eTag())
-                .lastModified(payload.lastModifiedEpochMillis())
+                .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(payload.contentType()))
                 .body(payload.bytes());
     }
 
-    private boolean matchesEtag(String ifNoneMatch, String eTag) {
-        if (ifNoneMatch == null || ifNoneMatch.isBlank() || eTag == null || eTag.isBlank()) {
-            return false;
-        }
-        return Arrays.stream(ifNoneMatch.split(","))
-                .map(String::trim)
-                .map(this::normalizeEtag)
-                .anyMatch(eTag::equals);
-    }
-
-    private String normalizeEtag(String rawEtag) {
-        String normalized = rawEtag == null ? "" : rawEtag.trim();
-        if (normalized.startsWith("W/")) {
-            normalized = normalized.substring(2).trim();
-        }
-        if (normalized.startsWith("\"") && normalized.endsWith("\"") && normalized.length() >= 2) {
-            normalized = normalized.substring(1, normalized.length() - 1);
-        }
-        return normalized;
-    }
 }

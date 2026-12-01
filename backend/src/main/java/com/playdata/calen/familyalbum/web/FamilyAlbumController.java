@@ -16,6 +16,7 @@ import com.playdata.calen.familyalbum.dto.FamilyUserSearchResponse;
 import com.playdata.calen.familyalbum.service.FamilyAlbumService;
 import com.playdata.calen.familyalbum.service.FamilyMediaStorageService;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -38,6 +39,8 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/family-album")
 @RequiredArgsConstructor
 public class FamilyAlbumController {
+
+    private static final String PRIVATE_NO_STORE = "private, no-store";
 
     private final FamilyAlbumService familyAlbumService;
     private final FamilyMediaStorageService familyMediaStorageService;
@@ -134,8 +137,10 @@ public class FamilyAlbumController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             @PathVariable Long mediaId,
             @RequestParam(name = "thumbnail", defaultValue = "false") boolean thumbnail,
-            @RequestParam(name = "w", required = false) Integer width
+            @RequestParam(name = "w", required = false) Integer width,
+            HttpServletResponse response
     ) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
         FamilyAlbumService.MediaDownload download = familyAlbumService.getMediaDownload(currentUser.userId(), mediaId);
         String encodedFileName = URLEncoder.encode(download.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
 
@@ -146,12 +151,12 @@ public class FamilyAlbumController {
                     width
             );
             if (thumbnailContent == null) {
-                return ResponseEntity.notFound().build();
+                return ResponseEntity.notFound().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).build();
             }
             return ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType(thumbnailContent.contentType()))
                     .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(encodedFileName).build().toString())
-                    .header("Cache-Control", "public, max-age=3600")
+                    .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
                     .header("X-Content-Type-Options", "nosniff")
                     .body(thumbnailContent.resource());
         }
@@ -159,6 +164,7 @@ public class FamilyAlbumController {
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(download.contentType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(encodedFileName).build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
                 .header("X-Content-Type-Options", "nosniff")
                 .body(download.resource());
     }

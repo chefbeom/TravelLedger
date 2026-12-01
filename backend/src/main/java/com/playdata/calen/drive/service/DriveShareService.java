@@ -299,8 +299,9 @@ public class DriveShareService {
         DriveItem item = validateSharedFileForDownload(share, userId, metadata);
         ensureDownloadAllowed(share, userId, metadata);
         item.setLastAccessedAt(LocalDateTime.now());
+        DriveService.DriveFilePayload payload = driveService.createFilePayload(item);
         recordDirectShareAccess(share, userId, "success", metadata);
-        return driveService.createFilePayload(item);
+        return payload;
     }
 
     @Transactional
@@ -322,16 +323,9 @@ public class DriveShareService {
 
         share = lockCurrentShare(share, userId, fileId);
 
-        DriveItem item = validateSharedFileForDownload(share, userId, metadata);
+        validateSharedFileForDownload(share, userId, metadata);
         ensureDownloadAllowed(share, userId, metadata);
-        item.setLastAccessedAt(LocalDateTime.now());
-        String downloadUrl = driveStorageService.generateDownloadUrl(
-                item.getStoragePath(),
-                item.getOriginalName(),
-                resolveContentType(item.getExtension())
-        );
-        recordDirectShareAccess(share, userId, "success", metadata);
-        return downloadUrl;
+        return "/api/file/share/shared/" + fileId + "/download";
     }
 
     @Transactional
@@ -504,7 +498,7 @@ public class DriveShareService {
                 .permission(effectivePermission(share).name())
                 .sharedAt(share.getCreatedAt())
                 .downloadUrl("/api/file/share/shared/" + item.getId() + "/download")
-                .thumbnailUrl("/api/file/share/shared/" + item.getId() + "/thumbnail")
+                .thumbnailUrl("/api/file/share/shared/" + item.getId() + "/thumbnail?cache=private-v2")
                 .build();
     }
 

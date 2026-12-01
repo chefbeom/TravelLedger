@@ -20,6 +20,18 @@ public interface FamilyMediaAssetRepository extends JpaRepository<FamilyMediaAss
 
     boolean existsByStoragePathIn(Collection<String> storagePaths);
 
+    @Query("""
+            select asset from FamilyMediaAsset asset
+            where asset.id in :mediaIds
+              and (:categoryId is null or asset.category.id = :categoryId)
+              and (asset.category.owner.id = :userId or exists (
+                  select member.id from FamilyCategoryMember member
+                  where member.category = asset.category and member.user.id = :userId
+              ))
+            """)
+    List<FamilyMediaAsset> findAccessibleMedia(@Param("userId") Long userId,
+            @Param("mediaIds") Collection<Long> mediaIds, @Param("categoryId") Long categoryId);
+
     long countByCategoryIdInAndMediaType(Collection<Long> categoryIds, FamilyMediaType mediaType);
 
     @Query("""

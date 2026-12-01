@@ -26,6 +26,17 @@ class DriveFileControllerTest {
     );
 
     @Test
+    void protectedThumbnailNeverReusesConditionalCache() {
+        when(driveService.loadOwnedThumbnail(1L, 11L, 320)).thenReturn(
+                new DriveService.ThumbnailPayload(new byte[] {1}, "image/png", "\"old\"", 1000));
+        var response = controller.getThumbnail(principal, 11L);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getHeaders().getCacheControl()).contains("private", "no-store");
+        assertThat(response.getHeaders().getETag()).isNull();
+        assertThat(response.getHeaders().getFirst("Last-Modified")).isNull();
+    }
+
+    @Test
     void executableImageAndTextFormatsAreForcedToDownload() {
         when(driveService.downloadFile(1L, 10L)).thenReturn(
                 new DriveService.DriveFilePayload(

@@ -179,7 +179,21 @@ class DriveShareServiceTest {
     }
 
     @Test
-    void sharedDownloadUrlRecordsSuccessfulAccess() {
+    void streamRechecksShareAndPermissionAfterCompatibilityLookup() {
+        DriveShare share = share(file(7L), user(1L, "owner"), user(2L, "friend"));
+        share.setPermission(DriveSharePermission.DOWNLOAD);
+        when(driveShareRepository.findByItem_IdAndRecipient_Id(7L, 2L)).thenReturn(Optional.of(share));
+        var service = newService();
+        assertThat(service.getSharedFileDownloadUrl(2L, 7L)).isEqualTo("/api/file/share/shared/7/download");
+        share.setPermission(DriveSharePermission.VIEW);
+        assertThatThrownBy(() -> service.downloadSharedFile(2L, 7L)).isInstanceOf(BadRequestException.class);
+        when(driveShareRepository.findByItem_IdAndRecipient_Id(7L, 2L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.downloadSharedFile(2L, 7L)).isInstanceOf(NotFoundException.class);
+        verify(driveService, never()).createFilePayload(any());
+    }
+
+    @Test
+    void sharedDownloadUrlReturnsAuthenticatedPathWithoutSigningOrRecordingRead() {
         DriveItem sharedFile = file(7L);
         DriveShare share = share(sharedFile, user(1L, "owner"), user(2L, "friend"));
         share.setId(31L);
@@ -187,15 +201,29 @@ class DriveShareServiceTest {
         DriveDownloadLinkAccessLogService.AccessMetadata metadata = new DriveDownloadLinkAccessLogService.AccessMetadata("203.0.113.8", "agent");
 
         when(driveShareRepository.findByItem_IdAndRecipient_Id(7L, 2L)).thenReturn(Optional.of(share));
-        when(driveStorageService.generateDownloadUrl("drive/locked.txt", "locked.txt", "text/plain"))
-                .thenReturn("https://download.example/file");
 
         DriveShareService service = newService();
 
         String downloadUrl = service.getSharedFileDownloadUrl(2L, 7L, metadata);
 
-        assertThat(downloadUrl).isEqualTo("https://download.example/file");
+        assertThat(downloadUrl).isEqualTo("/api/file/share/shared/7/download");
+        verify(driveStorageService, never()).generateDownloadUrl(any(), any(), any());
+        verify(driveDownloadLinkAccessLogService, never()).recordDirectShareAccess(31L, 7L, 1L, 2L, "success", metadata);
+    }
+
+    @Test
+    void sharedDownloadRecordsAuthorizedAccessBeforeStreaming() throws Exception {
+        DriveItem item = file(7L);
+        DriveShare share = share(item, user(1L, "owner"), user(2L, "friend"));
+        share.setId(31L);
+        var metadata = new DriveDownloadLinkAccessLogService.AccessMetadata(null, null);
+        when(driveShareRepository.findByItem_IdAndRecipient_Id(7L, 2L)).thenReturn(Optional.of(share));
+        when(driveService.createFilePayload(item)).thenReturn(new DriveService.DriveFilePayload(new byte[] {1}, "text/plain", "locked.txt", 1));
+        var payload = newService().downloadSharedFile(2L, 7L, metadata);
         verify(driveDownloadLinkAccessLogService).recordDirectShareAccess(31L, 7L, 1L, 2L, "success", metadata);
+        var output = new java.io.ByteArrayOutputStream();
+        payload.body().writeTo(output);
+        assertThat(output.toByteArray()).containsExactly((byte) 1);
     }
 
     @Test

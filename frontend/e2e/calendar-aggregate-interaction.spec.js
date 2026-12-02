@@ -4,6 +4,13 @@ import { calendarSettings, mockPersonalization } from './fixtures/calendarPerson
 const widget = (page, index) => page.locator(`.calendar-widget[data-aggregate-index="${index}"]`)
 const inspector = page => page.getByRole('region', { name: '위젯 직접 편집', exact: true })
 const board = page => page.locator('.calendar-dashboard')
+const mobileLayout = async page => await page.locator('html').getAttribute('data-layout-mode') === 'mobile'
+
+// Keep “이번 달” alongside the mock transaction without freezing Vue's
+// event timestamps for keyboard events that cross capture and bubble handlers.
+test.beforeEach(async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-22T12:00:00') })
+})
 
 function aggregateSettings() {
   const saved = calendarSettings()
@@ -79,11 +86,16 @@ test('stored per-widget typography and colors are identical in view and edit, in
 })
 
 test('changing a card frame never rescales its text or its siblings, and persists after saving', async ({ page }) => {
-  const state = await mockPersonalization(page, { saved: aggregateSettings() })
+  const saved = aggregateSettings()
+  Object.assign(saved.widgets[0], { cardColumns: 2, cardRows: 1 })
+  const state = await mockPersonalization(page, { saved })
+  const mobile = await mobileLayout(page)
   await edit(page)
   const before = await Promise.all([0, 1, 2, 3, 4].map(index => appearance(widget(page, index))))
   await widget(page, 0).getByRole('button', { name: /위젯 설정/ }).click()
-  await inspector(page).getByRole('combobox', { name: '카드 너비 (칸)', exact: true }).selectOption('3')
+  const width = inspector(page).getByRole('combobox', { name: '카드 너비 (칸)', exact: true })
+  if (mobile) await expect(width).toBeDisabled()
+  else await width.selectOption('3')
   await inspector(page).getByRole('combobox', { name: '카드 높이 (칸)', exact: true }).selectOption('2')
   const resized = await appearance(widget(page, 0))
   const rowHeight = await page.locator('.household-aggregate-grid').evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue('--calendar-widget-cell-height')))
@@ -101,7 +113,8 @@ test('changing a card frame never rescales its text or its siblings, and persist
   await page.reload()
   await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
   expect(await appearance(widget(page, 0))).toEqual(edited)
-  expect(state.saved.widgets[0]).toMatchObject({ cardWidth: 260, cardHeight: 0, cardColumns: 3, cardRows: 2, textSize: 'LARGE', textColor: 'SKY' })
+  expect(state.saved.widgets[0]).toMatchObject({ cardWidth: 260, cardHeight: 0, cardColumns: mobile ? 2 : 3, cardRows: mobile ? 1 : 2, textSize: 'LARGE', textColor: 'SKY' })
+  if (mobile) expect(state.saved.layout.find(item => item.id === 'aggregate').mobileWidgetRows[0]).toBe(2)
   for (let index = 1; index < 5; index++) expect(await appearance(widget(page, index))).toEqual(before[index])
   expect(state.errors).toEqual([])
 })
@@ -175,6 +188,7 @@ test('pointer and touch resizing preview only the selected widget and cancel res
 
 test('resizing the aggregate palette does not resize the cards or their personalized typography', async ({ page }) => {
   const state = await mockPersonalization(page, { saved: aggregateSettings() })
+  const mobile = await mobileLayout(page)
   await edit(page)
   const before = await Promise.all([0, 1, 2, 3, 4].map(index => appearance(widget(page, index))))
   await page.locator('[data-calendar-panel-id="aggregate"]').getByRole('button', { name: '집계 영역 설정', exact: true }).click()
@@ -186,7 +200,9 @@ test('resizing the aggregate palette does not resize the cards or their personal
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()
   await expect(board(page)).not.toHaveClass(/calendar-dashboard--editing/)
   for (let index = 0; index < 5; index++) expect(await appearance(widget(page, index))).toEqual(before[index])
-  expect(state.saved.layout.find(item => item.id === 'aggregate').h).toBe(4)
+  const palette = state.saved.layout.find(item => item.id === 'aggregate')
+  expect(palette.h).toBe(mobile ? 2 : 4)
+  if (mobile) expect(palette.mobileHeight).toBe(4)
   expect(state.saved.widgets.map(item => item.cardHeight)).toEqual([0, 0, 0, 0, 0, 0])
   expect(state.errors).toEqual([])
 })
@@ -197,6 +213,7 @@ test('chart and goal details honor their switches and the chart grows without st
   saved.layout[1].y = saved.layout[2].y = 4
   saved.widgets[3] = { ...saved.widgets[3], textSize: 'LARGE', textColor: 'SKY', cardHeight: 260 }
   const state = await mockPersonalization(page, { saved })
+  const mobile = await mobileLayout(page)
   await edit(page)
   const other = await appearance(widget(page, 0))
   const chart = widget(page, 3), graph = chart.locator('.household-aggregate-chart--preview svg')
@@ -208,9 +225,13 @@ test('chart and goal details honor their switches and the chart grows without st
   await inspector(page).getByLabel('수입 누적선', { exact: true }).uncheck()
   await expect(chart.locator('polyline.household-aggregate-chart__line--income')).toHaveCount(0)
   await inspector(page).getByRole('button', { name: '편집 계속하기' }).click()
-  await chart.getByRole('button', { name: /위젯 크기 조절/ }).focus()
-  await page.keyboard.press('ArrowDown')
-  expect((await graph.boundingBox()).height).toBeGreaterThan(oldHeight + 5)
+  await expect(inspector(page)).toHaveCount(0)
+  const oldRows = Number(await chart.getAttribute('data-widget-grid-rows'))
+  const resize = chart.getByRole('button', { name: /위젯 크기 조절/ })
+  await resize.press('ArrowDown')
+  await expect(chart).toHaveAttribute('data-widget-grid-rows', String(oldRows + 1))
+  if (mobile) await expect(graph).toBeVisible()
+  else expect((await graph.boundingBox()).height).toBeGreaterThan(oldHeight + 5)
   expect(await appearance(widget(page, 0))).toEqual(other)
   await widget(page, 4).getByRole('button', { name: /위젯 설정/ }).click()
   await inspector(page).getByLabel('수입·지출 및 상세 정보 표시', { exact: true }).uncheck()
@@ -223,17 +244,18 @@ test('chart and goal details honor their switches and the chart grows without st
   await page.screenshot({ path: testInfo.outputPath('aggregate-graph-edit.png') })
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()
   await expect(board(page)).not.toHaveClass(/calendar-dashboard--editing/)
-  expect(state.saved.widgets[3]).toMatchObject({ textSize: 'LARGE', textColor: 'SKY', cardHeight: 260, cardRows: 3, showPeriod: false, showIncomeCumulative: false })
+  expect(state.saved.widgets[3]).toMatchObject({ textSize: 'LARGE', textColor: 'SKY', cardHeight: 260, cardRows: mobile ? 0 : oldRows + 1, showPeriod: false, showIncomeCumulative: false })
+  if (mobile) expect(state.saved.layout.find(item => item.id === 'aggregate').mobileWidgetRows[3]).toBe(oldRows + 1)
   expect(state.saved.widgets[4]).toMatchObject({ showPeriod: false, showDetails: false })
   expect(state.errors).toEqual([])
 })
 
-test('long titles and large amounts remain readable at 320, 390, 1024 and 1440 pixels', async ({ page }, testInfo) => {
+test('long titles and large amounts remain readable from a 320px viewport through QHD', async ({ page }, testInfo) => {
   const saved = aggregateSettings()
   saved.widgets[0] = { ...saved.widgets[0], title: '올해 내가 고른 결제수단의 긴 이름을 표시하는 집계', textSize: 'LARGE', cardWidth: 200 }
   const state = await mockPersonalization(page, { saved, entryOverrides: { amount: 999999999 } })
   await edit(page)
-  for (const width of [320, 390, 1024, 1440]) {
+  for (const width of [320, 390, 1024, 1440, 2560]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(widget(page, 0).locator('.household-aggregate-card__copy strong')).toHaveText('₩999,999,999')
     const dimensions = await widget(page, 0).evaluate(card => {

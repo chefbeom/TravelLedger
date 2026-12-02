@@ -198,12 +198,19 @@ test('desktop drag or mobile direct resizing is a cancellable draft', async ({ p
     const handle = grid.locator('[data-calendar-panel-id="quick-entry"] .household-entry-panel__header')
     await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const box = await handle.boundingBox()
-    const initialRow = await grid.evaluate(element => element.gridstack.engine.nodes.find(node => node.id === 'quick-entry').y)
+    const target = await grid.evaluate(element => {
+      const calendar = element.gridstack.engine.nodes.find(node => node.id === 'calendar')
+      return { row: calendar.y + calendar.h, cellWidth: element.gridstack.cellWidth(), cellHeight: element.gridstack.getCellHeight(true) }
+    })
     await page.mouse.move(box.x + 25, box.y + box.height / 2)
     await page.mouse.down()
-    await page.mouse.move(box.x + 25, box.y + 240, { steps: 20 })
-    // GridStack applies movement after its short drag-pause debounce; release only after snapping.
-    await expect.poll(() => grid.evaluate(element => element.gridstack.engine.nodes.find(node => node.id === 'quick-entry')?.y)).toBe(initialRow + 2)
+    await page.mouse.move(box.x + 25 - 2 * target.cellWidth, box.y + box.height / 2 + target.cellHeight, { steps: 20 })
+    // Dropping into the calendar's columns should place the draft directly below it,
+    // rather than leaving a gap in the original column.
+    await expect.poll(() => grid.evaluate(element => {
+      const { x, y } = element.gridstack.engine.nodes.find(node => node.id === 'quick-entry')
+      return { x, y }
+    })).toEqual({ x: 4, y: target.row })
     await page.mouse.up()
     const toolbar = page.locator('.calendar-draft-toolbar')
     await expect(toolbar.getByRole('button', { name: '변경사항 저장', exact: true })).toBeEnabled()

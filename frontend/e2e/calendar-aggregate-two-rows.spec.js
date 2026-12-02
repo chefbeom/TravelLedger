@@ -107,24 +107,15 @@ test('moving another palette does not save the aggregate presentation height', a
   test.skip(info.project.name !== 'chromium-desktop')
   await page.setViewportSize({ width: 1024, height: 900 })
   const saved = twoRowSettings()
-  // Leave an actual empty row after the responsive aggregate has grown to fit its content.
-  saved.layout.find(panel => panel.id === 'calendar').y = 8
-  saved.layout.find(panel => panel.id === 'quick-entry').y = 8
   const state = await mockPersonalization(page, { saved })
   await expect.poll(async () => (await measure(page)).panelHeight).toBeGreaterThan(250)
   await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
   const handle = page.getByRole('button', { name: '날짜·조회 팔레트 이동', exact: true })
-  await handle.scrollIntoViewIfNeeded()
-  const rect = await handle.boundingBox()
-  const pitch = await page.locator('.calendar-dashboard').evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue('--calendar-layout-cell-height')))
-  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x, y - pitch, { steps: 16 })
-  await page.mouse.up()
+  await handle.press('ArrowDown')
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()
   await expect(page.locator('.calendar-draft-toolbar')).toHaveCount(0)
   expect(state.saved.layout.find(panel => panel.id === 'aggregate')).toEqual({ id: 'aggregate', x: 0, y: 0, w: 9, h: 2 })
+  expect(state.saved.layout.find(panel => panel.id === 'calendar-query').y).toBeGreaterThan(state.saved.layout.find(panel => panel.id === 'calendar').y)
   expect(state.saved.widgets.map(widget => widget.cardRows)).toEqual([1, 1, 2, 1, 1, 1])
   expect(state.errors).toEqual([])
 })

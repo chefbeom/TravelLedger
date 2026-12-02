@@ -8,27 +8,17 @@ export const PERSONALIZATION_SECTIONS = [
 export const clonePersonalization = value => JSON.parse(JSON.stringify(value))
 export const personalizationChanged = (left, right) => JSON.stringify(left) !== JSON.stringify(right)
 
-// Pixels describe the shared display frame, not a property of the saved/grid data.
-export const CALENDAR_DESKTOP_FRAME_WIDTH = 1440
+// Saved layout dimensions are in grid cells; only the row pitch is fixed.
 export const CALENDAR_DESKTOP_CELL_HEIGHT = 128
 export const CALENDAR_MOBILE_CELL_HEIGHT = 112
 
-// GridStack edits the display coordinates, which can include rows added on
-// this screen to fit content. Persist the gesture's change in logical cells,
-// not the starting offset or the size of a temporary overflow projection.
-export function translateCalendarPanelGesture(panel, before, after) {
-  if (!panel || !before || !after) return null
-  const result = { ...panel }
-  let changed = false
-  for (const key of ['x', 'y', 'w', 'h']) {
-    if (!Number.isInteger(before[key]) || !Number.isInteger(after[key])) return null
-    const delta = after[key] - before[key]
-    if (delta) {
-      result[key] += delta
-      changed = true
-    }
-  }
-  return changed ? result : null
+// Keep the saved height on a width-only resize. When the user explicitly
+// changes the height, save the snapped size they chose, not a delta from an
+// unrelated height that may be smaller than the current content minimum.
+export function resizeCalendarPanelFromGesture(panel, before, size) {
+  if (!panel || !before || !size || !Number.isInteger(size.w) || !Number.isInteger(size.h)) return null
+  const w = size.w, h = size.h === before.h ? panel.h : size.h
+  return w === panel.w && h === panel.h ? null : { ...panel, w, h }
 }
 
 // Desktop coordinates remain the source for the initial mobile ordering.
@@ -91,57 +81,45 @@ export function remapMobileWidgets(beforeIds, afterIds, order, rows) {
   return { order: savedOrder ? savedOrder.map(remap) : null, rows: nextRows }
 }
 
-// Pure collision resolver: explicit edits persist its result; responsive display
-// projections use a copy and never rewrite the stored layout on read.
-export function packDashboardPanels(panels, changedId, { maxPanelRows = 12 } = {}) {
-  const occupied = new Set(), result = new Map()
-  const ordered = [...panels].sort((a, b) => (a.id === changedId ? -1 : b.id === changedId ? 1 : a.y - b.y || a.x - b.x))
-  const free = (x, y, w, h) => {
-    for (let row = y; row < y + h; row++) for (let column = x; column < x + w; column++) if (occupied.has(`${column}:${row}`)) return false
-    return true
-  }
+function compactCalendarPanels(panels, ordered, fittedPanels = panels) {
+  const fittedById = new Map(fittedPanels.map(panel => [panel.id, panel]))
+  const columnBottoms = Array(9).fill(0)
+  const placed = new Map()
   for (const panel of ordered) {
-    const w = Math.max(1, Math.min(9, Math.round(Number(panel.w) || 1)))
-    const h = Math.max(1, Math.min(Math.max(12, maxPanelRows), Math.round(Number(panel.h) || 1)))
-    const x = Math.max(0, Math.min(9 - w, Math.round(Number(panel.x) || 0)))
-    let y = Math.max(0, Math.min(200, Math.round(Number(panel.y) || 0)))
-    while (y <= 200 && !free(x, y, w, h)) y++
-    // An explicit move at the last allowed row must not push a neighbouring panel out of bounds.
-    if (y > 200) {
-      y = 0
-      while (!free(x, y, w, h)) y++
-    }
-    for (let row = y; row < y + h; row++) for (let column = x; column < x + w; column++) occupied.add(`${column}:${row}`)
-    result.set(panel.id, { ...panel, x, y, w, h })
+    const fitted = fittedById.get(panel.id) || panel
+    const { id, x, w } = panel
+    const h = Math.max(panel.h, fitted.h)
+    // A palette rests on the first support in its own columns. Never pull it
+    // past a palette that it was placed below, or shift it sideways to fill a gap.
+    const y = Math.max(...columnBottoms.slice(x, x + w))
+    columnBottoms.fill(y + h, x, x + w)
+    placed.set(id, { ...fitted, x, y, w, h })
   }
-  return panels.map(panel => result.get(panel.id))
+  return panels.map(panel => placed.get(panel.id))
 }
 
-// Fit extra content without consuming the user's blank rows or separating
-// panels the user aligned side-by-side. This is view geometry, never saved.
-export function projectDesktopCalendarPanels(panels, display, priorityId) {
-  const sizes = new Map(display.map(panel => [panel.id, panel]))
-  const baseline = packDashboardPanels(panels, priorityId)
-  const rows = new Map()
-  for (const panel of baseline) {
-    if (!rows.has(panel.y)) rows.set(panel.y, [])
-    rows.get(panel.y).push(panel)
-  }
-  const rendered = new Map(), preceding = []
-  for (const [y, row] of [...rows].sort(([a], [b]) => a - b)) {
-    let shift = 0
-    for (const upper of preceding) {
-      if (upper.y + upper.h > y || !row.some(panel => panel.x < upper.x + upper.w && upper.x < panel.x + panel.w)) continue
-      const frame = rendered.get(upper.id)
-      shift = Math.max(shift, frame.y + frame.h - upper.y - upper.h)
-    }
-    for (const panel of row) {
-      const fitted = sizes.get(panel.id) || panel
-      rendered.set(panel.id, { ...fitted, x: panel.x, y: y + shift, w: panel.w, h: Math.max(panel.h, fitted.h) })
-      preceding.push(panel)
-    }
-  }
-  return baseline.map(panel => rendered.get(panel.id))
+// Saved rows establish order, not blank space. Use the fitted heights only in
+// the view so expanding a form/widget never affects account settings.
+export function projectDesktopCalendarPanels(panels, display = panels) {
+  return compactCalendarPanels(panels, [...panels].sort((a, b) => a.y - b.y || a.x - b.x), display)
+}
+
+export function moveDesktopCalendarPanel(panels, display, id, target) {
+  const current = display.find(panel => panel.id === id)
+  if (!current) return null
+  const x = Math.max(0, Math.min(9 - current.w, target.x)), y = Math.max(0, target.y)
+  if (x === current.x && y === current.y) return null
+
+  // The drop row is in the rendered grid. Use it to place the moving palette
+  // before or after the others, then derive saved rows from their saved heights.
+  const visible = new Map(display.map(panel => [panel.id, panel]))
+  const order = panels.map(panel => panel.id === id ? { ...panel, x, y } : { ...panel, y: visible.get(panel.id).y })
+    .sort((a, b) => a.y - b.y || (a.id === id ? -1 : b.id === id ? 1 : a.x - b.x))
+  const layout = compactCalendarPanels(panels, order)
+  return projectDesktopCalendarPanels(layout, display).some(panel => {
+    const before = visible.get(panel.id)
+    return panel.x !== before.x || panel.y !== before.y
+  }) ? layout : null
 }
 
 export function isPreferenceNavigationAllowed() {

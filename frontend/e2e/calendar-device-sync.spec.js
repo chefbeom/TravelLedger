@@ -143,7 +143,7 @@ test('legacy browser-only palettes require an explicit account save before anoth
 test('failed server reads leave the local fallback usable but cannot save it over account settings', async ({ page }) => {
   const state = await mockPersonalization(page)
   const serverLayout = structuredClone(state.saved.layout)
-  const localLayout = serverLayout.map(panel => ({ ...panel, y: panel.y + 3 }))
+  const localLayout = serverLayout.map(panel => ({ ...panel, y: panel.y + 3, ...(panel.id === 'calendar' ? { x: 1, w: 5 } : {}) }))
   await page.addInitScript(layout => localStorage.setItem('calen-household-calendar-panel-layout:v3:2', JSON.stringify({ savedAt: 1, layout })), localLayout)
   await page.route('**/api/account/preferences/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -154,20 +154,17 @@ test('failed server reads leave the local fallback usable but cannot save it ove
   })
   await page.reload()
   await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
-  const calendar = ensureCalendarQueryPalette(localLayout).find(panel => panel.id === 'calendar')
-  const aggregate = ensureCalendarQueryPalette(localLayout).find(panel => panel.id === 'aggregate')
   const mobile = await page.locator('html').getAttribute('data-layout-mode') === 'mobile'
   if (mobile) {
     const expectedOrder = orderedMobilePanels(ensureCalendarQueryPalette(localLayout)).findIndex(panel => panel.id === 'calendar')
     await expect.poll(() => page.locator('[data-calendar-panel-id="calendar"]').evaluate(element => Number(element.style.getPropertyValue('--mobile-calendar-panel-order')))).toBe(expectedOrder)
   } else {
-  await expect.poll(() => page.locator('.calendar-dashboard-grid').evaluate((grid, savedAggregateRows) => {
-    const queryRows = Number(grid.querySelector('.calendar-query-item').style.getPropertyValue('--calendar-panel-rows'))
-    const aggregateRows = Number(grid.querySelector('[data-calendar-panel-id="aggregate"]').style.getPropertyValue('--calendar-panel-rows'))
-    const calendarOrder = Number(grid.querySelector('[data-calendar-panel-id="calendar"]').style.getPropertyValue('--mobile-calendar-panel-order'))
-    // Wrapped controls and cards may need additional presentation rows; the cached layout remains unchanged.
-    return calendarOrder - (Math.max(0, queryRows - 1) + Math.max(0, aggregateRows - savedAggregateRows)) * 9
-  }, aggregate.h)).toBe(calendar.y * 9 + calendar.x)
+    await expect(page.locator('[data-calendar-panel-id="calendar"]')).toHaveCSS('grid-column', '2 / span 5')
+    await expect.poll(() => page.locator('.calendar-dashboard-grid').evaluate(grid => {
+      const query = grid.querySelector('.calendar-query-item').getBoundingClientRect()
+      const calendar = grid.querySelector('[data-calendar-panel-id="calendar"]').getBoundingClientRect()
+      return calendar.top - query.bottom
+    })).toBe(0)
   }
   await openSettings(page)
   await expect(editor(page).getByRole('alert')).toContainText('검증용 설정 조회 실패')

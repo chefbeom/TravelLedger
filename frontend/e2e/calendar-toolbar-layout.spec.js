@@ -75,6 +75,8 @@ test('one full-width query strip sits above calendar and quick entry, with ident
 })
 
 test('moved date and view controls retain navigation, temporary filters and opening the transaction sheet', async ({ page }) => {
+  // Keep enough previous weeks in the fixture month even when the suite runs on the 1st.
+  await page.clock.setFixedTime(new Date('2026-10-22T12:00:00'))
   const state = await mockPersonalization(page)
   await query(page).getByRole('combobox', { name: '월', exact: true }).selectOption('8')
   await expect(query(page).getByRole('combobox', { name: '월', exact: true })).toHaveValue('8')

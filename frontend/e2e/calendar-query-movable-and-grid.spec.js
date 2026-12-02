@@ -31,7 +31,7 @@ async function cardGeometry(page) {
   })
 }
 
-test('the query strip can occupy the top empty row, saves its own position and restores on another computer', async ({ page, browser }, info) => {
+test('the query strip can move above the aggregate and restore on another computer', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Desktop coordinates are intentionally independent of mobile order.')
   const saved = calendarSettings()
   saved.layout = saved.layout.map(panel => ({ ...panel, y: panel.y + 2 }))
@@ -40,7 +40,7 @@ test('the query strip can occupy the top empty row, saves its own position and r
   await edit(page)
   const handle = query(page).getByRole('button', { name: '날짜·조회 팔레트 이동', exact: true })
   await expect(handle).toBeVisible()
-  for (let i = 0; i < 4; i++) await handle.press('ArrowUp')
+  await handle.press('ArrowUp')
   await expect.poll(async () => {
     const q = await query(page).boundingBox(), board = await page.locator('.calendar-dashboard-grid').boundingBox()
     return Math.abs(q.y - board.y)
@@ -71,10 +71,7 @@ test('the query strip can occupy the top empty row, saves its own position and r
 
 test('query drag uses a real mouse/touch handle, while date controls remain clickable', async ({ page }, testInfo) => {
   const saved = calendarSettings()
-  // Reproduce the user's free rows above the query strip, rather than asking
-  // GridStack to swap a one-row item halfway into an occupied two-row item.
-  // Legacy-height cards may occupy four visible rows even though their saved
-  // panel height is two, so reserve a genuinely empty row above the query.
+  // A legacy layout with a gap still lets the query cross the aggregate.
   saved.layout[1].y = saved.layout[2].y = 8
   const state = await mockPersonalization(page, { saved })
   await edit(page)
@@ -90,14 +87,14 @@ test('query drag uses a real mouse/touch handle, while date controls remain clic
     await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await client.detach()
   } else {
-    const initial = await query(page).evaluate(element => element.gridstackNode.y)
-    await page.mouse.move(x, y); await page.mouse.down()
-    await page.mouse.move(x, y - rowHeight, { steps: 20 })
-    await testInfo.attach('query-drag-node', { body: JSON.stringify(await query(page).evaluate(element => {
-      const n = element.gridstackNode
-      return { x: n.x, y: n.y, w: n.w, h: n.h, noMove: n.noMove, noResize: n.noResize, locked: n.locked, classes: element.className, parent: element.parentElement.className, hit: document.elementFromPoint(element.getBoundingClientRect().left + 12, element.getBoundingClientRect().top + 20)?.outerHTML.slice(0, 500) }
-    })), contentType: 'application/json' })
-    await expect.poll(() => query(page).evaluate(element => element.gridstackNode.y)).toBe(initial - 1)
+    const grabOffset = y - (await query(page).boundingBox()).y
+    const board = page.locator('.calendar-dashboard-grid')
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y - 8)
+    await board.evaluate(element => window.scrollBy({ top: element.getBoundingClientRect().top - 180, behavior: 'instant' }))
+    await page.mouse.move(x, (await board.boundingBox()).y + grabOffset, { steps: 10 })
+    await expect.poll(() => query(page).evaluate(element => element.gridstackNode.y)).toBe(0)
     await page.mouse.up()
   }
   await expect(toolbar(page).getByRole('button', { name: '변경사항 저장', exact: true })).toBeEnabled()
@@ -105,7 +102,7 @@ test('query drag uses a real mouse/touch handle, while date controls remain clic
   await expect(query(page).getByRole('combobox', { name: '월', exact: true })).toHaveValue('8')
   await save(page)
   if (mobile) expect(state.saved.layout.find(panel => panel.id === 'calendar-query').mobileOrder).toBeLessThan(state.saved.layout.find(panel => panel.id === 'aggregate').mobileOrder)
-  else expect(state.saved.layout.find(panel => panel.id === 'calendar-query').y).toBeLessThan(8)
+  else expect(state.saved.layout.find(panel => panel.id === 'calendar-query').y).toBe(0)
   await query(page).screenshot({ path: testInfo.outputPath('moved-query-toolbar.png') })
   expect(state.errors).toEqual([])
 })

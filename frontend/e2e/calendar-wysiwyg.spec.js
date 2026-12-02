@@ -227,12 +227,18 @@ test('palette movement has grab cursors and a drop preview, with direct touch re
     await expect(handle).toHaveCSS('cursor', 'grab')
     await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const box = await handle.boundingBox()
+    const grid = page.locator('.calendar-dashboard-grid')
+    const pitch = await grid.evaluate(element => element.gridstack.cellWidth())
     await page.mouse.move(box.x + 25, box.y + 10)
     await page.mouse.down()
-    await page.mouse.move(box.x + 25, box.y + 250, { steps: 20 })
-    await expect(page.locator('.grid-stack-placeholder > .placeholder-content')).toBeVisible()
-    await expect(page.locator('.ui-draggable-dragging .panel__header')).toHaveCSS('cursor', 'grabbing')
-    await expect.poll(() => page.locator('.calendar-dashboard-grid').evaluate(grid => grid.gridstack.engine.nodes.find(node => node.id === 'quick-entry').y)).toBeGreaterThan(2)
+    await page.mouse.move(box.x + 25 - pitch, box.y + 250, { steps: 20 })
+    await expect(page.locator('[data-desktop-palette-moving="true"]')).toHaveAttribute('data-calendar-panel-id', 'quick-entry')
+    await expect(handle).toHaveCSS('cursor', 'grabbing')
+    await expect.poll(() => grid.evaluate(element => {
+      const nodes = element.gridstack.engine.nodes
+      const quick = nodes.find(node => node.id === 'quick-entry'), calendar = nodes.find(node => node.id === 'calendar')
+      return quick.y - calendar.y - calendar.h
+    })).toBe(0)
     await page.mouse.up()
   }
   const beforeSave = await geometry(page)

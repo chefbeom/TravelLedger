@@ -7,6 +7,7 @@ public final class LedgerWorkbookPreviewMapper {
     public static LedgerExcelPreviewResponse response(Preview preview) {
         return new LedgerExcelPreviewResponse(preview.fileName(),preview.sheetName(),null,preview.detectedRowCount(),preview.readyRowCount(),preview.skippedRowCount(),preview.notes(),
                 preview.rows().stream().map(r -> new LedgerExcelPreviewRowResponse(r.previewIndex(),r.sourceSheetName(),r.sourceRowNumber(),r.entryDate(),r.entryTime(),r.title(),r.memo(),
-                        r.amount(),r.entryType(),r.paymentMethodName(),r.categoryGroupName(),r.categoryDetailName(),r.ready(),r.issues())).toList());
+                        r.amount(),r.entryType(),r.paymentMethodName(),r.categoryGroupName(),r.categoryDetailName(),r.ready(),r.issues())).toList(),
+                preview.sheetCoverage());
     }
 }

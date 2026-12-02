@@ -22,12 +22,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -104,6 +108,12 @@ public class LedgerExcelImportService {
 
     @Transactional
     public LedgerExcelImportResultResponse importRows(Long userId, LedgerExcelImportRequest request) {
+        return importRows(userId, request, null);
+    }
+
+    @Transactional
+    public LedgerExcelImportResultResponse importRows(Long userId, LedgerExcelImportRequest request, String verifiedSourceFingerprint) {
+        // Serialize imports for the same owner, including two concurrent submissions of the same workbook.
         AppUser owner = appUserService.getRequiredUserForWrite(userId);
         Set<String> createdGroupNames = new LinkedHashSet<>();
         Set<String> createdDetailNames = new LinkedHashSet<>();
@@ -118,13 +128,19 @@ public class LedgerExcelImportService {
                 continue;
             }
 
+            String sourceKey = verifiedSourceFingerprint == null ? null : sourceKey(verifiedSourceFingerprint, row);
             String resolvedTitle = defaultIfBlank(row.title(), DEFAULT_IMPORTED_TITLE);
             LedgerEntryTextSanitizer.SanitizedLedgerText sanitizedText =
                     LedgerEntryTextSanitizer.sanitize(resolvedTitle, buildImportedMemo(row));
 
-            if (ledgerEntryRepository.existsByOwnerIdAndDeletedAtIsNullAndEntryDateAndTitleAndAmount(userId, row.entryDate(), sanitizedText.title(), row.amount())) {
+            boolean duplicate = sourceKey != null
+                    ? ledgerEntryRepository.existsByOwnerIdAndDeletedAtIsNullAndExcelImportSourceKey(userId, sourceKey)
+                    : ledgerEntryRepository.existsByOwnerIdAndDeletedAtIsNullAndEntryDateAndTitleAndAmount(userId, row.entryDate(), sanitizedText.title(), row.amount());
+            if (duplicate) {
                 skippedCount++;
-                warnings.add(buildWarning(row, "Skipped as a likely duplicate."));
+                warnings.add(buildWarning(row, sourceKey != null
+                        ? "같은 원본 파일에서 이미 등록한 행이라 건너뛰었습니다."
+                        : "같은 날짜·제목·금액의 기록이 있어 건너뛰었습니다."));
                 continue;
             }
 
@@ -143,6 +159,7 @@ public class LedgerExcelImportService {
             entry.setCategoryGroup(group);
             entry.setCategoryDetail(detail);
             entry.setPaymentMethod(paymentMethod);
+            entry.setExcelImportSourceKey(sourceKey);
             ledgerEntryRepository.save(entry);
             importedCount++;
         }
@@ -156,6 +173,18 @@ public class LedgerExcelImportService {
                 List.copyOf(createdPaymentNames),
                 warnings
         );
+    }
+
+    private static String sourceKey(String fingerprint, LedgerExcelImportRowRequest row) {
+        if (row.sourceSheetName() == null || row.sourceRowNumber() == null) {
+            throw new BadRequestException("거래의 원본 시트와 행을 확인할 수 없습니다.");
+        }
+        String coordinate = fingerprint + ":" + row.sourceRowNumber() + ":" + row.sourceSheetName();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(coordinate.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable.", exception);
+        }
     }
 
     private void validateFile(MultipartFile file) {
@@ -728,8 +757,8 @@ public class LedgerExcelImportService {
 
     private String buildWarning(LedgerExcelImportRowRequest row, String message) {
         String base = blankToNull(row.sourceSheetName()) != null
-                ? row.sourceSheetName() + (row.sourceRowNumber() != null ? " row " + row.sourceRowNumber() : "")
-                : row.sourceRowNumber() != null ? "Row " + row.sourceRowNumber() : row.title();
+                ? row.sourceSheetName() + (row.sourceRowNumber() != null ? " " + row.sourceRowNumber() + "행" : "")
+                : row.sourceRowNumber() != null ? row.sourceRowNumber() + "행" : row.title();
         return base + ": " + message;
     }
 

@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doThrow;
@@ -728,10 +729,10 @@ class LedgerAiJobPersistenceTest {
     @Test void excelVersionChangeDuringInferenceDiscardsTheOldResultAndRecoveryUsesTheNewInput() throws Exception {
         var job = excelJob("old input"); var importer = mock(LedgerAiExcelImportService.class); var tasks = new ArrayList<Runnable>();
         var service = excelService(importer,tasks);
-        when(importer.analyzePreparedInput("old input")).thenAnswer(call -> {
+        when(importer.analyzePreparedInput(eq("old input"), any())).thenAnswer(call -> {
             var changed = excel.findById(job.getId()).orElseThrow(); changed.setInputJson("new input"); excel.saveAndFlush(changed); return excelResult("old");
         });
-        when(importer.analyzePreparedInput("new input")).thenReturn(excelResult("new"));
+        when(importer.analyzePreparedInput(eq("new input"), any())).thenReturn(excelResult("new"));
         ReflectionTestUtils.invokeMethod(service,"recover"); runWorker(tasks.get(0));
         var pending = excel.findById(job.getId()).orElseThrow();
         assertThat(pending.getStatus()).isEqualTo("PROCESSING"); assertThat(pending.getInputJson()).isEqualTo("new input"); assertThat(pending.getResultJson()).isNull();
@@ -742,7 +743,7 @@ class LedgerAiJobPersistenceTest {
     @Test void lateExcelFailureCannotReplaceAnotherWorkersCompletedResult() throws Exception {
         var job = excelJob("input"); var importer = mock(LedgerAiExcelImportService.class); var tasks = new ArrayList<Runnable>();
         var service = excelService(importer,tasks); String result = new ObjectMapper().writeValueAsString(excelResult("winner"));
-        when(importer.analyzePreparedInput("input")).thenAnswer(call -> {
+        when(importer.analyzePreparedInput(eq("input"), any())).thenAnswer(call -> {
             assertThat(finalizer.complete(new Completion(new ExcelJob(owner.getId(),job.getId(),job.getVersion()),null,result,null,LocalDateTime.now()))).isTrue();
             throw new BadRequestException("late failure");
         });
@@ -755,7 +756,7 @@ class LedgerAiJobPersistenceTest {
     @Test void deletingExcelJobDuringInferenceCannotRecreateIt() throws Exception {
         var job = excelJob("input"); var importer = mock(LedgerAiExcelImportService.class); var tasks = new ArrayList<Runnable>();
         var service = excelService(importer,tasks);
-        when(importer.analyzePreparedInput("input")).thenAnswer(call -> { excel.deleteById(job.getId()); return excelResult("late"); });
+        when(importer.analyzePreparedInput(eq("input"), any())).thenAnswer(call -> { excel.deleteById(job.getId()); return excelResult("late"); });
         ReflectionTestUtils.invokeMethod(service,"recover"); runWorker(tasks.get(0));
         assertThat(excel.findById(job.getId())).isEmpty();
     }
@@ -817,6 +818,11 @@ class LedgerAiJobPersistenceTest {
         var proxy = (com.playdata.calen.ledger.application.port.in.AnalyzeLedgerWorkbookUseCase) factory.getProxy();
         new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
             assertThat(proxy.analyze("persisted").readyRowCount()).isEqualTo(1);
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(proxy.analyze("persisted", () -> {
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                return true;
+            }).readyRowCount()).isEqualTo(1);
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
         });
     }

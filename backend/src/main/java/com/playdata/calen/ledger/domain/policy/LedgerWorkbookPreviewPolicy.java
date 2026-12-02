@@ -22,22 +22,51 @@ public final class LedgerWorkbookPreviewPolicy {
 
     public static Preview preview(Workbook workbook, Extraction extraction) {
         List<PreviewRow> rows = new ArrayList<>(); Set<String> accepted = new HashSet<>();
+        boolean layout = !workbook.layoutWindows().isEmpty();
+        boolean trackCoverage = layout || !workbook.batches().isEmpty();
         int unlinked = 0, duplicate = 0;
         for (Candidate candidate : extraction.rows()) {
-            if (rows.size() >= MAX_PREVIEW_ROWS) break;
+            if (!trackCoverage && rows.size() >= MAX_PREVIEW_ROWS) break;
             SourceReference source = source(workbook, candidate);
             if (source == null) { unlinked++; continue; }
             if (!accepted.add(source.sourceId())) { duplicate++; continue; }
-            rows.add(row(rows.size()+1, candidate, source, workbook.choices()));
+            rows.add(row(rows.size()+1, candidate, source, workbook.choices(), layout));
         }
-        if (rows.isEmpty()) throw new BadRequestException("AI가 원본 Excel 행과 연결된 거래를 찾지 못했습니다. AI 응답의 sourceId와 JSON 형식을 확인해 주세요.");
+        if (rows.isEmpty() && !trackCoverage) throw new BadRequestException("AI가 원본 Excel 행과 연결된 거래를 찾지 못했습니다. AI 응답의 sourceId와 JSON 형식을 확인해 주세요.");
         List<String> notes = new ArrayList<>();
-        notes.add("AI가 원본 Excel 행과 연결된 결과만 미리보기에 표시했습니다. 선택한 항목만 최종 저장됩니다.");
+        notes.add(layout ? "AI는 표 구조만 제안했습니다. 거래일과 금액은 원본 Excel 셀에서 읽었으며, 선택한 항목만 저장됩니다."
+                : "AI가 원본 Excel 행과 연결된 결과만 미리보기에 표시했습니다. 선택한 항목만 최종 저장됩니다.");
         if (unlinked > 0) notes.add("원본 행을 확인할 수 없는 AI 결과 " + unlinked + "건은 제외했습니다.");
         if (duplicate > 0) notes.add("같은 원본 행을 중복 참조한 AI 결과 " + duplicate + "건은 제외했습니다.");
+        if (workbook.hiddenSheets() > 0) notes.add("숨겨진 시트 " + workbook.hiddenSheets() + "개는 AI에 보내지 않았습니다.");
         notes.addAll(extraction.notes());
         int ready = (int) rows.stream().filter(PreviewRow::ready).count();
-        return new Preview(workbook.fileName(), workbook.sheetName(), rows.size(), ready, rows.size()-ready, notes, rows);
+        return new Preview(workbook.fileName(), workbook.sheetName(), rows.size(), ready, rows.size()-ready, notes, rows,
+                trackCoverage ? coverage(workbook, accepted, extraction.excludedRows()) : List.of());
+    }
+
+    private static List<SheetCoverage> coverage(Workbook workbook, Set<String> accepted, List<ExcludedRow> exclusions) {
+        Set<String> excluded = new HashSet<>();
+        for (var row : exclusions) {
+            if (Set.of("HEADER", "TOTAL", "NON_TRANSACTION").contains(text(row.reason()))) excluded.add(row.sourceId());
+        }
+        Map<String,List<SourceReference>> bySheet = new LinkedHashMap<>();
+        for (var name : workbook.visibleSheetNames()) bySheet.put(name, new ArrayList<>());
+        for (var source : workbook.sourcesById().values()) bySheet.computeIfAbsent(source.sheetName(), ignored -> new ArrayList<>()).add(source);
+        List<SheetCoverage> coverage = new ArrayList<>();
+        for (var sheet : bySheet.entrySet()) {
+            int candidates = 0;
+            List<Integer> ignored = new ArrayList<>(), unprocessed = new ArrayList<>();
+            for (var source : sheet.getValue()) {
+                if (accepted.contains(source.sourceId())) candidates++;
+                else if (excluded.contains(source.sourceId())) ignored.add(source.rowNumber());
+                else unprocessed.add(source.rowNumber());
+            }
+            Collections.sort(ignored);
+            Collections.sort(unprocessed);
+            coverage.add(new SheetCoverage(sheet.getKey(), sheet.getValue().size(), candidates, List.copyOf(ignored), List.copyOf(unprocessed)));
+        }
+        return List.copyOf(coverage);
     }
 
     private static SourceReference source(Workbook workbook, Candidate row) {
@@ -49,7 +78,7 @@ public final class LedgerWorkbookPreviewPolicy {
         return workbook.sourcesByLocation().get(locationKey(sheet,row.sourceRowNumber()));
     }
 
-    private static PreviewRow row(int index, Candidate row, SourceReference source, Choices choices) {
+    private static PreviewRow row(int index, Candidate row, SourceReference source, Choices choices, boolean fromWorkbook) {
         List<String> issues = new ArrayList<>(); LocalDate date = date(row.entryDate());
         if (date == null) issues.add("거래일 확인 필요");
         LocalTime time = time(row.entryTime()); String title = text(row.title());
@@ -58,12 +87,12 @@ public final class LedgerWorkbookPreviewPolicy {
         if (amount == null || amount.signum() <= 0) issues.add("금액 확인 필요");
         EntryType type = type(row.entryType(),issues);
         String payment = text(row.paymentMethodName());
-        if (!payment.isEmpty() && !choices.paymentMethods().contains(payment)) { issues.add("등록된 결제수단 확인 필요"); payment = ""; }
+        if (!payment.isEmpty() && !choices.paymentMethods().contains(payment)) { issues.add("등록된 결제수단 확인 필요"); if (!fromWorkbook) payment = ""; }
         String group = text(row.categoryGroupName()), detail = text(row.categoryDetailName());
         if (!group.isEmpty()) {
             Set<String> allowed = choices.categoryDetailsByGroup().get(group);
-            if (allowed == null) { issues.add("등록된 대분류 확인 필요"); group = ""; detail = ""; }
-            else if (!detail.isEmpty() && !allowed.contains(detail)) { issues.add("등록된 분류 확인 필요"); detail = ""; }
+            if (allowed == null) { issues.add("등록된 대분류 확인 필요"); if (!fromWorkbook) { group = ""; detail = ""; } }
+            else if (!detail.isEmpty() && !allowed.contains(detail)) { issues.add("등록된 분류 확인 필요"); if (!fromWorkbook) detail = ""; }
         } else if (!detail.isEmpty()) { issues.add("대분류 없는 분류 확인 필요"); detail = ""; }
         issues.addAll(row.issues());
         return new PreviewRow(index,source.sheetName(),source.rowNumber(),date,time,title.isEmpty() ? "확인 필요" : title,

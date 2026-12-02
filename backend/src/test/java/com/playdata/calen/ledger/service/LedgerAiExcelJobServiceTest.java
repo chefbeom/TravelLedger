@@ -77,7 +77,11 @@ class LedgerAiExcelJobServiceTest {
         when(repository.findByIdAndOwnerId(anyString(), eq(7L))).thenAnswer(call -> Optional.ofNullable(saved.get()));
         when(importer.prepareInput(eq(7L), any())).thenReturn("persisted workbook DTO");
         var expected = new LedgerExcelPreviewResponse("file.xlsx", "sheet", 1, 0, 0, 0, List.of(), List.of());
-        when(importer.analyzePreparedInput("persisted workbook DTO")).thenReturn(expected);
+        when(repository.existsByIdAndOwnerIdAndStatusAndVersion(anyString(), eq(7L), eq("PROCESSING"), eq(0L))).thenReturn(true);
+        when(importer.analyzePreparedInput(eq("persisted workbook DTO"), any())).thenAnswer(call -> {
+            assertThat(call.<java.util.function.BooleanSupplier>getArgument(1).getAsBoolean()).isTrue();
+            return expected;
+        });
         AtomicReference<Runnable> queued = new AtomicReference<>();
         TaskExecutor executor = queued::set;
         when(repository.completeProcessing(anyString(), eq(7L), eq(0L), anyString())).thenAnswer(call -> {
@@ -92,11 +96,26 @@ class LedgerAiExcelJobServiceTest {
         var service = new LedgerAiExcelJobService(importer, repository, writer, leases, new ObjectMapper(), executor, finalizer(repository));
         var response = service.start(7L, new MockMultipartFile("file", "file.xlsx", "application/octet-stream", new byte[]{1}));
         assertThat(response.status()).isEqualTo("PROCESSING");
-        verify(importer, never()).analyzePreparedInput(anyString());
+        verify(importer, never()).analyzePreparedInput(anyString(), any());
         queued.get().run();
         assertThat(service.get(7L, response.jobId()).result()).isEqualTo(expected);
+        service.requireCompletePreviewForCommit(7L, response.jobId());
+        assertThatThrownBy(() -> service.requireCompletePreviewForCommit(8L, response.jobId())).isInstanceOf(NotFoundException.class);
         assertThat(saved.get().getInputJson()).isNull();
         assertThatThrownBy(() -> service.get(8L, response.jobId())).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test void partiallyProcessedPreviewCannotBeCommittedEvenWithACompletedJob() throws Exception {
+        var repository = mock(LedgerExcelAnalysisJobRepository.class);
+        var mapper = new ObjectMapper();
+        var service = new LedgerAiExcelJobService(mock(LedgerAiExcelImportService.class), repository,
+                mock(LedgerAiExcelJobWriter.class), mock(WorkLeaseService.class), mapper, Runnable::run, finalizer(repository));
+        var job = new LedgerExcelAnalysisJob();
+        job.setId("partial-job"); job.setOwnerId(7L); job.setStatus("COMPLETED");
+        var coverage = new com.playdata.calen.ledger.domain.model.LedgerWorkbookData.SheetCoverage("Second", 1, 0, List.of(), List.of(2));
+        job.setResultJson(mapper.writeValueAsString(new LedgerExcelPreviewResponse("file.xlsx", "Second", null, 0, 0, 0, List.of(), List.of(), List.of(coverage))));
+        when(repository.findByIdAndOwnerId("partial-job", 7L)).thenReturn(Optional.of(job));
+        assertThatThrownBy(() -> service.requireCompletePreviewForCommit(7L, "partial-job")).hasMessageContaining("미처리 행");
     }
     private com.playdata.calen.ledger.application.port.in.FinalizeLedgerAiJobUseCase finalizer(LedgerExcelAnalysisJobRepository repository) {
         return new com.playdata.calen.ledger.application.service.FinalizeLedgerAiJobService(

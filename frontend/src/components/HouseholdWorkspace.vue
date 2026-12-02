@@ -5134,18 +5134,18 @@ async function handleImported(result) {
   await Promise.all([loadMetadata(), refreshLedgerViews(), loadAggregatePreferences()])
   const details = []
   if (result.createdCategoryGroups?.length) {
-    details.push('category groups ' + result.createdCategoryGroups.length)
+    details.push('대분류 ' + result.createdCategoryGroups.length + '개')
   }
   if (result.createdCategoryDetails?.length) {
-    details.push('category details ' + result.createdCategoryDetails.length)
+    details.push('소분류 ' + result.createdCategoryDetails.length + '개')
   }
   if (result.createdPaymentMethods?.length) {
-    details.push('payment methods ' + result.createdPaymentMethods.length)
+    details.push('결제수단 ' + result.createdPaymentMethods.length + '개')
   }
   setFeedback(
     details.length
-      ? 'Excel import completed. Created ' + details.join(', ') + '.'
-      : 'Excel import completed.',
+      ? '엑셀 가져오기 완료 · 새로 추가: ' + details.join(', ')
+      : '엑셀 가져오기를 완료했습니다.',
   )
 }
 
@@ -5889,7 +5889,7 @@ async function activatePayment(paymentId) {
           </button>
           <div v-if="dataActionMenuOpen" class="household-data-actions__menu" @click.stop>
             <button type="button" class="button button--ghost household-data-actions__menu-button" @click="openImportWorkspace">
-              CSV 가져오기
+              엑셀 가져오기
             </button>
             <div class="household-data-actions__divider"></div>
             <label class="field">

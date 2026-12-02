@@ -3,6 +3,7 @@ import com.playdata.calen.ledger.application.port.in.AnalyzeLedgerWorkbookUseCas
 import com.playdata.calen.ledger.application.port.out.*;
 import com.playdata.calen.ledger.application.service.AnalyzeLedgerWorkbookService;
 import com.playdata.calen.ledger.domain.model.LedgerWorkbookData.Preview;
+import java.util.function.BooleanSupplier;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,4 +16,5 @@ public class NonTransactionalLedgerWorkbookAnalysis implements AnalyzeLedgerWork
         delegate = new AnalyzeLedgerWorkbookService(inputs,extraction);
     }
     @Override public Preview analyze(String preparedInput) { return delegate.analyze(preparedInput); }
+    @Override public Preview analyze(String preparedInput, BooleanSupplier canContinue) { return delegate.analyze(preparedInput, canContinue); }
 }

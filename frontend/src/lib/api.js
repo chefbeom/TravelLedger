@@ -1149,9 +1149,18 @@ export async function previewLedgerExcelImport(file) {
 }
 
 
-export async function previewLedgerAiExcelImport(file) {
+export function inspectLedgerAiExcelImport(file) {
   const formData = new FormData()
   formData.append('file', file)
+  return request('/entries/imports/excel/preview-ai/inspect', { method: 'POST', body: formData })
+}
+
+export async function previewLedgerAiExcelImport(file, sheets = null, retryOf = null, correction = null) {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (sheets?.length) formData.append('sheets', sheets.join(','))
+  if (retryOf) formData.append('retryOf', retryOf)
+  if (correction) formData.append('correction', new Blob([JSON.stringify(correction)], { type: 'application/json' }))
 
   const job = await request('/entries/imports/excel/preview-ai/jobs', {
     method: 'POST',
@@ -1161,15 +1170,16 @@ export async function previewLedgerAiExcelImport(file) {
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 2000))
     const status = await request(`/entries/imports/excel/preview-ai/jobs/${encodeURIComponent(job.jobId)}`)
-    if (status.status === 'COMPLETED') return status.result
+    if (status.status === 'COMPLETED' && status.result) return { ...status.result, analysisJobId: job.jobId }
+    if (status.status === 'COMPLETED') throw new Error('Excel 분석 결과를 읽을 수 없습니다.')
     if (status.status === 'FAILED') throw new Error(status.errorMessage || 'Excel AI 분석에 실패했습니다.')
   }
   throw new Error(`Excel 분석이 지연되고 있습니다. 작업 번호: ${job.jobId}`)
 }
-export function commitLedgerExcelImport(rows) {
+export function commitLedgerExcelImport(rows, analysisJobId = null) {
   return request('/entries/imports/excel/commit', {
     method: 'POST',
-    body: JSON.stringify({ rows }),
+    body: JSON.stringify({ rows, ...(analysisJobId ? { analysisJobId } : {}) }),
   })
 }
 

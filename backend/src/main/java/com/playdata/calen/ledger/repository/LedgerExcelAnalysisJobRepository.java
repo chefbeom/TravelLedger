@@ -11,6 +11,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface LedgerExcelAnalysisJobRepository extends JpaRepository<LedgerExcelAnalysisJob, String> {
     Optional<LedgerExcelAnalysisJob> findByIdAndOwnerId(String id, Long ownerId);
+    boolean existsByIdAndOwnerIdAndStatusAndVersion(String id, Long ownerId, String status, Long version);
     long countByOwnerIdAndStatus(Long ownerId, String status);
     @org.springframework.data.jpa.repository.Modifying
     @Query("delete from LedgerExcelAnalysisJob job where job.ownerId = :ownerId")

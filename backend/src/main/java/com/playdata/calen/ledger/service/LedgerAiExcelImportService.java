@@ -17,6 +17,7 @@ import com.playdata.calen.ledger.adapter.support.LedgerWorkbookPreviewMapper;
 import com.playdata.calen.ledger.application.port.in.AnalyzeLedgerWorkbookUseCase;
 import com.playdata.calen.ledger.domain.model.LedgerWorkbookData.SourceReference;
 import com.playdata.calen.ledger.domain.policy.LedgerWorkbookPreviewPolicy;
+import com.playdata.calen.ledger.domain.policy.LedgerWorkbookCellValues;
 import com.playdata.calen.ledger.repository.CategoryDetailRepository;
 import com.playdata.calen.ledger.repository.CategoryGroupRepository;
 import com.playdata.calen.ledger.repository.PaymentMethodRepository;
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
@@ -37,6 +39,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.NumberToTextConverter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
@@ -47,8 +50,11 @@ import org.springframework.web.multipart.MultipartFile;
 public class LedgerAiExcelImportService {
 
     private static final long MAX_EXCEL_FILE_SIZE_BYTES = 20L * 1024L * 1024L;
-    private static final int MAX_WORKBOOK_ROWS = 260;
-    private static final int MAX_CELLS_PER_ROW = 28;
+    private static final int MAX_WORKBOOK_ROWS = 2000;
+    private static final int MAX_CELLS_PER_ROW = 64;
+    private static final int MAX_VISIBLE_SHEETS = 24;
+    private static final int MAX_WORKBOOK_TEXT = 600_000;
+    private static final int MAX_ROW_TEXT = 12_000;
 
     private final AppUserService appUserService;
     private final LedgerAiAnalysisProperties aiProperties;
@@ -60,18 +66,30 @@ public class LedgerAiExcelImportService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public LedgerExcelPreviewResponse preview(Long userId, MultipartFile file) {
-        return analyzePreparedInput(prepareInput(userId, file));
+        return analyzePreparedInput(prepareInput(userId, file), () -> { appUserService.getRequiredUser(userId); return true; });
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String prepareInput(Long userId, MultipartFile file) {
+        return prepareInput(userId, file, null);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public String prepareInput(Long userId, MultipartFile file, List<Integer> selectedSheets) {
+        return prepareInput(userId, file, selectedSheets, true);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public String prepareInput(Long userId, MultipartFile file, List<Integer> selectedSheets, boolean requiresAi) {
         appUserService.getRequiredUser(userId);
         validateFile(file);
-        validateAiReady();
+        if (requiresAi) validateAiReady();
 
         WorkbookPayload workbookPayload;
         try (InputStream inputStream = file.getInputStream(); Workbook workbook = WorkbookFactory.create(inputStream)) {
-            workbookPayload = buildWorkbookPayload(userId, defaultFileName(file), workbook);
+            workbookPayload = selectedSheets == null ? buildWorkbookPayload(userId, defaultFileName(file), workbook)
+                    : buildWorkbookPayload(userId, defaultFileName(file), workbook, selectedSheets);
+            workbookPayload.payload().put("sourceFingerprint", fingerprint(file));
         } catch (IOException exception) {
             throw new BadRequestException("AI Excel import failed to read the Excel file.");
         }
@@ -79,9 +97,44 @@ public class LedgerAiExcelImportService {
         catch (JsonProcessingException failure) { throw new BadRequestException("Excel 분석 입력을 저장할 수 없습니다."); }
     }
 
+    private static String fingerprint(MultipartFile file) throws IOException {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            try (var stream = new java.security.DigestInputStream(file.getInputStream(), digest)) {
+                stream.transferTo(java.io.OutputStream.nullOutputStream());
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException(failure); }
+    }
+
+    public record SheetOption(int index, String name) {}
+    public record WorkbookInspection(List<SheetOption> sheets, int hiddenSheetCount, int maxSelectableSheets, boolean aiAvailable) {}
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public WorkbookInspection inspect(Long userId, MultipartFile file) {
+        appUserService.getRequiredUser(userId);
+        validateFile(file);
+        try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
+            var sheets = new ArrayList<SheetOption>();
+            int hidden = 0;
+            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+                if (workbook.isSheetHidden(i) || workbook.isSheetVeryHidden(i)) hidden++;
+                else sheets.add(new SheetOption(i, workbook.getSheetName(i)));
+            }
+            return new WorkbookInspection(List.copyOf(sheets), hidden, MAX_VISIBLE_SHEETS, aiProperties.isFeatureConfigured(LedgerAiFeature.EXCEL_IMPORT));
+        } catch (IOException | org.apache.poi.EncryptedDocumentException exception) {
+            throw new BadRequestException("엑셀을 열 수 없습니다. 파일 형식과 암호 잠금을 확인해 주세요.");
+        }
+    }
+
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public LedgerExcelPreviewResponse analyzePreparedInput(String preparedInput) {
         return LedgerWorkbookPreviewMapper.response(workbookAnalysis.analyze(preparedInput));
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public LedgerExcelPreviewResponse analyzePreparedInput(String preparedInput, java.util.function.BooleanSupplier canContinue) {
+        return LedgerWorkbookPreviewMapper.response(workbookAnalysis.analyze(preparedInput, canContinue));
     }
 
     private void validateFile(MultipartFile file) {
@@ -104,15 +157,20 @@ public class LedgerAiExcelImportService {
     }
 
     private WorkbookPayload buildWorkbookPayload(Long userId, String fileName, Workbook workbook) {
+        return buildWorkbookPayload(userId, fileName, workbook, null);
+    }
+
+    private WorkbookPayload buildWorkbookPayload(Long userId, String fileName, Workbook workbook, List<Integer> selectedSheets) {
+        Set<Integer> selection = selectedSheets == null ? null : new HashSet<>(selectedSheets);
+        if (selection != null && (selection.isEmpty() || selection.size() > MAX_VISIBLE_SHEETS || selection.stream().anyMatch(index ->
+                index == null || index < 0 || index >= workbook.getNumberOfSheets() || workbook.isSheetHidden(index) || workbook.isSheetVeryHidden(index)))) {
+            throw new BadRequestException("표시 중인 시트 중에서 1개 이상, 최대 24개를 선택해 주세요.");
+        }
         DataFormatter formatter = new DataFormatter(Locale.KOREA);
+        formatter.setUseCachedValuesForFormulaCells(true);
         KnownLedgerChoices knownChoices = loadKnownLedgerChoices(userId);
         ObjectNode payload = objectMapper.createObjectNode();
-        payload.put("task", "ledger_excel_import");
-        payload.put("fileName", fileName);
-        payload.put("instruction", "Convert arbitrary household ledger Excel rows into TravelLedger import rows. Do not insert data.");
-        payload.set("targetSchema", buildTargetSchema());
-        payload.set("knownPaymentMethods", knownChoices.paymentMethodsPayload());
-        payload.set("knownCategories", knownChoices.categoriesPayload());
+        payload.put("contractVersion", 3);
 
         ArrayNode sheetsNode = payload.putArray("sheets");
         List<String> sheetNames = new ArrayList<>();
@@ -120,26 +178,39 @@ public class LedgerAiExcelImportService {
         Map<String, SourceReference> sourceReferencesByLocation = new LinkedHashMap<>();
         int includedRows = 0;
         int skippedRows = 0;
+        int hiddenSheets = 0;
+        int unselectedSheets = 0;
+        int workbookText = 0;
 
         for (Sheet sheet : workbook) {
-            if (includedRows >= MAX_WORKBOOK_ROWS) {
-                break;
+            int sheetIndex = workbook.getSheetIndex(sheet);
+            if (workbook.isSheetHidden(sheetIndex) || workbook.isSheetVeryHidden(sheetIndex)) {
+                hiddenSheets++;
+                continue;
+            }
+            if (selection != null && !selection.contains(sheetIndex)) { unselectedSheets++; continue; }
+            if (sheetNames.size() >= MAX_VISIBLE_SHEETS) {
+                throw new BadRequestException("표시 중인 시트가 24개를 넘습니다. 파일을 나눠 올려 주세요.");
             }
             ObjectNode sheetNode = sheetsNode.addObject();
             sheetNode.put("sheetName", sheet.getSheetName());
+            addDateMerges(sheet, sheetNode.putArray("dateMerges"), formatter);
             ArrayNode rowsNode = sheetNode.putArray("rows");
-            int sheetIncludedRows = 0;
+            sheetNames.add(sheet.getSheetName());
 
-            for (int rowIndex = 0; rowIndex <= sheet.getLastRowNum() && includedRows < MAX_WORKBOOK_ROWS; rowIndex++) {
-                Row row = sheet.getRow(rowIndex);
+            for (Row row : sheet) {
+                int rowIndex = row.getRowNum();
                 List<String> cells = readRowCells(row, formatter);
                 if (cells.isEmpty()) {
                     skippedRows++;
                     continue;
                 }
+                if (includedRows >= MAX_WORKBOOK_ROWS) {
+                    throw new BadRequestException("빈 줄을 제외한 엑셀 행이 2,000개를 넘습니다. 누락을 막기 위해 파일을 나눠 올려 주세요.");
+                }
 
                 ObjectNode rowNode = rowsNode.addObject();
-                String sourceId = "sheet-" + workbook.getSheetIndex(sheet) + "-row-" + (rowIndex + 1);
+                String sourceId = "sheet-" + sheetIndex + "-row-" + (rowIndex + 1);
                 SourceReference sourceReference = new SourceReference(sourceId, sheet.getSheetName(), rowIndex + 1);
                 sourceReferencesById.put(sourceId, sourceReference);
                 sourceReferencesByLocation.put(sourceLocationKey(sheet.getSheetName(), rowIndex + 1), sourceReference);
@@ -147,16 +218,16 @@ public class LedgerAiExcelImportService {
                 rowNode.put("rowNumber", rowIndex + 1);
                 ArrayNode cellsNode = rowNode.putArray("cells");
                 cells.forEach(cellsNode::add);
-                sheetIncludedRows++;
+                int rowText = rowNode.toString().length();
+                workbookText += rowText;
+                if (rowText > MAX_ROW_TEXT || workbookText > MAX_WORKBOOK_TEXT) {
+                    throw new BadRequestException("엑셀의 셀 내용이 분석 한도를 넘습니다. 긴 메모나 불필요한 열을 줄이거나 파일을 나눠 올려 주세요.");
+                }
                 includedRows++;
             }
-
-            if (sheetIncludedRows > 0) {
-                sheetNames.add(sheet.getSheetName());
-            } else {
-                sheetsNode.remove(sheetsNode.size() - 1);
-            }
         }
+        payload.put("hiddenSheetCount", hiddenSheets);
+        payload.put("unselectedSheetCount", unselectedSheets);
 
         if (includedRows == 0) {
             throw new BadRequestException("AI가 분석할 수 있는 Excel 행이 없습니다.");
@@ -173,21 +244,16 @@ public class LedgerAiExcelImportService {
                 payload
         );
     }
-    private ObjectNode buildTargetSchema() {
-        ObjectNode schema = objectMapper.createObjectNode();
-        schema.put("sourceId", "required; exact sourceId from the input row; never invent or change it");
-        schema.put("entryDate", "YYYY-MM-DD, required");
-        schema.put("entryTime", "HH:mm or null");
-        schema.put("title", "transaction title, required");
-        schema.put("memo", "source notes or conversion reason");
-        schema.put("amount", "positive KRW number only");
-        schema.put("entryType", "EXPENSE or INCOME");
-        schema.put("paymentMethodName", "exact known payment method name, otherwise empty");
-        schema.put("categoryGroupName", "exact known category group name, otherwise empty");
-        schema.put("categoryDetailName", "exact detail registered under categoryGroupName, otherwise empty");
-        schema.put("sourceSheetName", "original sheet name");
-        schema.put("sourceRowNumber", "original 1-based row number");
-        return schema;
+    private void addDateMerges(Sheet sheet, ArrayNode dates, DataFormatter formatter) {
+        for (var region : sheet.getMergedRegions()) {
+            if (region.getFirstRow() == region.getLastRow() || region.getFirstColumn() != region.getLastColumn() || region.getFirstColumn() >= MAX_CELLS_PER_ROW) continue;
+            Row row = sheet.getRow(region.getFirstRow());
+            String text = row == null ? "" : readCellText(row.getCell(region.getFirstColumn()), formatter);
+            if (LedgerWorkbookCellValues.date(text) == null) continue;
+            if (dates.size() >= MAX_WORKBOOK_ROWS) throw new BadRequestException("병합된 날짜 범위가 너무 많습니다. 시트를 나눠 주세요.");
+            dates.addObject().put("firstRow", region.getFirstRow() + 1).put("lastRow", region.getLastRow() + 1)
+                    .put("column", region.getFirstColumn() + 1).put("value", text);
+        }
     }
 
     private KnownLedgerChoices loadKnownLedgerChoices(Long userId) {
@@ -234,6 +300,13 @@ public class LedgerAiExcelImportService {
         List<String> cells = new ArrayList<>();
         boolean hasText = false;
         int lastCell = Math.min(row.getLastCellNum(), MAX_CELLS_PER_ROW);
+        if (row.getLastCellNum() > MAX_CELLS_PER_ROW) {
+            for (Cell cell : row) {
+                if (cell.getColumnIndex() >= MAX_CELLS_PER_ROW && !readCellText(cell, formatter).isBlank()) {
+                    throw new BadRequestException("64번째 열 이후에도 값이 있습니다. 분석에 필요한 열을 앞쪽으로 옮겨 주세요.");
+                }
+            }
+        }
         for (int cellIndex = 0; cellIndex < lastCell; cellIndex++) {
             String value = readCellText(row.getCell(cellIndex), formatter);
             if (!value.isBlank()) {
@@ -251,10 +324,20 @@ public class LedgerAiExcelImportService {
         if (cell == null) {
             return "";
         }
-        if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
-            return DateUtil.getLocalDateTime(cell.getNumericCellValue()).toLocalDate().toString();
+        var type = cell.getCellType() == org.apache.poi.ss.usermodel.CellType.FORMULA ? cell.getCachedFormulaResultType() : cell.getCellType();
+        String formatted = formatter.formatCellValue(cell).replaceAll("\\R+", " ").trim();
+        if (type == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+            if (DateUtil.isCellDateFormatted(cell)) {
+                var dateTime = cell.getLocalDateTimeCellValue();
+                if (dateTime == null) return formatted;
+                if (cell.getNumericCellValue() < 1) return dateTime.toLocalTime().toString();
+                return dateTime.toLocalTime().equals(java.time.LocalTime.MIDNIGHT) ? dateTime.toLocalDate().toString() : dateTime.toString();
+            }
+            // Unsupported currency/percentage formats are review items, not KRW amounts.
+            if (formatted.matches("(?i).*[\u0024€¥£%₫₽₹].*|.*\\b(?:USD|EUR|JPY|CNY|GBP)\\b.*")) return formatted;
+            return new java.math.BigDecimal(NumberToTextConverter.toText(cell.getNumericCellValue())).toPlainString();
         }
-        return formatter.formatCellValue(cell).replaceAll("\\R+", " ").trim();
+        return formatted;
     }
 
     private String sourceLocationKey(String sheetName, int rowNumber) {

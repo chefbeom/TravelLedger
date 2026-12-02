@@ -35,6 +35,8 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
 
     boolean existsByOwnerIdAndDeletedAtIsNullAndEntryDateAndTitleAndAmount(Long ownerId, LocalDate entryDate, String title, java.math.BigDecimal amount);
 
+    boolean existsByOwnerIdAndDeletedAtIsNullAndExcelImportSourceKey(Long ownerId, String excelImportSourceKey);
+
     java.util.Optional<LedgerEntry> findByIdAndOwnerIdAndDeletedAtIsNull(Long id, Long ownerId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

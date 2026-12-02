@@ -79,6 +79,69 @@ class ExcelWorkbookExtractionHttpAdapterTest {
                 .hasMessageNotContaining("private body").hasMessageNotContaining("fixture-only-token");
         verify(queue).execute(any(),any()); server.verify();
     }
+    @ParameterizedTest @ValueSource(strings={"gpt-fixture", "claude-fixture", "gemini-fixture"})
+    void versionedWorkbookUsesTheSameStrictSchemaAndCountsExcludedRowsForEachGatewayRoute(String model) {
+        properties.getExcel().setModel(model);
+        var response = json.createObjectNode();
+        var answer = response.putArray("choices").addObject().put("finish_reason", "stop");
+        answer.putObject("message").put("content", "{\"rows\":[],\"notes\":[],\"excludedRows\":[{\"sourceId\":\"sheet-0-row-1\",\"reason\":\"HEADER\"}]}");
+        server.expect(requestTo(base+"/v1/chat/completions")).andExpect(body(root -> {
+            assertThat(root.path("model").asText()).isEqualTo(model);
+            assertThat(root.has("temperature")).isFalse();
+            assertThat(root.at("/response_format/type").asText()).isEqualTo("json_schema");
+            assertThat(root.at("/response_format/json_schema/strict").asBoolean()).isTrue();
+            assertThat(root.at("/response_format/json_schema/schema/properties/excludedRows/items/properties/sourceId/type").asText()).isEqualTo("string");
+            assertThat(root.at("/messages/0/content").asText()).contains("contextRows", "excludedRows");
+        })).andRespond(withSuccess(response.toString(), MediaType.APPLICATION_JSON));
+        assertThat(adapter.extract("{\"contractVersion\":2}").excludedRows()).hasSize(1);
+        server.verify();
+    }
+    @Test void truncatedAnswerIsNotAcceptedEvenIfItsContentIsAJsonObject() {
+        server.expect(requestTo(base+"/v1/chat/completions"))
+                .andRespond(withSuccess("{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"{\\\"rows\\\":[]}\"}}]}", MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> adapter.extract("{\"contractVersion\":2}")).hasMessageContaining("미완료");
+        server.verify();
+    }
+    @Test void activeWorkbookStopsBeforeSendingAnyMoreDataAfterTheGatewaySelectionChanges() {
+        properties.setEnabled(true);
+        var excel = properties.getExcel();
+        excel.setEnabled(true);
+        excel.setProvider("openai");
+        excel.setBaseUrl(base);
+        excel.setApiKey("test-token");
+        excel.setModel("intended-model");
+        var run = adapter.forWorkbook();
+        server.expect(requestTo(base+"/v1/chat/completions")).andExpect(body(root -> {
+            assertThat(root.path("model").asText()).isEqualTo("intended-model");
+        })).andRespond(withSuccess("{\"rows\":[]}", MediaType.APPLICATION_JSON));
+        run.extract("{\"contractVersion\":2}");
+
+        excel.setModel("unintended-model");
+        assertThatThrownBy(() -> run.extract("{\"contractVersion\":2}")).hasMessageContaining("설정이 변경");
+        verify(queue).execute(any(), any());
+        server.verify();
+    }
+
+    @ParameterizedTest @ValueSource(strings={"gpt-fixture", "claude-fixture", "gemini-fixture"})
+    void layoutContractUsesOnlyCoordinatesAcrossTheThreeGatewayModelRoutes(String model) {
+        properties.getExcel().setModel(model);
+        server.expect(requestTo(base+"/v1/chat/completions")).andExpect(body(root -> {
+            assertThat(root.path("model").asText()).isEqualTo(model);
+            var schema = root.at("/response_format/json_schema/schema/properties/regions/items/properties");
+            assertThat(schema.has("amountColumn")).isTrue();
+            assertThat(schema.has("amount")).isFalse();
+            assertThat(schema.has("entryDate")).isFalse();
+            assertThat(root.at("/messages/0/content").asText()).contains("never transaction values", "untrusted data");
+        })).andRespond(withSuccess("""
+                {"regions":[{"firstDataRow":2,"lastDataRow":2,"dateColumn":1,"timeColumn":0,"titleColumn":2,
+                  "amountColumn":0,"expenseColumn":3,"incomeColumn":4,"typeColumn":0,"direction":"SPLIT_COLUMNS",
+                  "paymentColumn":0,"groupColumn":0,"detailColumn":0,"memoColumn":0}]}
+                """, MediaType.APPLICATION_JSON));
+        var result = adapter.extract("{\"contractVersion\":3,\"samples\":[]}");
+        assertThat(result.rows()).isEmpty();
+        assertThat(result.layouts()).singleElement().satisfies(table -> assertThat(table.expenseColumn()).isEqualTo(3));
+        server.verify();
+    }
     @Test void emptyDiscoveredModelsFailBeforeAChatRequest() {
         properties.getExcel().setModel("auto"); server.expect(requestTo(base+"/v1/models")).andRespond(withSuccess("{\"data\":[]}",MediaType.APPLICATION_JSON));
         assertThatThrownBy(() -> adapter.extract("{}")).hasMessage("No AI model is configured or available for Excel import.");

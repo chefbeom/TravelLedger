@@ -104,7 +104,7 @@ test('resizing to seven rows saves the layout and restores it after reload', asy
   await item.evaluate(element => element.scrollIntoView({ block: 'end', behavior: 'instant' }))
   const itemBox = await item.boundingBox()
   await page.mouse.move(itemBox.x + itemBox.width - 14, itemBox.y + itemBox.height - 14)
-  const handle = item.locator(':scope > .ui-resizable-se')
+  const handle = item.locator(':scope > [data-palette-resize]')
   await expect(handle).toBeVisible()
   const box = await handle.boundingBox()
   const pitch = await item.evaluate(element => element.closest('.grid-stack').gridstack.getCellHeight(true))

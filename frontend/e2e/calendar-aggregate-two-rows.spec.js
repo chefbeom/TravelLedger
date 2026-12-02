@@ -132,7 +132,10 @@ test('moving another palette does not save the aggregate presentation height', a
 test('resizing only the width does not save the temporary readable height', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium-desktop')
   await page.setViewportSize({ width: 1024, height: 900 })
-  const state = await mockPersonalization(page, { saved: twoRowSettings() })
+  const saved = twoRowSettings()
+  saved.widgets[0].textSize = 'LARGE'
+  saved.widgets[0].title = '긴 집계 카드 제목을 표시할 때 임시로 늘어난 높이까지 설정에 저장되지 않는지 확인'
+  const state = await mockPersonalization(page, { saved })
   const card = page.locator('.calendar-widget[data-aggregate-index="0"]')
   await expect(card).toHaveAttribute('data-widget-rows', '1')
   await expect(card).toHaveAttribute('data-widget-grid-rows', '2')

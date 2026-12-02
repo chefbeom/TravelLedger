@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
 import { ensureCalendarQueryPalette } from '../src/lib/calendarQueryLayout.js'
+import { CALENDAR_DESKTOP_CELL_HEIGHT, CALENDAR_DESKTOP_FRAME_WIDTH } from '../src/lib/calendarPersonalization.js'
 
 const baseURL = process.env.E2E_BASE_URL || process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:5173'
 const panels = page => page.locator('.calendar-dashboard-grid > [data-calendar-panel-id]')
@@ -15,6 +16,65 @@ async function geometry(page) {
     height: Math.round(element.getBoundingClientRect().height),
   })))
 }
+
+async function desktopFrame(page) {
+  return page.locator('.calendar-dashboard-grid').evaluate(grid => ({
+    width: grid.clientWidth,
+    pitch: parseFloat(getComputedStyle(grid).getPropertyValue('--calendar-layout-cell-height')),
+    panels: [...grid.querySelectorAll(':scope > [data-calendar-panel-id]')].map(panel => [
+      panel.dataset.calendarPanelId, panel.style.gridColumn, panel.style.gridRow, Math.round(panel.getBoundingClientRect().height),
+    ]),
+    widgets: [...grid.querySelectorAll('.calendar-widget')].map(card => [
+      card.dataset.aggregateIndex, card.dataset.widgetGridX, card.dataset.widgetGridY,
+      card.dataset.widgetGridColumns, card.dataset.widgetGridRows, Math.round(card.getBoundingClientRect().height),
+    ]),
+    quickEntryOverflow: (() => {
+      const entry = grid.querySelector('.household-entry-panel')
+      return entry.scrollHeight - entry.clientHeight
+    })(),
+  }))
+}
+
+test('laptop, FHD and high-DPI QHD share the saved desktop positions, row pitch and card sizes', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'chromium-desktop', 'Creates independent desktop browser contexts explicitly.')
+  const saved = calendarSettings()
+  saved.layout = ensureCalendarQueryPalette(saved.layout)
+  saved.widgets = saved.widgets.map((item, index) => ({
+    ...item, kind: index === 5 ? 'TOTAL' : item.kind, cardColumns: index === 3 ? 3 : 2, cardRows: index === 3 ? 2 : 1,
+  }))
+  const staleLayout = saved.layout.map(panel => ({ ...panel, y: panel.y + 10 }))
+  let state, reference
+  for (const [width, height, deviceScaleFactor] of [[1920, 1080, 1], [2560, 1440, 1.25], [1366, 768, 2]]) {
+    const context = await browser.newContext({ baseURL, viewport: { width, height }, deviceScaleFactor })
+    try {
+      const page = await context.newPage()
+      await page.addInitScript(layout => {
+        localStorage.setItem('calen-household-calendar-panel-layout:v3:2', JSON.stringify({ layout, savedAt: Date.now() + 999999 }))
+      }, staleLayout)
+      state = await mockPersonalization(page, { saved, sharedStore: state })
+      await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'desktop')
+      await expect.poll(() => page.evaluate(() =>
+        JSON.parse(localStorage.getItem('calen-household-calendar-panel-layout:v3:2')).layout)).toEqual(saved.layout)
+      await page.evaluate(() => document.fonts.ready)
+      await expect.poll(async () => (await desktopFrame(page)).quickEntryOverflow).toBeLessThanOrEqual(1)
+      const current = await desktopFrame(page)
+      expect(current.pitch).toBe(CALENDAR_DESKTOP_CELL_HEIGHT)
+      expect(current.width).toBeLessThanOrEqual(width)
+      if (width >= CALENDAR_DESKTOP_FRAME_WIDTH) expect(current.width).toBe(CALENDAR_DESKTOP_FRAME_WIDTH)
+      if (reference) {
+        await expect.poll(async () => (await desktopFrame(page)).panels).toEqual(reference.panels)
+        await expect.poll(async () => (await desktopFrame(page)).widgets).toEqual(reference.widgets)
+      } else {
+        reference = current
+      }
+    } finally {
+      await context.close()
+    }
+  }
+  expect(state.writes).toEqual([])
+  expect(state.saved).toEqual(saved)
+  expect(state.errors).toEqual([])
+})
 
 test('mobile palettes use the viewport width without root style leaks', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

@@ -8,6 +8,29 @@ export const PERSONALIZATION_SECTIONS = [
 export const clonePersonalization = value => JSON.parse(JSON.stringify(value))
 export const personalizationChanged = (left, right) => JSON.stringify(left) !== JSON.stringify(right)
 
+// Pixels describe the shared display frame, not a property of the saved/grid data.
+export const CALENDAR_DESKTOP_FRAME_WIDTH = 1440
+export const CALENDAR_DESKTOP_CELL_HEIGHT = 128
+export const CALENDAR_MOBILE_CELL_HEIGHT = 112
+
+// GridStack edits the display coordinates, which can include rows added on
+// this screen to fit content. Persist the gesture's change in logical cells,
+// not the starting offset or the size of a temporary overflow projection.
+export function translateCalendarPanelGesture(panel, before, after) {
+  if (!panel || !before || !after) return null
+  const result = { ...panel }
+  let changed = false
+  for (const key of ['x', 'y', 'w', 'h']) {
+    if (!Number.isInteger(before[key]) || !Number.isInteger(after[key])) return null
+    const delta = after[key] - before[key]
+    if (delta) {
+      result[key] += delta
+      changed = true
+    }
+  }
+  return changed ? result : null
+}
+
 // Desktop coordinates remain the source for the initial mobile ordering.
 // An explicit mobile reorder records ranks separately and never rewrites x/y.
 export function orderedMobilePanels(panels) {
@@ -92,6 +115,33 @@ export function packDashboardPanels(panels, changedId, { maxPanelRows = 12 } = {
     result.set(panel.id, { ...panel, x, y, w, h })
   }
   return panels.map(panel => result.get(panel.id))
+}
+
+// Fit extra content without consuming the user's blank rows or separating
+// panels the user aligned side-by-side. This is view geometry, never saved.
+export function projectDesktopCalendarPanels(panels, display, priorityId) {
+  const sizes = new Map(display.map(panel => [panel.id, panel]))
+  const baseline = packDashboardPanels(panels, priorityId)
+  const rows = new Map()
+  for (const panel of baseline) {
+    if (!rows.has(panel.y)) rows.set(panel.y, [])
+    rows.get(panel.y).push(panel)
+  }
+  const rendered = new Map(), preceding = []
+  for (const [y, row] of [...rows].sort(([a], [b]) => a - b)) {
+    let shift = 0
+    for (const upper of preceding) {
+      if (upper.y + upper.h > y || !row.some(panel => panel.x < upper.x + upper.w && upper.x < panel.x + panel.w)) continue
+      const frame = rendered.get(upper.id)
+      shift = Math.max(shift, frame.y + frame.h - upper.y - upper.h)
+    }
+    for (const panel of row) {
+      const fitted = sizes.get(panel.id) || panel
+      rendered.set(panel.id, { ...fitted, x: panel.x, y: y + shift, w: panel.w, h: Math.max(panel.h, fitted.h) })
+      preceding.push(panel)
+    }
+  }
+  return baseline.map(panel => rendered.get(panel.id))
 }
 
 export function isPreferenceNavigationAllowed() {

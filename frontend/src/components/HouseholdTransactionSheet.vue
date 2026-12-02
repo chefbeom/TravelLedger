@@ -286,7 +286,7 @@ function updatePage(offset) {
               @change="toggleSplit(row)" /></td>
             <td>{{ splitTime(row) }}</td>
             <td><span :class="['chip', splitTypes(row) === '혼합' ? 'chip--neutral' : splitTypes(row) === '수입' ? 'chip--income' : 'chip--expense']">{{ splitTypes(row) }}</span></td>
-            <td class="sheet-table__title"><div class="adjustment-title-line"><span class="split-sheet-row__clip">{{ splitTitle(row) }}</span><span class="adjustment-status">분할 결제 · {{ splitCount(row) }}</span><span v-if="splitAdjustmentLabel(row)" class="adjustment-status">{{ splitAdjustmentLabel(row) }}</span></div></td>
+            <td class="sheet-table__title"><div class="adjustment-title-line"><span class="sheet-table__title-text split-sheet-row__clip">{{ splitTitle(row) }}</span><span class="adjustment-status">분할 결제 · {{ splitCount(row) }}</span><span v-if="splitAdjustmentLabel(row)" class="adjustment-status">{{ splitAdjustmentLabel(row) }}</span></div></td>
             <td class="sheet-table__category">{{ splitCategory(row) }}</td>
             <td>{{ splitCount(row) }}</td>
             <td :class="['sheet-table__amount', splitTypes(row) === '혼합' ? '' : splitTypes(row) === '수입' ? 'is-income' : 'is-expense']"><span class="sheet-table__amount-stack"><span class="sheet-table__amount-main">{{ money(splitDisplayedAmount(row.parts)) }}</span><small class="sheet-table__amount-sub">표시된 수단 금액 합계</small></span></td>
@@ -319,7 +319,7 @@ function updatePage(offset) {
             </td>
             <td class="sheet-table__title">
               <div class="adjustment-title-content">
-                <div class="adjustment-title-line"><span>{{ entry.title }}</span><span v-if="row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label" class="adjustment-status">{{ row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label }}</span><span v-if="entry.splitPaymentGroupId" class="adjustment-status">분할 {{ entry.splitPaymentIndex }}/{{ entry.splitPaymentCount }}</span><span v-if="entry.installmentMonths" class="adjustment-status">{{ entry.installmentMonths }}개월 {{ entry.installmentInterestType === 'FREE' ? '무이자 ' : entry.installmentInterestType === 'INTEREST' ? '유이자 ' : '' }}할부</span></div>
+                <div class="adjustment-title-line"><span class="sheet-table__title-text">{{ entry.title }}</span><span v-if="row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label" class="adjustment-status">{{ row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label }}</span><span v-if="entry.splitPaymentGroupId" class="adjustment-status">분할 {{ entry.splitPaymentIndex }}/{{ entry.splitPaymentCount }}</span><span v-if="entry.installmentMonths" class="adjustment-status">{{ entry.installmentMonths }}개월 {{ entry.installmentInterestType === 'FREE' ? '무이자 ' : entry.installmentInterestType === 'INTEREST' ? '유이자 ' : '' }}할부</span></div>
                 <small v-if="entry.splitPaymentGroupId" class="adjustment-detail">묶음 {{ entry.splitPaymentGroupId.slice(0, 8) }} · 수단별 개별 거래</small>
                 <small v-if="row.kind === 'adjustment'" class="adjustment-detail">{{ adjustmentRowDetail(entry) }}</small>
                 <small v-else-if="historyLine(entry, summary.items)" class="adjustment-detail">{{ historyLine(entry, summary.items) }}</small>
@@ -449,7 +449,10 @@ function updatePage(offset) {
 
 .household-sheet-date-nav h2 {
   margin: 0;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .household-sheet-date-nav__button {
@@ -463,6 +466,7 @@ function updatePage(offset) {
 
 .adjustment-title-content { min-width: 0; overflow-wrap: anywhere; }
 .adjustment-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.sheet-table__title-text { min-width: 0; }
 .adjustment-status { display: inline-block; padding: .1rem .35rem; border: 1px solid currentColor; border-radius: .25rem; font-size: .75rem; white-space: nowrap; }
 .adjustment-detail { display: block; margin-top: .3rem; line-height: 1.4; }
 :global(:root[data-layout-mode='mobile'] .household-sheet-panel .adjustment-title-content) { max-width: 75%; text-align: right; }

@@ -63,7 +63,7 @@ async function resizePanel(page, id, w, h) {
   await item.evaluate(element => element.scrollIntoView({ block: 'end', behavior: 'instant' }))
   const itemBox = await item.boundingBox()
   await page.mouse.move(itemBox.x + itemBox.width - 14, itemBox.y + itemBox.height - 14)
-  const handle = item.locator(':scope > .ui-resizable-se')
+  const handle = item.locator(':scope > [data-palette-resize]')
   await expect(handle).toBeVisible()
   const box = await handle.boundingBox()
   const x = box.x + box.width / 2, y = box.y + box.height / 2
@@ -121,7 +121,7 @@ test('dragged and resized cards snap to the same cells and retain their coordina
   // Moving or narrowing a palette must not save that temporary height.
   expect(state.saved.layout.find(panel => panel.id === 'calendar-query').y).toBe(2)
   expect(state.saved.layout.find(panel => panel.id === 'calendar')).toMatchObject({ x: 0, w: 5, h: 3 })
-  expect(state.saved.layout.find(panel => panel.id === 'quick-entry').h).toBe(saved.layout.find(item => item.id === 'quick-entry').h)
+  expect(state.saved.layout.find(panel => panel.id === 'quick-entry')).toMatchObject({ x: 7, y: 5, w: 2, h: saved.layout.find(item => item.id === 'quick-entry').h })
   await page.reload()
   await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
   await openLayoutEditor(page)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clonePersonalization, personalizationChanged, packDashboardPanels, orderedMobilePanels, reorderMobilePanels, reorderMobileWidgets, remapMobileWidgets } from '../../src/lib/calendarPersonalization.js'
+import { clonePersonalization, personalizationChanged, packDashboardPanels, projectDesktopCalendarPanels, translateCalendarPanelGesture, orderedMobilePanels, reorderMobilePanels, reorderMobileWidgets, remapMobileWidgets } from '../../src/lib/calendarPersonalization.js'
 
 const panels = [
   { id: 'aggregate', x: 0, y: 0, w: 9, h: 2 },
@@ -60,6 +60,32 @@ test('responsive presentation can exceed the saved 12-row limit without mutating
   assert.ok(packed.find(panel => panel.id === 'calendar').y >= 15)
   assert.equal(panels.find(panel => panel.id === 'aggregate').h, 2)
   assert.equal(packDashboardPanels(projected, 'aggregate').find(panel => panel.id === 'aggregate').h, 12)
+})
+test('gestures persist cell deltas without copying additional display rows or changing mobile overrides', () => {
+  const saved = { ...panels[2], mobileOrder: 1, mobileHeight: 9 }
+  const displayed = { x: 6, y: 5, w: 3, h: 8 }
+  assert.deepEqual(translateCalendarPanelGesture(saved, displayed, { ...displayed, y: 6 }), { ...saved, y: 3 })
+  assert.deepEqual(translateCalendarPanelGesture(saved, displayed, { ...displayed, w: 2 }), { ...saved, w: 2 })
+  assert.deepEqual(translateCalendarPanelGesture(saved, displayed, { ...displayed, h: 9 }), { ...saved, h: 7 })
+  assert.equal(translateCalendarPanelGesture(saved, displayed, displayed), null)
+  assert.equal(translateCalendarPanelGesture(saved, displayed, { ...displayed, y: undefined }), null)
+  assert.equal(saved.y, 2)
+  assert.equal(saved.h, 6)
+})
+test('fitting content preserves intentional vertical gaps and alignment without modifying the saved positions', () => {
+  const saved = [
+    { id: 'aggregate', x: 0, y: 0, w: 4, h: 2 },
+    { id: 'calendar', x: 0, y: 4, w: 6, h: 6 },
+    { id: 'quick-entry', x: 6, y: 4, w: 3, h: 6 },
+    { id: 'sheet', x: 0, y: 11, w: 9, h: 3 },
+  ]
+  const original = structuredClone(saved)
+  const display = saved.map(panel => ({ ...panel, h: panel.h + (panel.id === 'aggregate' || panel.id === 'quick-entry' ? 2 : 0) }))
+  const projected = projectDesktopCalendarPanels(saved, display)
+  assert.deepEqual(projected.map(panel => panel.y), [0, 6, 6, 15])
+  assert.deepEqual(projected.map(panel => panel.h), [4, 6, 8, 3])
+  assert.deepEqual(projectDesktopCalendarPanels(saved, saved), saved)
+  assert.deepEqual(saved, original)
 })
 test('editing at the final row never pushes another dashboard panel beyond the saved coordinate range', () => {
   const crowded = panels.map(panel => ({ ...panel, x: 0, y: 200, w: 9 }))

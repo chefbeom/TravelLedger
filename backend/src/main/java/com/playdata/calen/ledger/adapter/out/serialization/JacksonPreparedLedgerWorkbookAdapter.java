@@ -33,9 +33,9 @@ public class JacksonPreparedLedgerWorkbookAdapter implements PreparedLedgerWorkb
                     var source = entry.getValue();
                     return StreamSupport.stream(targets.path(source.sheetName()).spliterator(), false).anyMatch(row -> row.asInt() == source.rowNumber());
                 }).collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
-                var wanted = sources.keySet();
-                layoutWindows = layoutWindows.stream().filter(window -> window.rows().stream().anyMatch(row -> wanted.contains(row.reference().sourceId()))).toList();
-                if (layoutWindows.isEmpty()) throw new BadRequestException("원본 파일에서 다시 분석할 행을 찾을 수 없습니다.");
+                if (sources.isEmpty()) throw new BadRequestException("원본 파일에서 다시 분석할 행을 찾을 수 없습니다.");
+                // Retain headers and preceding dates for local parsing. Only target rows may be returned
+                // and windows without targets never trigger an AI request.
             }
             if (layout && payload.path("manualCorrection").isObject()) {
                 var correction = payload.path("manualCorrection");

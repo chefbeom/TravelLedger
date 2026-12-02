@@ -76,14 +76,8 @@ public class LedgerAiExcelImportService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String prepareInput(Long userId, MultipartFile file, List<Integer> selectedSheets) {
-        return prepareInput(userId, file, selectedSheets, true);
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public String prepareInput(Long userId, MultipartFile file, List<Integer> selectedSheets, boolean requiresAi) {
         appUserService.getRequiredUser(userId);
         validateFile(file);
-        if (requiresAi) validateAiReady();
 
         WorkbookPayload workbookPayload;
         try (InputStream inputStream = file.getInputStream(); Workbook workbook = WorkbookFactory.create(inputStream)) {
@@ -147,12 +141,6 @@ public class LedgerAiExcelImportService {
         String fileName = defaultFileName(file).toLowerCase(Locale.ROOT);
         if (!(fileName.endsWith(".xlsx") || fileName.endsWith(".xls"))) {
             throw new BadRequestException("AI Excel 가져오기는 .xlsx 또는 .xls 파일만 지원합니다.");
-        }
-    }
-
-    private void validateAiReady() {
-        if (!aiProperties.isFeatureConfigured(LedgerAiFeature.EXCEL_IMPORT)) {
-            throw new BadRequestException(aiProperties.featureStatusMessage(LedgerAiFeature.EXCEL_IMPORT));
         }
     }
 

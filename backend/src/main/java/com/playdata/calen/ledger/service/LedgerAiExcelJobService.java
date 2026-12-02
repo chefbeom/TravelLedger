@@ -75,8 +75,9 @@ public class LedgerAiExcelJobService {
                 if (!"COMPLETED".equals(prior.status()) || prior.result() == null || prior.result().sheetCoverage() == null)
                     throw new BadRequestException("다시 분석할 결과가 없습니다.");
             }
-            String input = correction != null ? importer.prepareInput(userId, file, selectedSheets, false)
-                    : selectedSheets == null ? importer.prepareInput(userId, file) : importer.prepareInput(userId, file, selectedSheets);
+            // Preparing and reading the workbook doesn't depend on an AI provider.
+            // The analyzer asks the provider only for layouts it cannot read locally.
+            String input = selectedSheets == null ? importer.prepareInput(userId, file) : importer.prepareInput(userId, file, selectedSheets);
             if (prior != null) {
                 try { input = LedgerExcelRetryPlan.attach(mapper, input, prior.result(), correction); }
                 catch (com.fasterxml.jackson.core.JsonProcessingException failure) { throw new BadRequestException("다시 분석할 원본과 결과를 확인할 수 없습니다."); }
@@ -106,12 +107,12 @@ public class LedgerAiExcelJobService {
             throw new BadRequestException("미처리 행이 남은 Excel 분석에서는 거래를 등록할 수 없습니다.");
         }
         if (rows == null || preview.sourceFingerprint() == null) return null;
-        record RowKey(String sheet, Integer rowNumber) {}
+        record RowKey(String sheet, Integer rowNumber, Integer amountColumn) {}
         var available = new java.util.HashMap<RowKey, LedgerExcelPreviewRowResponse>();
-        for (var row : preview.rows()) available.put(new RowKey(row.sourceSheetName(), row.sourceRowNumber()), row);
+        for (var row : preview.rows()) available.put(new RowKey(row.sourceSheetName(), row.sourceRowNumber(), row.sourceAmountColumn()), row);
         for (var row : rows) {
             if (!row.selected()) continue;
-            var source = available.remove(new RowKey(row.sourceSheetName(), row.sourceRowNumber()));
+            var source = available.remove(new RowKey(row.sourceSheetName(), row.sourceRowNumber(), row.sourceAmountColumn()));
             if (source == null) throw new BadRequestException("미리보기에 없는 행이나 중복 선택한 원본 행은 등록할 수 없습니다.");
             if (!source.ready() && !Boolean.TRUE.equals(row.reviewConfirmed())) {
                 throw new BadRequestException("확인 경고가 있던 행은 원본 대조를 확인해 주세요.");

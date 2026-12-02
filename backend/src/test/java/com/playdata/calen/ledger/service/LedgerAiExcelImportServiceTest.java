@@ -148,18 +148,13 @@ class LedgerAiExcelImportServiceTest {
             cells(sheet, 8, "모호한 입출금", "70", "50", "2026-01-07");
             cells(workbook.createSheet("다른 시트"), 1, "보내면 안 되는 값");
 
-            var sent = new java.util.ArrayList<String>();
-            var local = new AnalyzeLedgerWorkbookService(new JacksonPreparedLedgerWorkbookAdapter(objectMapper), request -> {
-                sent.add(request);
-                var table = sent.size() == 1
-                        ? new com.playdata.calen.ledger.domain.model.LedgerWorkbookLayout.Table(3, 5, 1, 1, 2, 0, 3, 4, 0,
-                        com.playdata.calen.ledger.domain.model.LedgerWorkbookLayout.Direction.SPLIT_COLUMNS, 0, 0, 0, 0)
-                        : new com.playdata.calen.ledger.domain.model.LedgerWorkbookLayout.Table(7, 8, 4, 0, 1, 0, 3, 2, 0,
-                        com.playdata.calen.ledger.domain.model.LedgerWorkbookLayout.Direction.SPLIT_COLUMNS, 0, 0, 0, 0);
-                return new com.playdata.calen.ledger.domain.model.LedgerWorkbookData.Extraction(List.of(), List.of(), List.of(), List.of(table));
+            var adapter = new JacksonPreparedLedgerWorkbookAdapter(objectMapper);
+            var local = new AnalyzeLedgerWorkbookService(adapter, request -> {
+                throw new AssertionError("Unambiguous headers should be resolved from original cells");
             });
             Object prepared = ReflectionTestUtils.invokeMethod(service, "buildWorkbookPayload", 7L, "personal.xlsx", workbook, List.of(0));
-            var preview = local.analyze(objectMapper.writeValueAsString(prepared));
+            var input = objectMapper.writeValueAsString(prepared);
+            var preview = local.analyze(input);
             assertThat(preview.sheetCoverage()).hasSize(1);
             assertThat(preview.sheetCoverage().get(0).excludedRowNumbers()).containsExactly(1, 2, 5, 6);
             assertThat(preview.sheetCoverage().get(0).unprocessedRowNumbers()).isEmpty();
@@ -170,7 +165,7 @@ class LedgerAiExcelImportServiceTest {
             assertThat(preview.rows().get(1).amount()).isEqualByComparingTo("5000");
             assertThat(preview.rows().get(2).amount()).isEqualByComparingTo("717");
             assertThat(preview.rows().get(3).issues()).anyMatch(note -> note.contains("입금과 출금이 모두"));
-            assertThat(sent).hasSize(2).allSatisfy(request -> assertThat(request)
+            assertThat(adapter.read(input).layoutWindows()).hasSize(2).allSatisfy(window -> assertThat(window.providerPayload())
                     .doesNotContain("개인", "하지원", "1280.19", "1,280.19", "5000", "2026-01-05", "personal.xlsx", "보내면 안 되는 값"));
         }
     }

@@ -6,8 +6,13 @@ import com.playdata.calen.ledger.application.port.out.*;
 import com.playdata.calen.ledger.domain.model.LedgerWorkbookData.*;
 import com.playdata.calen.ledger.domain.policy.LedgerWorkbookPreviewPolicy;
 import com.playdata.calen.ledger.domain.policy.LedgerWorkbookLayoutPolicy;
+import com.playdata.calen.ledger.domain.policy.MonthlyLedgerWorkbookPolicy;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
@@ -69,37 +74,62 @@ public final class AnalyzeLedgerWorkbookService implements AnalyzeLedgerWorkbook
 
     private Preview analyzeLayout(Workbook workbook, BooleanSupplier canContinue) {
         requireActive(canContinue);
-        var provider = workbook.layoutWindows().stream().allMatch(window -> window.manual()) ? null : extraction.forWorkbook();
+        LedgerWorkbookExtractionPort provider = null;
         var candidates = new ArrayList<Candidate>();
         var exclusions = new ArrayList<ExcludedRow>();
         var notes = new java.util.LinkedHashSet<String>();
+        var knownSheets = MonthlyLedgerWorkbookPolicy.readKnownSheets(workbook.layoutWindows());
+        var addedSheets = new HashSet<String>();
         int failures = 0;
         for (var window : workbook.layoutWindows()) {
             requireActive(canContinue);
             Extraction values;
-            try {
-                if (window.manual()) {
-                    values = LedgerWorkbookLayoutPolicy.read(window, window.manualTable() == null ? java.util.List.of() : java.util.List.of(window.manualTable()));
-                    if (!window.manualExclusions().isEmpty()) {
-                        var reviewed = window.rows().stream().filter(row -> window.manualExclusions().contains(row.rowNumber()))
-                                .map(row -> row.reference().sourceId()).collect(java.util.stream.Collectors.toSet());
-                        for (var id : reviewed) if (workbook.sourcesById().containsKey(id)) exclusions.add(new ExcludedRow(id, "NON_TRANSACTION"));
-                        values = new Extraction(values.rows().stream().filter(row -> !reviewed.contains(row.sourceId())).toList(), values.notes(), values.excludedRows());
-                    }
-                } else {
-                    var proposal = provider.extract(window.providerPayload());
-                    values = LedgerWorkbookLayoutPolicy.read(window, proposal.layouts());
+            if (knownSheets.containsKey(window.sheetName())) {
+                if (!addedSheets.add(window.sheetName())) continue;
+                values = knownSheets.get(window.sheetName());
+            } else if (window.rows().stream().noneMatch(row -> workbook.sourcesById().containsKey(row.reference().sourceId()))) {
+                continue;
+            } else if (window.manual()) {
+                values = LedgerWorkbookLayoutPolicy.read(window, window.manualTable() == null ? List.of() : List.of(window.manualTable()));
+                if (!window.manualExclusions().isEmpty()) {
+                    var reviewed = window.rows().stream().filter(row -> window.manualExclusions().contains(row.rowNumber()))
+                            .map(row -> row.reference().sourceId()).collect(java.util.stream.Collectors.toSet());
+                    for (var id : reviewed) if (workbook.sourcesById().containsKey(id)) exclusions.add(new ExcludedRow(id, "NON_TRANSACTION"));
+                    values = new Extraction(values.rows().stream().filter(row -> !reviewed.contains(row.sourceId())).toList(), values.notes(), values.excludedRows());
                 }
-            } catch (BadRequestException | TooManyRequestsException failure) {
-                notes.add("AI가 일부 표 구조를 읽지 못했습니다. 미처리 행과 해당 시트를 확인해 주세요.");
-                values = LedgerWorkbookLayoutPolicy.read(window, java.util.List.of());
-                failures++;
+            } else {
+                values = LedgerWorkbookLayoutPolicy.read(window, LedgerWorkbookLayoutPolicy.inferTables(window));
+                Set<String> classified = new HashSet<>();
+                values.rows().forEach(row -> classified.add(row.sourceId()));
+                values.excludedRows().forEach(row -> classified.add(row.sourceId()));
+                boolean unresolved = window.rows().stream().anyMatch(row -> workbook.sourcesById().containsKey(row.reference().sourceId())
+                        && !classified.contains(row.reference().sourceId()));
+                // Do not let an incomplete AI range displace a known table, or
+                // let provider failures skip locally readable sheets later on.
+                if (unresolved && failures < 2) {
+                    try {
+                        if (provider == null) provider = extraction.forWorkbook();
+                        var proposal = provider.extract(window.providerPayload());
+                        var supplement = LedgerWorkbookLayoutPolicy.read(window, proposal.layouts());
+                        var combined = new ArrayList<>(values.rows());
+                        supplement.rows().stream().filter(row -> !classified.contains(row.sourceId())).forEach(combined::add);
+                        var ignored = new ArrayList<>(values.excludedRows());
+                        supplement.excludedRows().stream().filter(row -> !classified.contains(row.sourceId())).forEach(ignored::add);
+                        var diagnostics = new ArrayList<>(values.notes());
+                        diagnostics.addAll(supplement.notes());
+                        values = new Extraction(combined, diagnostics, ignored);
+                    } catch (BadRequestException | TooManyRequestsException failure) {
+                        failures++;
+                        notes.add("AI가 일부 표 구조를 읽지 못했습니다. 미처리 행과 해당 시트를 확인해 주세요.");
+                    }
+                } else if (unresolved) {
+                    notes.add("AI 요청이 두 번 실패해 알 수 없는 표만 미처리로 남겼습니다. 나머지 시트는 원본에서 계속 읽었습니다.");
+                }
             }
-            for (var row : values.rows()) if (workbook.sourcesById().containsKey(row.sourceId())) candidates.add(row);
+            values.rows().stream().filter(row -> workbook.sourcesById().containsKey(row.sourceId()))
+                    .sorted(Comparator.comparingInt(row -> workbook.sourcesById().get(row.sourceId()).rowNumber())).forEach(candidates::add);
             for (var row : values.excludedRows()) if (workbook.sourcesById().containsKey(row.sourceId())) exclusions.add(row);
             notes.addAll(values.notes());
-            // Avoid charging repeated requests when the provider or its configuration is failing.
-            if (failures >= 2) break;
         }
         requireActive(canContinue);
         return LedgerWorkbookPreviewPolicy.preview(workbook, new Extraction(candidates, new ArrayList<>(notes), exclusions));

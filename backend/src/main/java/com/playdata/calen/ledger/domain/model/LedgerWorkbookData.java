@@ -31,7 +31,14 @@ public final class LedgerWorkbookData {
     public record Amount(BigDecimal number, String text) {}
     public record Candidate(String sourceId, String sourceSheetName, int sourceRowNumber, String entryDate, String entryTime,
             String title, String memo, Amount amount, String entryType, String paymentMethodName, String categoryGroupName,
-            String categoryDetailName, List<String> issues) {}
+            String categoryDetailName, List<String> issues, Integer sourceAmountColumn, boolean knownMonthlyLayout) {
+        public Candidate(String sourceId, String sourceSheetName, int sourceRowNumber, String entryDate, String entryTime,
+                String title, String memo, Amount amount, String entryType, String paymentMethodName, String categoryGroupName,
+                String categoryDetailName, List<String> issues) {
+            this(sourceId, sourceSheetName, sourceRowNumber, entryDate, entryTime, title, memo, amount, entryType, paymentMethodName,
+                    categoryGroupName, categoryDetailName, issues, null, false);
+        }
+    }
     public record ExcludedRow(String sourceId, String reason) {}
     public record Extraction(List<Candidate> rows, List<String> notes, List<ExcludedRow> excludedRows, List<LedgerWorkbookLayout.Table> layouts) {
         public Extraction(List<Candidate> rows, List<String> notes, List<ExcludedRow> excludedRows) { this(rows, notes, excludedRows, List.of()); }
@@ -41,7 +48,14 @@ public final class LedgerWorkbookData {
             List<Integer> excludedRowNumbers, List<Integer> unprocessedRowNumbers) {}
     public record PreviewRow(int previewIndex, String sourceSheetName, Integer sourceRowNumber, LocalDate entryDate,
             LocalTime entryTime, String title, String memo, BigDecimal amount, EntryType entryType, String paymentMethodName,
-            String categoryGroupName, String categoryDetailName, boolean ready, List<String> issues) {}
+            String categoryGroupName, String categoryDetailName, boolean ready, List<String> issues, Integer sourceAmountColumn) {
+        public PreviewRow(int previewIndex, String sourceSheetName, Integer sourceRowNumber, LocalDate entryDate,
+                LocalTime entryTime, String title, String memo, BigDecimal amount, EntryType entryType, String paymentMethodName,
+                String categoryGroupName, String categoryDetailName, boolean ready, List<String> issues) {
+            this(previewIndex, sourceSheetName, sourceRowNumber, entryDate, entryTime, title, memo, amount, entryType, paymentMethodName,
+                    categoryGroupName, categoryDetailName, ready, issues, null);
+        }
+    }
     public record Preview(String fileName, String sheetName, int detectedRowCount, int readyRowCount, int skippedRowCount,
             List<String> notes, List<PreviewRow> rows, List<SheetCoverage> sheetCoverage) {
         public Preview(String fileName, String sheetName, int detectedRowCount, int readyRowCount, int skippedRowCount,

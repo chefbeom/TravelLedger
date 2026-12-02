@@ -19,9 +19,11 @@ public final class LedgerWorkbookPreviewPolicy {
             DateTimeFormatter.ofPattern("yyyy-M-d"), DateTimeFormatter.ofPattern("yyyy/M/d"),
             DateTimeFormatter.ofPattern("yyyy.M.d"), DateTimeFormatter.ofPattern("yyyyMMdd"));
     private LedgerWorkbookPreviewPolicy() {}
+    private record SourceCell(String rowId, Integer amountColumn) {}
 
     public static Preview preview(Workbook workbook, Extraction extraction) {
         List<PreviewRow> rows = new ArrayList<>(); Set<String> accepted = new HashSet<>();
+        Set<SourceCell> seen = new HashSet<>();
         boolean layout = !workbook.layoutWindows().isEmpty();
         boolean trackCoverage = layout || !workbook.batches().isEmpty();
         int unlinked = 0, duplicate = 0;
@@ -29,12 +31,13 @@ public final class LedgerWorkbookPreviewPolicy {
             if (!trackCoverage && rows.size() >= MAX_PREVIEW_ROWS) break;
             SourceReference source = source(workbook, candidate);
             if (source == null) { unlinked++; continue; }
-            if (!accepted.add(source.sourceId())) { duplicate++; continue; }
+            if (!seen.add(new SourceCell(source.sourceId(), candidate.sourceAmountColumn()))) { duplicate++; continue; }
+            accepted.add(source.sourceId());
             rows.add(row(rows.size()+1, candidate, source, workbook.choices(), layout));
         }
         if (rows.isEmpty() && !trackCoverage) throw new BadRequestException("AI가 원본 Excel 행과 연결된 거래를 찾지 못했습니다. AI 응답의 sourceId와 JSON 형식을 확인해 주세요.");
         List<String> notes = new ArrayList<>();
-        notes.add(layout ? "AI는 표 구조만 제안했습니다. 거래일과 금액은 원본 Excel 셀에서 읽었으며, 선택한 항목만 저장됩니다."
+        notes.add(layout ? "확인된 표의 원본 Excel 셀에서 거래를 읽었습니다. 선택한 항목만 저장됩니다."
                 : "AI가 원본 Excel 행과 연결된 결과만 미리보기에 표시했습니다. 선택한 항목만 최종 저장됩니다.");
         if (unlinked > 0) notes.add("원본 행을 확인할 수 없는 AI 결과 " + unlinked + "건은 제외했습니다.");
         if (duplicate > 0) notes.add("같은 원본 행을 중복 참조한 AI 결과 " + duplicate + "건은 제외했습니다.");
@@ -85,18 +88,21 @@ public final class LedgerWorkbookPreviewPolicy {
         if (title.isEmpty()) issues.add("내용 확인 필요");
         BigDecimal amount = amount(row.amount());
         if (amount == null || amount.signum() <= 0) issues.add("금액 확인 필요");
-        EntryType type = type(row.entryType(),issues);
+        EntryType type = type(row.entryType(), issues, fromWorkbook);
         String payment = text(row.paymentMethodName());
-        if (!payment.isEmpty() && !choices.paymentMethods().contains(payment)) { issues.add("등록된 결제수단 확인 필요"); if (!fromWorkbook) payment = ""; }
+        if (!row.knownMonthlyLayout() && !payment.isEmpty() && (choices == null || !choices.paymentMethods().contains(payment))) {
+            issues.add("등록된 결제수단 확인 필요");
+            if (!fromWorkbook) payment = "";
+        }
         String group = text(row.categoryGroupName()), detail = text(row.categoryDetailName());
-        if (!group.isEmpty()) {
-            Set<String> allowed = choices.categoryDetailsByGroup().get(group);
+        if (!group.isEmpty() && !row.knownMonthlyLayout()) {
+            Set<String> allowed = choices == null ? null : choices.categoryDetailsByGroup().get(group);
             if (allowed == null) { issues.add("등록된 대분류 확인 필요"); if (!fromWorkbook) { group = ""; detail = ""; } }
             else if (!detail.isEmpty() && !allowed.contains(detail)) { issues.add("등록된 분류 확인 필요"); if (!fromWorkbook) detail = ""; }
-        } else if (!detail.isEmpty()) { issues.add("대분류 없는 분류 확인 필요"); detail = ""; }
+        } else if (group.isEmpty() && !detail.isEmpty()) { issues.add("대분류 없는 분류 확인 필요"); detail = ""; }
         issues.addAll(row.issues());
-        return new PreviewRow(index,source.sheetName(),source.rowNumber(),date,time,title.isEmpty() ? "확인 필요" : title,
-                text(row.memo()),amount,type,payment,group,detail,issues.isEmpty(),issues);
+        return new PreviewRow(index,source.sheetName(),source.rowNumber(),date,time,title.isEmpty() && !fromWorkbook ? "확인 필요" : title,
+                text(row.memo()),amount,type,payment,group,detail,issues.isEmpty(),issues,row.sourceAmountColumn());
     }
 
     private static LocalDate date(String value) {
@@ -116,11 +122,11 @@ public final class LedgerWorkbookPreviewPolicy {
         try { return new BigDecimal(value).abs().setScale(2,RoundingMode.HALF_UP).stripTrailingZeros(); }
         catch (NumberFormatException ignored) { return null; }
     }
-    private static EntryType type(String value, List<String> issues) {
+    private static EntryType type(String value, List<String> issues, boolean fromWorkbook) {
         String normalized = text(value).toUpperCase(Locale.ROOT);
         if ("INCOME".equals(normalized) || normalized.contains("수입") || normalized.contains("입금")) return EntryType.INCOME;
         if ("EXPENSE".equals(normalized) || normalized.contains("지출") || normalized.contains("출금")) return EntryType.EXPENSE;
-        issues.add("수입/지출 구분 확인 필요"); return EntryType.EXPENSE;
+        issues.add("수입/지출 구분 확인 필요"); return fromWorkbook ? null : EntryType.EXPENSE;
     }
     public static String locationKey(String sheet, int row) { return text(sheet) + "\u0000" + row; }
     private static String text(String value) { return value == null ? "" : value.trim(); }

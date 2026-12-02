@@ -180,6 +180,7 @@ public class LedgerExcelImportService {
             throw new BadRequestException("거래의 원본 시트와 행을 확인할 수 없습니다.");
         }
         String coordinate = fingerprint + ":" + row.sourceRowNumber() + ":" + row.sourceSheetName();
+        if (row.sourceAmountColumn() != null) coordinate += ":col:" + row.sourceAmountColumn();
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(coordinate.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException exception) {

@@ -3,13 +3,16 @@ import { expect, test } from '@playwright/test'
 const transaction = { previewIndex: 1, sourceSheetName: '1월', sourceRowNumber: 2,
   entryDate: '2026-01-05', title: '테스트 점심', amount: 12000, entryType: 'EXPENSE', ready: true, issues: [] }
 
-async function previewImport(page, { incomplete = false, flagged = false, aiAvailable = true, chooseOnlyFirst = false } = {}) {
+async function previewImport(page, { incomplete = false, flagged = false, untyped = false, parallel = false, aiAvailable = true, chooseOnlyFirst = false, autoAnalyze = true } = {}) {
   let committed = null
   const submissions = []
   const result = {
     fileName: 'fixture.xlsx', sheetName: '1월, 2월', notes: [],
     sourceFingerprint: 'fixture-source',
-    rows: [{ ...transaction, ...(flagged ? { ready: false, issues: ['금액 원본 확인 필요'] } : {}) }],
+    rows: [{ ...transaction,
+      ...(flagged ? { ready: false, issues: ['금액 원본 확인 필요'] } : {}),
+      ...(untyped ? { ready: false, title: '', entryType: null, issues: ['내용 확인 필요', '수입/지출 구분 확인 필요'] } : {}),
+    }, ...(parallel ? [{ ...transaction, previewIndex: 2, sourceAmountColumn: 21, title: '같은 행의 두 번째 지출', amount: 2000.05 }] : [])],
     sheetCoverage: [
       { sheetName: '1월', inputRowCount: 2, candidateRowCount: 1, excludedRowNumbers: [1], unprocessedRowNumbers: [] },
       { sheetName: '2월', inputRowCount: 4, candidateRowCount: 0, excludedRowNumbers: incomplete ? [1] : [1, 2, 3, 4], unprocessedRowNumbers: incomplete ? [2, 3, 4] : [] },
@@ -30,7 +33,7 @@ async function previewImport(page, { incomplete = false, flagged = false, aiAvai
     }
     else if (path === '/api/entries/imports/excel/preview-ai/jobs/fixture') json = { jobId: 'fixture', status: 'COMPLETED', result }
     else if (path === '/api/entries/imports/excel/preview-ai/jobs/retry') json = { jobId: 'retry', status: 'COMPLETED', result: { ...result,
-      rows: [...result.rows, { ...transaction, previewIndex: 2, sourceSheetName: '2월', title: '재분석 결과' }],
+      rows: [...result.rows, { ...transaction, previewIndex: result.rows.length + 1, sourceSheetName: '2월', title: '재분석 결과' }],
       sheetCoverage: [result.sheetCoverage[0], { ...result.sheetCoverage[1], candidateRowCount: 1, excludedRowNumbers: [1, 3, 4], unprocessedRowNumbers: [] }],
     } }
     else if (path === '/api/entries/imports/excel/preview') json = { rows: [transaction], notes: [] }
@@ -52,9 +55,9 @@ async function previewImport(page, { incomplete = false, flagged = false, aiAvai
   await expect(sheets).toBeVisible()
   await expect(sheets.getByText('숨긴 시트 1개는 분석에서 제외됩니다.')).toBeVisible()
   if (chooseOnlyFirst) await sheets.getByRole('checkbox', { name: '2월', exact: true }).uncheck()
-  const analyze = page.getByRole('button', { name: 'AI 분석하기', exact: true })
-  if (!aiAvailable) {
-    await expect(analyze).toBeDisabled()
+  const analyze = page.getByRole('button', { name: aiAvailable ? 'AI 분석하기' : '원본 분석하기', exact: true })
+  if (!autoAnalyze) {
+    await expect(analyze).toBeEnabled()
     return { sheets, submissions, committed: () => committed }
   }
   await analyze.click()
@@ -93,6 +96,22 @@ test('선택한 시트만 AI 분석 요청에 보낸다', async ({ page }) => {
   expect(submissions[0]).not.toMatch(/name="sheets"\r\n\r\n0,1/)
 })
 
+test('원본에 없는 내용과 거래 구분을 입력하기 전에는 등록하지 않는다', async ({ page }) => {
+  const { committed, register } = await previewImport(page, { untyped: true })
+  const row = page.locator('.ledger-import-table tbody tr')
+  const title = row.getByPlaceholder('내용 입력')
+  const type = row.getByRole('combobox')
+  await expect(title).toHaveValue('')
+  await expect(type).toHaveValue('')
+  await row.getByRole('checkbox', { name: '원본 대조 확인' }).check()
+  await expect(row.getByRole('checkbox').first()).toBeDisabled()
+  await title.fill('원본에서 확인한 수입')
+  await type.selectOption('INCOME')
+  await row.getByRole('checkbox').first().check()
+  await register.click()
+  await expect.poll(committed).toMatchObject({ rows: [{ title: '원본에서 확인한 수입', entryType: 'INCOME', reviewConfirmed: true }] })
+})
+
 test('미처리 시트만 다시 분석하고 기존 미리보기 수정과 등록 대상을 보존한다', async ({ page }) => {
   const { coverage, committed, register, submissions } = await previewImport(page, { incomplete: true })
   const title = page.locator('.ledger-import-table tbody tr').first().locator('input.ledger-import-table__title')
@@ -107,8 +126,27 @@ test('미처리 시트만 다시 분석하고 기존 미리보기 수정과 등�
   await expect.poll(committed).toMatchObject({ analysisJobId: 'retry', rows: [{ title: '확인한 원래 거래' }, { title: '재분석 결과' }] })
 })
 
+test('나란한 지출표는 원본 행이 같아도 각각 집계하고 수정 내용을 따로 보존한다', async ({ page }) => {
+  const { coverage, committed, register } = await previewImport(page, { incomplete: true, parallel: true })
+  await coverage.locator('summary').filter({ hasText: '1월' }).click()
+  await expect(coverage.getByText(/금액이 있는 거래 2건 .*지출 14,000\.05원/)).toBeVisible()
+  const table = page.locator('.ledger-import-table tbody tr')
+  await expect(table.nth(1).locator('td').nth(1)).toHaveText('2 · U열')
+  await table.first().getByPlaceholder('내용 입력').fill('첫 번째 거래 수정')
+  await coverage.getByRole('button', { name: '미처리 범위 다시 분석' }).click()
+  await expect(table).toHaveCount(3)
+  await expect(table.first().getByPlaceholder('내용 입력')).toHaveValue('첫 번째 거래 수정')
+  await expect(table.nth(1).getByPlaceholder('내용 입력')).toHaveValue('같은 행의 두 번째 지출')
+  await register.click()
+  await expect.poll(committed).toMatchObject({ rows: [
+    { sourceRowNumber: 2, sourceAmountColumn: null, title: '첫 번째 거래 수정', amount: 12000 },
+    { sourceRowNumber: 2, sourceAmountColumn: 21, title: '같은 행의 두 번째 지출', amount: 2000.05 },
+    { sourceSheetName: '2월' },
+  ] })
+})
+
 test('AI 서버가 없어도 같은 파일을 정형 모드로 가져올 수 있다', async ({ page }) => {
-  const { sheets, submissions, committed } = await previewImport(page, { aiAvailable: false })
+  const { sheets, submissions, committed } = await previewImport(page, { aiAvailable: false, autoAnalyze: false })
   await expect(sheets.getByRole('alert')).toContainText('엑셀 AI 서버가 연결되지 않았습니다')
   await page.getByRole('button', { name: '기존 Excel 가져오기', exact: true }).click()
   await page.getByRole('button', { name: '미리보기', exact: true }).click()
@@ -117,6 +155,16 @@ test('AI 서버가 없어도 같은 파일을 정형 모드로 가져올 수 있
   await expect.poll(committed).toMatchObject({ rows: [{ title: '테스트 점심' }] })
   expect(committed()).not.toHaveProperty('analysisJobId')
   expect(submissions).toHaveLength(0)
+})
+
+test('AI 연결이 없으면 읽을 수 있는 시트부터 표시하고 직접 열 지정을 허용한다', async ({ page }) => {
+  const { coverage, register, submissions } = await previewImport(page, { aiAvailable: false, incomplete: true })
+  await expect(page.locator('.ledger-import-table tbody tr')).toHaveCount(1)
+  await expect(coverage.getByRole('alert')).toContainText('열을 직접 지정해 주세요')
+  await expect(coverage.getByRole('button', { name: '미처리 범위 다시 분석' })).toBeDisabled()
+  await expect(coverage.getByRole('button', { name: '열 직접 지정 / 제외' })).toBeEnabled()
+  await expect(register).toBeDisabled()
+  expect(submissions).toHaveLength(1)
 })
 
 test('미처리 범위를 원본의 열 글자로 직접 지정할 수 있다', async ({ page }) => {

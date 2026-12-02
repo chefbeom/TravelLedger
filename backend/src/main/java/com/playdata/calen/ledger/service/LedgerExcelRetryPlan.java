@@ -68,9 +68,15 @@ final class LedgerExcelRetryPlan {
                 sheet -> Set.copyOf(sheet.unprocessedRowNumbers())));
         var rows = new ArrayList<>(previous.rows());
         var newCandidates = new HashMap<String, Set<Integer>>();
+        record RowKey(String sheet, Integer row, Integer amountColumn) {}
+        var seen = new HashSet<RowKey>();
+        for (var row : rows) seen.add(new RowKey(row.sourceSheetName(), row.sourceRowNumber(), row.sourceAmountColumn()));
         for (var row : retry.rows()) {
             if (row.sourceRowNumber() != null && target.getOrDefault(row.sourceSheetName(), Set.of()).contains(row.sourceRowNumber())
-                    && newCandidates.computeIfAbsent(row.sourceSheetName(), key -> new HashSet<>()).add(row.sourceRowNumber())) rows.add(row);
+                    && seen.add(new RowKey(row.sourceSheetName(), row.sourceRowNumber(), row.sourceAmountColumn()))) {
+                newCandidates.computeIfAbsent(row.sourceSheetName(), key -> new HashSet<>()).add(row.sourceRowNumber());
+                rows.add(row);
+            }
         }
         var newExclusions = retry.sheetCoverage().stream().collect(Collectors.toMap(SheetCoverage::sheetName, SheetCoverage::excludedRowNumbers));
         var coverage = new ArrayList<SheetCoverage>();
@@ -88,11 +94,12 @@ final class LedgerExcelRetryPlan {
                     List.copyOf(exclusions), stillMissing));
         }
         rows.sort(Comparator.comparingInt((LedgerExcelPreviewRowResponse row) -> order.getOrDefault(row.sourceSheetName(), Integer.MAX_VALUE))
-                .thenComparing(row -> row.sourceRowNumber() == null ? 0 : row.sourceRowNumber()));
+                .thenComparing(row -> row.sourceRowNumber() == null ? 0 : row.sourceRowNumber())
+                .thenComparing(row -> row.sourceAmountColumn() == null ? 0 : row.sourceAmountColumn()));
         var indexed = new ArrayList<LedgerExcelPreviewRowResponse>();
         for (var row : rows) indexed.add(new LedgerExcelPreviewRowResponse(indexed.size() + 1, row.sourceSheetName(), row.sourceRowNumber(),
                 row.entryDate(), row.entryTime(), row.title(), row.memo(), row.amount(), row.entryType(), row.paymentMethodName(),
-                row.categoryGroupName(), row.categoryDetailName(), row.ready(), row.issues()));
+                row.categoryGroupName(), row.categoryDetailName(), row.ready(), row.issues(), row.sourceAmountColumn()));
         int ready = (int) indexed.stream().filter(LedgerExcelPreviewRowResponse::ready).count();
         var notes = new ArrayList<>(new LinkedHashSet<>(retry.notes()));
         notes.add("기존 분석 결과를 유지하고 미처리 범위만 새로 확인했습니다.");

@@ -33,18 +33,22 @@ const scopedRows = computed(() => sheetFilter.value ? previewRows.value.filter(r
 const pageCount = computed(() => Math.max(1, Math.ceil(scopedRows.value.length / pageSize)))
 const visibleRows = computed(() => scopedRows.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 const canAnalyze = computed(() => selectedFile.value && !isPreviewing.value && !isImporting.value && (importMode.value === 'standard'
-  || (inspection.value?.aiAvailable && selectedSheets.value.length > 0 && !isInspecting.value)))
+  || (inspection.value && selectedSheets.value.length > 0 && !isInspecting.value)))
+const canRetryWithAi = computed(() => canAnalyze.value && inspection.value?.aiAvailable)
 const canReviewMissing = computed(() => selectedFile.value && preview.value?.sourceFingerprint && preview.value?.analysisJobId && !isPreviewing.value && !isImporting.value)
-const readyTotalsBySheet = computed(() => {
+const totalsBySheet = computed(() => {
   const totals = new Map()
   for (const row of previewRows.value) {
-    if (!row.ready) continue
-    const amount = Number(row.amount)
-    if (!Number.isFinite(amount)) continue
-    const sum = totals.get(row.sourceSheetName) || { income: 0n, expense: 0n, count: 0 }
-    const type = row.entryType === 'INCOME' ? 'income' : 'expense'
-    sum[type] += BigInt(Math.round(amount * 100))
-    sum.count++
+    const sum = totals.get(row.sourceSheetName) || { income: 0n, expense: 0n, amountCount: 0, readyCount: 0 }
+    const amount = /^(\d+)(?:\.(\d{1,2}))?$/.exec(row.amount)
+    if (amount && ['EXPENSE', 'INCOME'].includes(row.entryType)) {
+      const cents = BigInt(amount[1]) * 100n + BigInt((amount[2] ?? '').padEnd(2, '0'))
+      if (cents > 0n) {
+        sum[row.entryType === 'INCOME' ? 'income' : 'expense'] += cents
+        sum.amountCount++
+      }
+    }
+    if (row.ready) sum.readyCount++
     totals.set(row.sourceSheetName, sum)
   }
   return totals
@@ -54,6 +58,18 @@ watch(sheetFilter, () => { page.value = 1 })
 function wonText(cents = 0n) {
   const remainder = cents % 100n
   return `${(cents / 100n).toLocaleString('ko-KR')}${remainder ? `.${String(remainder).padStart(2, '0')}` : ''}원`
+}
+
+function sourceRowKey(row) {
+  return JSON.stringify([row.sourceSheetName, row.sourceRowNumber, row.sourceAmountColumn ?? null])
+}
+
+function columnLabel(column) {
+  let letters = ''
+  for (let n = column; n > 0; n = Math.floor((n - 1) / 26)) {
+    letters = String.fromCharCode(65 + (n - 1) % 26) + letters
+  }
+  return letters
 }
 
 function rowRanges(numbers) {
@@ -102,7 +118,7 @@ function validatePreviewRow(row) {
 function refreshPreviewRow(row) {
   row.amount = normalizeAmountValue(row.amount)
   row.title = String(row.title || '').trimStart()
-  row.entryType = ['EXPENSE', 'INCOME'].includes(row.entryType) ? row.entryType : 'EXPENSE'
+  row.entryType = ['EXPENSE', 'INCOME'].includes(row.entryType) ? row.entryType : ''
   const validationIssues = validatePreviewRow(row)
   row.issues = [...new Set([...validationIssues, ...(row.reviewAccepted ? [] : row.sourceIssues)])]
   row.ready = validationIssues.length === 0 && (row.reviewAccepted || !row.sourceIssues.length)
@@ -112,18 +128,19 @@ function refreshPreviewRow(row) {
 }
 
 function toEditablePreviewRow(row) {
+  const aiPreview = importMode.value === 'ai'
   const editableRow = {
     ...row,
     entryDate: row.entryDate || '',
     entryTime: row.entryTime || '',
-    title: row.title || '',
+    title: aiPreview && row.title === '확인 필요' && row.issues?.includes('내용 확인 필요') ? '' : (row.title || ''),
     memo: row.memo || '',
     amount: normalizeAmountValue(row.amount),
-    entryType: row.entryType || 'EXPENSE',
+    entryType: aiPreview && row.issues?.includes('수입/지출 구분 확인 필요') ? '' : (row.entryType || (aiPreview ? '' : 'EXPENSE')),
     paymentMethodName: row.paymentMethodName || '',
     categoryGroupName: row.categoryGroupName || '',
     categoryDetailName: row.categoryDetailName || '',
-    sourceIssues: importMode.value === 'ai' ? (row.issues?.length ? row.issues : (row.ready === false ? ['원본 확인이 필요한 거래입니다.'] : [])) : [],
+    sourceIssues: aiPreview ? (row.issues?.length ? row.issues : (row.ready === false ? ['원본 확인이 필요한 거래입니다.'] : [])) : [],
     reviewAccepted: false,
     selected: Boolean(row.ready),
   }
@@ -173,14 +190,14 @@ function changeImportMode(mode) {
 
 async function retrySheet(sheetName, correction = null) {
   const sheet = inspection.value?.sheets.find(item => item.name === sheetName)
-  if (!sheet || !canReviewMissing.value || (!correction && !canAnalyze.value)) return
-  const previous = new Map(previewRows.value.map(row => [`${row.sourceSheetName}\u0000${row.sourceRowNumber}`, row]))
+  if (!sheet || !canReviewMissing.value || (!correction && !canRetryWithAi.value)) return
+  const previous = new Map(previewRows.value.map(row => [sourceRowKey(row), row]))
   resetMessages()
   isPreviewing.value = true
   try {
     const response = await previewLedgerAiExcelImport(selectedFile.value, [sheet.index], preview.value.analysisJobId, correction)
     previewRows.value = (response.rows ?? []).map((row) => {
-      const old = previous.get(`${row.sourceSheetName}\u0000${row.sourceRowNumber}`)
+      const old = previous.get(sourceRowKey(row))
       return old ? { ...old, previewIndex: row.previewIndex } : toEditablePreviewRow(row)
     })
     preview.value = response
@@ -308,6 +325,7 @@ async function handleImport() {
       categoryGroupName: String(row.categoryGroupName || '').trim() || null,
       categoryDetailName: String(row.categoryDetailName || '').trim() || null,
       sourceRowNumber: row.sourceRowNumber || null,
+      sourceAmountColumn: row.sourceAmountColumn ?? null,
       reviewConfirmed: row.reviewAccepted,
     }))
 
@@ -340,7 +358,7 @@ async function handleImport() {
     <div class="panel__header">
       <div>
         <h2>엑셀 가져오기</h2>
-        <p>AI가 표 구조를 찾고 원본 셀에서 거래를 읽습니다. 미리보기에서 선택한 거래만 등록합니다.</p>
+        <p>원본 셀에서 거래를 읽고, 열과 범위가 불명확한 표는 AI가 구조를 확인합니다. 미리보기에서 선택한 거래만 등록합니다.</p>
       </div>
       <span class="panel__badge">{{ preview ? `${selectedCount}개 선택` : importModeLabel }}</span>
     </div>
@@ -371,7 +389,7 @@ async function handleImport() {
       </label>
       <div class="ledger-import-toolbar__actions">
         <button class="button button--secondary" :disabled="!canAnalyze" @click="handlePreview">
-          {{ isPreviewing ? '분석 중…' : (importMode === 'ai' ? 'AI 분석하기' : '미리보기') }}
+          {{ isPreviewing ? '분석 중…' : (importMode === 'standard' ? '미리보기' : inspection?.aiAvailable === false ? '원본 분석하기' : 'AI 분석하기') }}
         </button>
         <button class="button button--primary" :disabled="isPreviewing || isImporting || !selectedCount || unprocessedCount > 0" @click="handleImport">
           {{ isImporting ? '가져오는 중...' : '선택 행 가져오기' }}
@@ -384,7 +402,7 @@ async function handleImport() {
     <p v-if="inspectionError" role="alert">{{ inspectionError }}</p>
     <fieldset v-if="inspection" class="ledger-import-sheet-picker" :disabled="isPreviewing || isImporting">
       <legend>분석할 시트 · {{ selectedSheets.length }}개 선택</legend>
-      <p v-if="!inspection.aiAvailable" role="alert">엑셀 AI 서버가 연결되지 않았습니다. 정형 엑셀 가져오기는 계속 사용할 수 있습니다.</p>
+      <p v-if="!inspection.aiAvailable" role="alert">엑셀 AI 서버가 연결되지 않았습니다. 원본에서 읽을 수 있는 행은 분석하고, 나머지는 열을 직접 지정할 수 있습니다.</p>
       <p v-if="!inspection.sheets.length">분석할 수 있는 표시 시트가 없습니다.</p>
       <p v-if="inspection.hiddenSheetCount">숨긴 시트 {{ inspection.hiddenSheetCount }}개는 분석에서 제외됩니다.</p>
       <p v-if="inspection.sheets.length > inspection.maxSelectableSheets">한 번에 최대 {{ inspection.maxSelectableSheets }}개 시트를 선택할 수 있습니다.</p>
@@ -399,6 +417,7 @@ async function handleImport() {
       <span v-if="preview" class="chip chip--neutral">시트 {{ preview.sheetName }}</span>
       <span v-if="preview" class="chip chip--neutral">헤더 행 {{ preview.headerRowNumber }}행</span>
       <span v-if="preview" class="chip chip--neutral">준비 완료 {{ readyCount }}건</span>
+      <span v-if="previewRows.length > readyCount" class="chip chip--neutral">확인 필요 {{ previewRows.length - readyCount }}건</span>
     </div>
 
     <div v-if="preview?.notes?.length || preview?.sourceFingerprint" class="ledger-import-notes">
@@ -408,15 +427,20 @@ async function handleImport() {
 
     <section v-if="coverage.length" class="ledger-import-coverage" aria-label="시트별 분석 결과">
       <h3>시트별 분석 결과</h3>
-      <p v-if="unprocessedCount" role="alert">미처리 행 {{ unprocessedCount }}개가 있어 등록할 수 없습니다. 원본 행을 확인하고 미처리 범위를 다시 분석해 주세요.</p>
+      <p v-if="unprocessedCount" role="alert">미처리 행 {{ unprocessedCount }}개가 있어 등록할 수 없습니다. {{ inspection?.aiAvailable === false ? '원본 행을 확인하고 열을 직접 지정해 주세요.' : '원본 행을 확인하고 미처리 범위를 다시 분석하거나 열을 직접 지정해 주세요.' }}</p>
       <details v-for="sheet in coverage" :key="sheet.sheetName" :open="sheet.unprocessedRowNumbers.length > 0">
-        <summary><strong>{{ sheet.sheetName }}</strong> · 읽은 행 {{ sheet.inputRowCount }} · 거래 후보 {{ sheet.candidateRowCount }} · 제외 {{ sheet.excludedRowNumbers.length }} · 미처리 {{ sheet.unprocessedRowNumbers.length }}</summary>
+        <summary><strong>{{ sheet.sheetName }}</strong> · 읽은 행 {{ sheet.inputRowCount }} · 거래가 있는 행 {{ sheet.candidateRowCount }} · 제외 {{ sheet.excludedRowNumbers.length }} · 미처리 {{ sheet.unprocessedRowNumbers.length }}</summary>
         <p v-if="sheet.unprocessedRowNumbers.length">미처리 원본 행: {{ rowRanges(sheet.unprocessedRowNumbers) }}</p>
-        <p v-if="sheet.excludedRowNumbers.length">제목·열 이름·합계 등으로 분류한 원본 행: {{ rowRanges(sheet.excludedRowNumbers) }}</p>
+        <p v-if="sheet.excludedRowNumbers.length">제목·열 이름·합계·빈 양식으로 분류한 원본 행: {{ rowRanges(sheet.excludedRowNumbers) }}</p>
         <p v-if="!sheet.inputRowCount">내용이 있는 행이 없습니다.</p>
-        <p v-if="sheet.candidateRowCount">등록 가능 {{ readyTotalsBySheet.get(sheet.sheetName)?.count || 0 }}건 · 수입 {{ wonText(readyTotalsBySheet.get(sheet.sheetName)?.income) }} · 지출 {{ wonText(readyTotalsBySheet.get(sheet.sheetName)?.expense) }}</p>
+        <p v-if="sheet.candidateRowCount">
+          금액이 있는 거래 {{ totalsBySheet.get(sheet.sheetName)?.amountCount || 0 }}건
+          · 수입 {{ wonText(totalsBySheet.get(sheet.sheetName)?.income) }}
+          · 지출 {{ wonText(totalsBySheet.get(sheet.sheetName)?.expense) }}
+          · 등록 가능 {{ totalsBySheet.get(sheet.sheetName)?.readyCount || 0 }}건
+        </p>
         <div v-if="sheet.unprocessedRowNumbers.length && preview.sourceFingerprint && preview.analysisJobId && inspection" class="ledger-import-pagination">
-          <button class="button button--secondary" type="button" :disabled="!canAnalyze" @click="retrySheet(sheet.sheetName)">미처리 범위 다시 분석</button>
+          <button class="button button--secondary" type="button" :disabled="!canRetryWithAi" @click="retrySheet(sheet.sheetName)">미처리 범위 다시 분석</button>
           <button class="button button--secondary" type="button" :disabled="!canReviewMissing" @click="openManual(sheet)">열 직접 지정 / 제외</button>
         </div>
       </details>
@@ -457,7 +481,7 @@ async function handleImport() {
       </label>
     </section>
 
-    <div v-if="visibleRows.length" class="sheet-table-wrap">
+    <div v-if="visibleRows.length" class="sheet-table-wrap ledger-import-table-wrap" tabindex="0" aria-label="엑셀 거래 미리보기">
       <table class="sheet-table ledger-import-table ledger-import-table--editable">
         <thead>
           <tr>
@@ -481,7 +505,7 @@ async function handleImport() {
             <td>
               <input v-model="row.selected" type="checkbox" :disabled="!row.ready || isImporting" />
             </td>
-            <td>{{ row.sourceRowNumber || '-' }}</td>
+            <td>{{ row.sourceRowNumber || '-' }}<span v-if="row.sourceAmountColumn"> · {{ columnLabel(row.sourceAmountColumn) }}열</span></td>
             <td>{{ row.sourceSheetName || '-' }}</td>
             <td>
               <input
@@ -507,6 +531,7 @@ async function handleImport() {
                 :disabled="isImporting"
                 @change="refreshPreviewRow(row)"
               >
+                <option value="" disabled>구분 선택</option>
                 <option value="EXPENSE">지출</option>
                 <option value="INCOME">수입</option>
               </select>
@@ -516,6 +541,7 @@ async function handleImport() {
                 v-model="row.title"
                 class="sheet-table__input ledger-import-table__title"
                 type="text"
+                placeholder="내용 입력"
                 :disabled="isImporting"
                 @input="refreshPreviewRow(row)"
               />
@@ -582,6 +608,11 @@ async function handleImport() {
 </template>
 
 <style scoped>
+.ledger-import-panel, .ledger-import-table-wrap { min-width: 0; }
+.ledger-import-table-wrap { max-height: min(62dvh, 42rem); }
+.ledger-import-table th { position: sticky; top: 0; z-index: 1; }
+.ledger-import-table td:last-child { min-width: 12rem; white-space: normal; }
+.ledger-import-table td:last-child .chip { white-space: normal; }
 .ledger-import-coverage { display: grid; gap: .5rem; padding: .75rem; border: 1px solid var(--line); }
 .ledger-import-coverage :is(h3, p) { margin: 0; }
 .ledger-import-coverage summary { cursor: pointer; }

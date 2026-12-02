@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.playdata.calen.account.domain.AppUser;
 import com.playdata.calen.account.repository.AppUserRepository;
 import com.playdata.calen.account.security.AppUserPrincipal;
+import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
 import com.playdata.calen.ledger.domain.EntryType;
 import com.playdata.calen.ledger.domain.LedgerEntry;
 import com.playdata.calen.ledger.repository.LedgerEntryRepository;
@@ -63,6 +64,7 @@ class LedgerExcelImportFlowIntegrationTest {
     @Autowired ObjectMapper mapper;
     @Autowired AppUserRepository users;
     @Autowired LedgerEntryRepository entries;
+    @Autowired LedgerAiAnalysisProperties aiProperties;
 
     @DynamicPropertySource
     static void gateway(DynamicPropertyRegistry registry) throws IOException {
@@ -144,7 +146,8 @@ class LedgerExcelImportFlowIntegrationTest {
         var repaired = completed(owner, repairedJob);
         assertThat(repaired.path("rows")).hasSize(4);
         assertThat(repaired.at("/sheetCoverage/1/unprocessedRowNumbers")).isEmpty();
-        assertThat(requests).hasSize(2).allSatisfy(request -> {
+        // The bank has explicit debit/credit headers. Only the unlabelled sheet is sent to AI.
+        assertThat(requests).hasSize(1).allSatisfy(request -> {
             assertThat(request.path("model").asText()).isEqualTo("fixture-layout-model");
             assertThat(request.at("/response_format/type").asText()).isEqualTo("json_schema");
             assertThat(request.at("/messages/1/content").asText())
@@ -184,6 +187,131 @@ class LedgerExcelImportFlowIntegrationTest {
         assertThat(repeated.path("skippedCount").asInt()).isEqualTo(3);
         assertThat(entries.findAllByOwnerIdAndDeletedAtIsNullOrderByEntryDateAscIdAsc(owner.getId())).hasSize(4);
         assertThat(entries.findAllByOwnerIdAndDeletedAtIsNullOrderByEntryDateAscIdAsc(other.getId())).isEmpty();
+    }
+
+    @Test
+    @DisabledIfEnvironmentVariable(named = LIVE_GATEWAY_OPT_IN, matches = "1")
+    void readsAllTwelveMonthsWithoutTreatingNumberedTemplateRowsAsTransactions() throws Exception {
+        var owner = identity();
+        var sheetIndices = java.util.stream.IntStream.range(0, 12).mapToObj(Integer::toString).collect(java.util.stream.Collectors.joining(","));
+        int requestCountBefore = requests.size();
+        var job = start(owner, numberedMonthlyWorkbook(), sheetIndices, null, null);
+        var preview = completed(owner, job);
+        assertThat(requests).hasSize(requestCountBefore);
+        assertThat(preview.path("sheetCoverage")).hasSize(12).allSatisfy(sheet -> {
+            assertThat(sheet.path("inputRowCount").asInt()).isEqualTo(55);
+            assertThat(sheet.path("candidateRowCount").asInt()).isEqualTo(2);
+            assertThat(sheet.path("excludedRowNumbers")).hasSize(53);
+            assertThat(sheet.path("unprocessedRowNumbers")).isEmpty();
+        });
+        assertThat(preview.path("rows")).hasSize(24).allSatisfy(row -> assertThat(row.path("ready").asBoolean()).isTrue());
+        assertThat(preview.at("/rows/23/entryDate").asText()).isEqualTo("2024-12-04");
+        var result = mapper.readTree(mvc.perform(post(BASE + "/commit").with(user(AppUserPrincipal.from(owner))).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(commitBody(job, preview)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        assertThat(result.path("importedCount").asInt()).isEqualTo(24);
+        var stored = entries.findAllByOwnerIdAndDeletedAtIsNullOrderByEntryDateAscIdAsc(owner.getId());
+        assertThat(stored.stream().filter(row -> row.getEntryType() == EntryType.EXPENSE).map(LedgerEntry::getAmount)
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)).isEqualByComparingTo("12600.00");
+        assertThat(stored.stream().filter(row -> row.getEntryType() == EntryType.INCOME).map(LedgerEntry::getAmount)
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)).isEqualByComparingTo("30000.60");
+    }
+
+    @Test
+    @DisabledIfEnvironmentVariable(named = LIVE_GATEWAY_OPT_IN, matches = "1")
+    void preservesTwoExpensesOnTheSameExcelRowAndDeduplicatesEachOnReimport() throws Exception {
+        var owner = identity();
+        byte[] workbookBytes;
+        try (var workbook = new XSSFWorkbook(); var bytes = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("1월");
+            cells(sheet.createRow(2), "소득", "", "", "", "소비성지출", "", "", "", "", "",
+                    "No.", "거래일", "지출내용", "지출금액", "지출방법", "소비분류", "비소비분류",
+                    "No.", "거래일", "지출내용", "지출금액", "지출방법", "소비분류", "비소비분류");
+            cells(sheet.createRow(3), "", "", "", "", "", "", "", "", "", "",
+                    "1", "2023-01-15", "거래", "1234.50", "샘플 카드", "식비", "",
+                    "1", "2023-01-15", "거래", "1234.50", "다른 결제수단", "식비", "");
+            workbook.write(bytes);
+            workbookBytes = bytes.toByteArray();
+        }
+        var file = new MockMultipartFile("file", "parallel-monthly.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", workbookBytes);
+        int requestCountBefore = requests.size();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var job = start(owner, file, "0", null, null);
+            var result = completed(owner, job);
+            assertThat(result.path("rows")).hasSize(2).allSatisfy(row -> {
+                assertThat(row.path("sourceRowNumber").asInt()).isEqualTo(4);
+                assertThat(row.path("ready").asBoolean()).isTrue();
+            });
+            assertThat(result.at("/rows/0/sourceAmountColumn").isNull()).isTrue();
+            assertThat(result.at("/rows/1/sourceAmountColumn").asInt()).isEqualTo(21);
+            var saved = mapper.readTree(mvc.perform(post(BASE + "/commit").with(user(AppUserPrincipal.from(owner))).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(commitBody(job, result)))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+            assertThat(saved.path("importedCount").asInt()).isEqualTo(attempt == 0 ? 2 : 0);
+            assertThat(saved.path("skippedCount").asInt()).isEqualTo(attempt == 0 ? 0 : 2);
+        }
+        assertThat(requests).hasSize(requestCountBefore);
+        assertThat(entries.findAllByOwnerIdAndDeletedAtIsNullOrderByEntryDateAscIdAsc(owner.getId()))
+                .hasSize(2).extracting(LedgerEntry::getExcelImportSourceKey).doesNotHaveDuplicates();
+    }
+
+    @Test
+    @DisabledIfEnvironmentVariable(named = LIVE_GATEWAY_OPT_IN, matches = "1")
+    void disconnectedAiKeepsReadableSheetsAndManualReviewAvailableInTheDefaultFlow() throws Exception {
+        var excelSettings = aiProperties.getExcel();
+        boolean wasEnabled = excelSettings.isEnabled();
+        excelSettings.setEnabled(false);
+        try {
+            var owner = identity();
+            var file = workbookFile(false);
+            int requestsBefore = requests.size();
+            var inspection = mapper.readTree(mvc.perform(multipart(BASE + "/preview-ai/inspect").file(file)
+                            .with(user(AppUserPrincipal.from(owner))).with(csrf()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+            assertThat(inspection.path("aiAvailable").asBoolean()).isFalse();
+
+            var job = start(owner, file, "0,1", null, null);
+            var preview = completed(owner, job);
+            assertThat(preview.path("rows")).hasSize(3);
+            assertThat(preview.at("/sheetCoverage/0/unprocessedRowNumbers")).isEmpty();
+            assertThat(preview.at("/sheetCoverage/1/unprocessedRowNumbers/0").asInt()).isEqualTo(1);
+            mvc.perform(post(BASE + "/commit").with(user(AppUserPrincipal.from(owner))).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(commitBody(job, preview)))
+                    .andExpect(status().isBadRequest());
+
+            var correction = new MockMultipartFile("correction", "columns.json", "application/json", """
+                    {"table":{"firstDataRow":1,"lastDataRow":1,"dateColumn":1,"titleColumn":2,"amountColumn":3,
+                     "direction":"EXPENSE"},"excludedRows":[]}
+                    """.getBytes(StandardCharsets.UTF_8));
+            var repairedJob = start(owner, file, "1", job, correction);
+            var repaired = completed(owner, repairedJob);
+            assertThat(repaired.path("rows")).hasSize(4);
+            assertThat(repaired.at("/sheetCoverage/1/unprocessedRowNumbers")).isEmpty();
+            assertThat(repaired.at("/rows/3/amount").decimalValue()).isEqualByComparingTo("333.85");
+            assertThat(requests).hasSize(requestsBefore);
+        } finally {
+            excelSettings.setEnabled(wasEnabled);
+        }
+    }
+
+    private static MockMultipartFile numberedMonthlyWorkbook() throws IOException {
+        try (var workbook = new XSSFWorkbook(); var bytes = new ByteArrayOutputStream()) {
+            for (int month = 1; month <= 12; month++) {
+                var sheet = workbook.createSheet(month + "월");
+                cells(sheet.createRow(0), "가계부");
+                cells(sheet.createRow(1), "번호", "거래 일자", "내용", "지출 (원)", "입금 (원)");
+                cells(sheet.createRow(2), "1", LocalDate.of(2024, month, 3).toString(), "정기 지출", "1,050", "");
+                cells(sheet.createRow(3), "2", LocalDate.of(2024, month, 4).toString(), "정기 수입", "", "2,500.05");
+                for (int index = 4; index < 55; index++) {
+                    var placeholder = sheet.createRow(index);
+                    placeholder.createCell(0).setCellValue(index - 1);
+                    placeholder.createCell(3).setCellFormula("IF(C" + (index + 1) + "=\"\",0,1)");
+                }
+            }
+            workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            workbook.write(bytes);
+            return new MockMultipartFile("file", "monthly-template.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes.toByteArray());
+        }
     }
 
     @Test
@@ -256,7 +384,8 @@ class LedgerExcelImportFlowIntegrationTest {
         var rows = command.putArray("rows");
         for (var source : preview.path("rows")) {
             var row = rows.addObject().put("selected", true);
-            for (String field : new String[]{"sourceSheetName", "sourceRowNumber", "entryDate", "entryTime", "title", "amount", "entryType"}) row.set(field, source.path(field));
+            for (String field : new String[]{"sourceSheetName", "sourceRowNumber", "sourceAmountColumn", "entryDate", "entryTime",
+                    "title", "amount", "entryType", "memo", "paymentMethodName", "categoryGroupName", "categoryDetailName"}) row.set(field, source.path(field));
         }
         return mapper.writeValueAsBytes(command);
     }
@@ -290,7 +419,8 @@ class LedgerExcelImportFlowIntegrationTest {
             secondDebit.createCell(4).setCellValue(2000);
             var settlement = workbook.createSheet("정산");
             if (withSettlementHeader) {
-                cells(settlement.createRow(0), "적요", "입금", "거래일", "비고", "출금");
+                // A nonstandard title header keeps the live fixture exercising the configured AI model.
+                cells(settlement.createRow(0), "항목명", "입금", "거래일", "비고", "출금");
                 cells(settlement.createRow(1), "샘플 정산 수입", "333.85", "2026-05-04", "검증용", "");
                 cells(settlement.createRow(2), "샘플 정산 지출", "", "2026-05-04", "검증용", "75.10");
             } else {

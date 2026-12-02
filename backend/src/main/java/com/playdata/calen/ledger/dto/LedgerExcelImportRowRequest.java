@@ -3,6 +3,8 @@ package com.playdata.calen.ledger.dto;
 import com.playdata.calen.ledger.domain.EntryType;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
@@ -28,12 +30,20 @@ public record LedgerExcelImportRowRequest(
         String categoryGroupName,
         String categoryDetailName,
         Integer sourceRowNumber,
-        Boolean reviewConfirmed
+        Boolean reviewConfirmed,
+        @Min(1) @Max(64) Integer sourceAmountColumn
 ) {
     public LedgerExcelImportRowRequest(boolean selected, String sourceSheetName, LocalDate entryDate, LocalTime entryTime,
             String title, String memo, BigDecimal amount, EntryType entryType, String paymentMethodName, String categoryGroupName,
             String categoryDetailName, Integer sourceRowNumber) {
         this(selected, sourceSheetName, entryDate, entryTime, title, memo, amount, entryType, paymentMethodName,
-                categoryGroupName, categoryDetailName, sourceRowNumber, null);
+                categoryGroupName, categoryDetailName, sourceRowNumber, null, null);
+    }
+
+    public LedgerExcelImportRowRequest(boolean selected, String sourceSheetName, LocalDate entryDate, LocalTime entryTime,
+            String title, String memo, BigDecimal amount, EntryType entryType, String paymentMethodName, String categoryGroupName,
+            String categoryDetailName, Integer sourceRowNumber, Boolean reviewConfirmed) {
+        this(selected, sourceSheetName, entryDate, entryTime, title, memo, amount, entryType, paymentMethodName,
+                categoryGroupName, categoryDetailName, sourceRowNumber, reviewConfirmed, null);
     }
 }

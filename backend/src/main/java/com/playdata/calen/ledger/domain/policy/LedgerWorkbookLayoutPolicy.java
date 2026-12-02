@@ -13,27 +13,96 @@ import java.util.Set;
 import static com.playdata.calen.ledger.domain.policy.LedgerWorkbookCellValues.*;
 
 public final class LedgerWorkbookLayoutPolicy {
-    private static final Set<String> DATES = Set.of("날짜", "일자", "거래일", "거래일자", "거래일시", "승인일", "승인일시", "date", "transactiondate", "datetime");
-    private static final Set<String> TITLES = Set.of("제목", "내용", "거래내용", "상세내역", "항목", "적요", "가맹점", "거래처", "description", "title", "merchant", "details");
-    private static final Set<String> MONEY = Set.of("금액", "거래금액", "사용금액", "결제금액", "승인금액", "합계금액", "입출금액", "amount", "transactionamount");
+    private static final Set<String> DATES = Set.of("날짜", "일자", "거래일", "거래일자", "거래일시", "승인일", "승인일자", "승인일시", "결제일", "결제일자", "이용일", "이용일자", "사용일자", "입출금일자", "date", "transactiondate", "datetime");
+    private static final Set<String> TITLES = Set.of("제목", "내용", "내역", "거래내용", "거래내역", "지출내용", "수입내용", "상세내용", "상세내역", "항목", "적요", "가맹점", "가맹점명", "거래처", "사용처", "description", "title", "merchant", "details");
+    private static final Set<String> MONEY = Set.of("금액", "거래금액", "사용금액", "이용금액", "결제금액", "승인금액", "합계금액", "입출금액", "amount", "transactionamount");
     private static final Set<String> CREDIT = Set.of("수입", "수입금액", "입금", "입금액", "입금금액", "income", "credit", "deposit", "creditamount");
     private static final Set<String> DEBIT = Set.of("지출", "지출금액", "출금", "출금액", "출금금액", "expense", "debit", "withdrawal", "debitamount");
-    private static final Set<String> BALANCE = Set.of("잔액", "거래후잔액", "잔액원", "balance", "runningbalance", "closingbalance");
-    private static final Set<String> TOTALS = Set.of("합계", "소계", "총합계", "월계", "누계", "입금합계", "출금합계", "지출합계", "수입합계", "이월", "전월이월", "total", "subtotal", "grandtotal", "openingbalance", "closingbalance");
+    private static final Set<String> BALANCE = Set.of("잔액", "거래후잔액", "balance", "runningbalance", "closingbalance");
+    private static final Set<String> TOTALS = Set.of("합계", "소계", "총계", "총합계", "월합계", "월계", "누계", "입금합계", "출금합계", "지출합계", "수입합계", "이월", "전월이월", "total", "subtotal", "grandtotal", "openingbalance", "closingbalance");
     private static final Set<String> HEADINGS = Set.of("거래내역", "거래명세", "거래명세서", "입출금내역", "계좌거래내역", "이용내역", "가계부", "transactions", "statement", "transactionhistory");
+    private static final Set<String> TIMES = Set.of("시간", "시각", "거래시각", "승인시간", "time", "transactiontime");
+    private static final Set<String> TYPES = Set.of("구분", "유형", "거래구분", "거래유형", "입출금구분", "수입지출", "수입지출구분", "type", "transactiontype");
+    private static final Set<String> PAYMENTS = Set.of("결제수단", "결제방법", "지출방법", "지불수단", "카드명", "payment", "paymentmethod");
+    private static final Set<String> GROUPS = Set.of("대분류", "상위분류", "소비분류", "분류", "카테고리", "category");
+    private static final Set<String> DETAILS = Set.of("소분류", "중분류", "세부분류", "subcategory");
+    private static final Set<String> MEMOS = Set.of("메모", "비고", "참고", "memo", "note", "remarks");
     private LedgerWorkbookLayoutPolicy() {}
 
     public static boolean header(SourceRow row) {
-        var labels = row.cells().stream().map(LedgerWorkbookCellValues::label).toList();
+        var labels = headerLabels(row);
         return labels.stream().anyMatch(DATES::contains) && labels.stream().anyMatch(TITLES::contains)
                 && labels.stream().anyMatch(value -> MONEY.contains(value) || CREDIT.contains(value) || DEBIT.contains(value));
     }
 
     public static boolean isHeaderLabel(String value) {
-        var key = label(value);
+        var key = headerLabel(value);
         return DATES.contains(key) || TITLES.contains(key) || MONEY.contains(key) || CREDIT.contains(key) || DEBIT.contains(key)
                 || BALANCE.contains(key) || HEADINGS.contains(key) || TOTALS.contains(key)
-                || Set.of("시간", "시각", "time", "유형", "구분", "type", "결제수단", "payment", "메모", "memo", "분류", "category", "대분류", "소분류").contains(key);
+                || TIMES.contains(key) || TYPES.contains(key) || PAYMENTS.contains(key) || GROUPS.contains(key) || DETAILS.contains(key) || MEMOS.contains(key);
+    }
+
+    private static List<String> headerLabels(SourceRow row) {
+        return row.cells().stream().map(LedgerWorkbookLayoutPolicy::headerLabel).toList();
+    }
+
+    private static String headerLabel(String value) {
+        String key = label(value);
+        String base = key.endsWith("원") ? key.substring(0, key.length() - 1)
+                : key.endsWith("krw") ? key.substring(0, key.length() - 3) : key;
+        return MONEY.contains(base) || CREDIT.contains(base) || DEBIT.contains(base) || BALANCE.contains(base) ? base : key;
+    }
+
+    /** Recover exact, non-ambiguous layouts across a whole table, including unsampled rows. */
+    public static List<Table> inferTables(Window window) {
+        var inferred = new ArrayList<Table>();
+        SourceRow activeHeader = window.previousHeader();
+        int firstDataRow = window.firstRow();
+        for (var row : window.rows()) {
+            if (!header(row)) continue;
+            addInferredTable(inferred, activeHeader, firstDataRow, row.rowNumber() - 1);
+            activeHeader = row;
+            firstDataRow = row.rowNumber() + 1;
+        }
+        addInferredTable(inferred, activeHeader, firstDataRow, window.lastRow());
+        return List.copyOf(inferred);
+    }
+
+    private static void addInferredTable(List<Table> output, SourceRow header, int first, int last) {
+        if (header == null || first > last) return;
+        var labels = headerLabels(header);
+        int date = column(labels, DATES), title = column(labels, TITLES), time = column(labels, TIMES), type = column(labels, TYPES);
+        int amount = column(labels, MONEY), expense = column(labels, DEBIT), income = column(labels, CREDIT);
+        int payment = column(labels, PAYMENTS), group = column(labels, GROUPS), detail = column(labels, DETAILS), memo = column(labels, MEMOS);
+        if (date <= 0 || title <= 0 || time < 0 || type < 0 || amount < 0 || expense < 0 || income < 0
+                || payment < 0 || group < 0 || detail < 0 || memo < 0) return;
+        Direction direction;
+        if (amount == 0 && expense > 0 && income > 0) {
+            direction = Direction.SPLIT_COLUMNS;
+            type = 0;
+        } else if (amount > 0 && expense == 0 && income == 0 && type > 0) {
+            direction = Direction.TYPE_COLUMN;
+        } else if (amount == 0 && type == 0 && (expense > 0 || income > 0)) {
+            direction = expense > 0 ? Direction.EXPENSE : Direction.INCOME;
+            amount = Math.max(expense, income);
+            expense = 0;
+            income = 0;
+        } else {
+            // A generic amount with no direction or multiple competing amount
+            // columns needs structural review. Do not guess the sign convention.
+            return;
+        }
+        output.add(new Table(first, last, date, time, title, amount, expense, income, type, direction, payment, group, detail, memo));
+    }
+
+    private static int column(List<String> labels, Set<String> names) {
+        int match = 0;
+        for (int index = 0; index < labels.size(); index++) {
+            if (!names.contains(labels.get(index))) continue;
+            if (match != 0) return -1;
+            match = index + 1;
+        }
+        return match;
     }
 
     public static Extraction read(Window window, List<Table> proposal) {
@@ -60,7 +129,15 @@ public final class LedgerWorkbookLayoutPolicy {
                 if (mapping != null) { mapping = null; break; }
                 mapping = table;
             }
-            if (mapping != null) candidates.add(candidate(row, mapping));
+            if (mapping != null) {
+                if (!emptyTemplateRow(row, mapping)) {
+                    candidates.add(candidate(row, mapping));
+                } else if (row.cells().stream().noneMatch(value -> date(value) != null)) {
+                    // A real date outside the mapped columns may belong to a
+                    // different table. Leave such a row for review, not exclusion.
+                    excluded.add(new ExcludedRow(row.reference().sourceId(), "NON_TRANSACTION"));
+                }
+            }
         }
         return new Extraction(candidates, notes, excluded);
     }
@@ -83,9 +160,9 @@ public final class LedgerWorkbookLayoutPolicy {
             if (header(row)) closestHeader = row;
         }
         if (closestHeader != null) {
-            String amount = label(closestHeader.cell(t.amountColumn()));
-            String expense = label(closestHeader.cell(t.expenseColumn()));
-            String income = label(closestHeader.cell(t.incomeColumn()));
+            String amount = headerLabel(closestHeader.cell(t.amountColumn()));
+            String expense = headerLabel(closestHeader.cell(t.expenseColumn()));
+            String income = headerLabel(closestHeader.cell(t.incomeColumn()));
             if (BALANCE.contains(amount) || BALANCE.contains(expense) || BALANCE.contains(income)
                     || CREDIT.contains(expense) || DEBIT.contains(income)) return false;
             if (!window.manual()) {
@@ -93,7 +170,7 @@ public final class LedgerWorkbookLayoutPolicy {
                 if (t.direction() == Direction.SPLIT_COLUMNS) {
                     if (!DEBIT.contains(expense) || !CREDIT.contains(income)) return false;
                 } else {
-                    var labels = closestHeader.cells().stream().map(LedgerWorkbookCellValues::label).toList();
+                    var labels = headerLabels(closestHeader);
                     if ((!MONEY.contains(amount) && !CREDIT.contains(amount) && !DEBIT.contains(amount))
                             || (labels.stream().anyMatch(DEBIT::contains) && labels.stream().anyMatch(CREDIT::contains))
                             || (CREDIT.contains(amount) && t.direction() == Direction.EXPENSE)
@@ -112,6 +189,28 @@ public final class LedgerWorkbookLayoutPolicy {
     private static boolean heading(SourceRow row) {
         var text = row.cells().stream().filter(value -> !value.isBlank()).limit(2).toList();
         return text.size() == 1 && HEADINGS.contains(label(text.get(0)));
+    }
+
+    private static boolean emptyTemplateRow(SourceRow row, Table table) {
+        // A row number, stock category and a formula's empty/zero result do
+        // not make a transaction. Keep partially filled core cells for review.
+        // A date inherited from a merge alone isn't a value entered on this row.
+        if (!emptyClock(row.cell(table.dateColumn())) || !emptyClock(row.cell(table.timeColumn()))
+                || !emptyText(row.cell(table.titleColumn())) || !emptyText(row.cell(table.memoColumn()))) return false;
+        return templateAmount(row.cell(table.amountColumn())) && templateAmount(row.cell(table.expenseColumn()))
+                && templateAmount(row.cell(table.incomeColumn()));
+    }
+
+    private static boolean emptyClock(String value) {
+        return emptyText(value) || Set.of("0", "00:00", "00:00:00").contains(value.strip());
+    }
+
+    private static boolean emptyText(String value) { return value.isBlank() || Set.of("-", "–", "—").contains(value.strip()); }
+
+    private static boolean templateAmount(String value) {
+        if (emptyText(value)) return true;
+        var amount = won(value);
+        return amount != null && amount.signum() == 0;
     }
 
     private static Candidate candidate(SourceRow row, Table t) {
@@ -152,6 +251,6 @@ public final class LedgerWorkbookLayoutPolicy {
                 row.cell(t.paymentColumn()), row.cell(t.groupColumn()), row.cell(t.detailColumn()), List.copyOf(issues));
     }
 
-    private static boolean emptyAmount(String value) { return value.isBlank() || value.equals("-") || value.equals("—"); }
+    private static boolean emptyAmount(String value) { return emptyText(value); }
     private static boolean nonzero(BigDecimal amount) { return amount != null && amount.signum() != 0; }
 }

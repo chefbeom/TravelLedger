@@ -6,13 +6,13 @@ const props = defineProps({
   dirty: Boolean, error: String, notice: String, conflict: Boolean, canSave: Boolean, mobile: Boolean,
   preferences: { type: Object, default: () => ({}) }, widgets: { type: Array, default: () => [] },
   cards: { type: Array, default: () => [] }, selectedIndex: { type: Number, default: 0 },
-  mobileWidgetOrder: { type: Array, default: () => [] },
+  widgetOrder: { type: Array, default: () => [] },
   panels: { type: Array, default: () => [] }, paymentMethods: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['section', 'close', 'save', 'reload', 'preference', 'widget', 'select-widget', 'add-widget', 'duplicate-widget', 'delete-widget', 'move-widget', 'panel', 'edit-layout', 'reset'])
 const dialog = ref(null), panelId = ref('calendar')
 const widget = computed(() => props.widgets[props.selectedIndex] || {})
-const mobileWidgetPosition = computed(() => props.mobileWidgetOrder.indexOf(props.selectedIndex))
+const widgetPosition = computed(() => props.widgetOrder.indexOf(props.selectedIndex))
 const cardColumnOptions = computed(() => Array.from({ length: widget.value.kind === 'MONTHLY_CUMULATIVE_CHART' ? 8 : 9 }, (_, index) => index + (widget.value.kind === 'MONTHLY_CUMULATIVE_CHART' ? 2 : 1)))
 const card = computed(() => props.cards[props.selectedIndex])
 const panel = computed(() => props.panels.find(item => item.id === panelId.value) || {})
@@ -20,6 +20,18 @@ const panelWidths = computed(() => Array.from({ length: (panel.value.maxW || 9) 
 const panelNames = { aggregate: '집계 영역', calendar: '달력', 'quick-entry': '빠른 거래 입력', sheet: '거래 시트', 'calendar-query': '날짜·조회' }
 const field = (key, value) => emit('widget', { index: props.selectedIndex, field: key, value })
 const preference = (key, value) => emit('preference', { key, value })
+async function setPanelDimension(key, event) {
+  const control = event.target
+  emit('panel', { id: panelId.value, field: key, value: Number(control.value) })
+  await nextTick()
+  control.value = panel.value[key] ?? ''
+}
+async function setWidgetDimension(key, event) {
+  const control = event.target
+  field(key, Number(control.value))
+  await nextTick()
+  control.value = widget.value[key] || 0
+}
 const amount = value => new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 0 }).format(Number(value) || 0)
 let previousFocus
 watch(() => props.open, async open => {
@@ -71,9 +83,9 @@ function switchTab(event, index) {
               <button class="button button--secondary" @click="emit('edit-layout')">화면에서 배치 직접 편집</button>
               <div class="personalization-form-grid">
                 <label class="personalization-field"><span>편집할 영역</span><select v-model="panelId"><option v-for="item in panels" :key="item.id" :value="item.id">{{ panelNames[item.id] }}</option></select></label>
-                <label class="personalization-field"><span>영역 너비</span><select :value="panel.w" @change="emit('panel', { id: panelId, field: 'w', value: Number($event.target.value) })"><option v-for="width in panelWidths" :key="width" :value="width">{{ width }} / 9열</option></select></label>
+                <label class="personalization-field"><span>영역 너비</span><select :value="panel.w" @change="setPanelDimension('w', $event)"><option v-for="width in panelWidths" :key="width" :value="width">{{ width }} / 9열</option></select></label>
               </div>
-              <details class="personalization-advanced"><summary>고급 배치 좌표</summary><div class="personalization-form-grid"><label v-for="key in ['x', 'y', 'h']" :key="key" class="personalization-field"><span>{{ { x: '가로 위치 (0부터)', y: '세로 위치 (0부터)', h: '영역 높이' }[key] }}</span><input type="number" :min="key === 'h' ? panel.minH : 0" :max="key === 'x' ? 8 : key === 'h' ? panel.maxH : 200" :value="panel[key]" @change="emit('panel', { id: panelId, field: key, value: Number($event.target.value) })"></label></div><p>가로 위치와 높이를 유지하면서 같은 열의 빈 행을 자동으로 줄입니다. 세로 위치는 위아래 순서를 정할 때 사용합니다.</p></details>
+              <details class="personalization-advanced"><summary>고급 배치 좌표</summary><div class="personalization-form-grid"><label v-for="key in ['x', 'y', 'h']" :key="key" class="personalization-field"><span>{{ { x: '가로 위치 (0부터)', y: '세로 위치 (0부터)', h: '영역 높이' }[key] }}</span><input type="number" :min="key === 'h' ? panel.minH : 0" :max="key === 'x' ? 8 : key === 'h' ? panel.maxH : 200" :value="panel[key]" @change="setPanelDimension(key, $event)"></label></div><p>위치를 바꾸면 순서를 다시 정리합니다. 크기를 바꿀 때는 다른 팔레트가 사용하지 않는 칸까지만 늘어납니다.</p></details>
             </template>
             <template v-else-if="section === 'calendar'">
               <h3>기본 달력 표시</h3><p class="personalization-description">상단에서 잠깐 바꾼 조회 필터는 기본 설정을 덮어쓰지 않습니다.</p>
@@ -108,12 +120,12 @@ function switchTab(event, index) {
                 <template v-if="widget.kind === 'MONTHLY_GOAL'"><label class="personalization-field"><span>월 지출 목표</span><input type="number" min="0" :value="widget.monthlyExpenseTarget || ''" @input="field('monthlyExpenseTarget', $event.target.value)"></label><label class="personalization-field"><span>1회 지출 기준</span><input type="number" min="0" :value="widget.singleExpenseLimit || ''" @input="field('singleExpenseLimit', $event.target.value)"></label></template>
                 <template v-if="widget.kind === 'MONTHLY_CUMULATIVE_CHART'"><label class="personalization-field"><span>Y축 최대 금액</span><input type="number" min="0" placeholder="자동" :value="widget.chartMaxAmount || ''" @input="field('chartMaxAmount', $event.target.value)"></label><label v-for="option in [{ key: 'showIncomeCumulative', label: '수입 누적' }, { key: 'showExpenseCumulative', label: '지출 누적' }, { key: 'comparePreviousPeriod', label: '지난 기간 비교' }]" :key="option.key" class="personalization-check"><input type="checkbox" :checked="widget[option.key]" @change="field(option.key, $event.target.checked)">{{ option.label }}</label></template>
                 <template v-if="widget.kind !== 'NONE'">
-                  <label class="personalization-field"><span>카드 너비 (칸)</span><select aria-label="카드 너비 (칸)" :value="widget.cardColumns || 0" :disabled="mobile" @change="field('cardColumns', Number($event.target.value))"><option :value="0">기존 너비를 칸에 맞춤</option><option v-for="columns in cardColumnOptions" :key="columns" :value="columns">{{ columns }} / 9열</option></select><small v-if="mobile">모바일에서는 화면 너비에 맞춥니다.</small></label>
-                  <label class="personalization-field"><span>{{ mobile ? '모바일 카드 높이 (칸)' : '카드 높이 (칸)' }}</span><select :value="widget.cardRows || 0" @change="field('cardRows', Number($event.target.value))"><option :value="0">{{ mobile ? '기본 높이 사용' : '기존 높이를 칸에 맞춤' }}</option><option v-for="rows in 12" :key="rows" :value="rows">{{ rows }}행</option></select></label>
+                  <label class="personalization-field"><span>카드 너비 (칸)</span><select aria-label="카드 너비 (칸)" :value="widget.cardColumns || 0" :disabled="mobile" @change="setWidgetDimension('cardColumns', $event)"><option :value="0">기존 너비를 칸에 맞춤</option><option v-for="columns in cardColumnOptions" :key="columns" :value="columns">{{ columns }} / 9열</option></select><small>{{ mobile ? '모바일에서는 화면 너비에 맞춥니다.' : 'PC에서는 빈 칸까지만 늘어납니다.' }}</small></label>
+                  <label class="personalization-field"><span>{{ mobile ? '모바일 카드 높이 (칸)' : '카드 높이 (칸)' }}</span><select :value="widget.cardRows || 0" @change="setWidgetDimension('cardRows', $event)"><option :value="0">{{ mobile ? '기본 높이 사용' : '기존 높이를 칸에 맞춤' }}</option><option v-for="rows in 12" :key="rows" :value="rows">{{ rows }}행</option></select></label>
                   <label class="personalization-field"><span>글자 크기</span><select :value="widget.textSize" @change="field('textSize', $event.target.value)"><option value="SMALL">작게</option><option value="MEDIUM">기본</option><option value="LARGE">크게</option></select></label><label class="personalization-field"><span>글자 색상</span><select :value="widget.textColor" @change="field('textColor', $event.target.value)"><option value="DEFAULT">기본</option><option value="MINT">민트</option><option value="SKY">하늘</option><option value="GOLD">오렌지</option><option value="PINK">핑크</option></select></label><label class="personalization-check"><input role="switch" type="checkbox" :checked="!widget.hidden" @change="field('hidden', !$event.target.checked)">대시보드에 표시</label>
                 </template>
               </div>
-              <div class="personalization-widget-actions"><button class="button button--secondary" :disabled="mobile ? mobileWidgetPosition <= 0 : selectedIndex === 0" @click="emit('move-widget', -1)">앞으로 이동</button><button class="button button--secondary" :disabled="mobile ? mobileWidgetPosition < 0 || mobileWidgetPosition >= mobileWidgetOrder.length - 1 : selectedIndex === widgets.length - 1" @click="emit('move-widget', 1)">뒤로 이동</button><button class="button button--secondary" :disabled="widget.kind === 'NONE' || !widgets.some(item => item.kind === 'NONE')" @click="emit('duplicate-widget')">위젯 복제</button><button class="button button--danger" :disabled="widget.kind === 'NONE'" @click="emit('delete-widget')">위젯 삭제</button></div>
+              <div class="personalization-widget-actions"><button class="button button--secondary" :disabled="widgetPosition <= 0" @click="emit('move-widget', -1)">앞으로 이동</button><button class="button button--secondary" :disabled="widgetPosition < 0 || widgetPosition >= widgetOrder.length - 1" @click="emit('move-widget', 1)">뒤로 이동</button><button class="button button--secondary" :disabled="widget.kind === 'NONE' || !widgets.some(item => item.kind === 'NONE')" @click="emit('duplicate-widget')">위젯 복제</button><button class="button button--danger" :disabled="widget.kind === 'NONE'" @click="emit('delete-widget')">위젯 삭제</button></div>
             </template>
             <template v-else-if="section === 'input'">
               <h3>거래 입력</h3><div class="personalization-switch-list">

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { widgetGridSize, widgetGridStyle, resizedWidgetGrid, resolvedWidgetGrid, widgetGridRowCount, packWidgetGrid } from '../../src/lib/calendarWidgetGrid.js'
+import { widgetGridSize, widgetGridStyle, resizedWidgetGrid, resolvedWidgetGrid, widgetGridRowCount, packWidgetGrid, moveWidgetGrid, normalizeDesktopWidgetPositions, resizeWidgetGridFromCells, fitWidgetResize } from '../../src/lib/calendarWidgetGrid.js'
 
 test('missing grid sizes preserve legacy pixel and automatic dimensions without inferring a new layout', () => {
   assert.deepEqual(widgetGridSize({ cardWidth: 310, cardHeight: 230 }), { cardColumns: 0, cardRows: 0 })
@@ -54,4 +54,43 @@ test('a 2x2 card occupies only its own cells and does not push an entire followi
     occupied.add(`${x}:${y}`)
   }
   assert.deepEqual(frames, original)
+})
+
+test('dragging into an empty column saves the snapped preview, not the nearest card order', () => {
+  const frames = Array.from({ length: 5 }, (_, i) => ({ cardColumns: 2, cardRows: i === 3 ? 2 : 1 }))
+  const initial = packWidgetGrid(frames), snapshot = structuredClone(initial)
+  const preview = moveWidgetGrid(initial, 4, { x: 6, y: 1 })
+  assert.deepEqual(preview[4], { x: 6, y: 2, w: 2, h: 1 }) // Only the tall card in the same columns supports it.
+  assert.deepEqual(preview.slice(0, 4), initial.slice(0, 4))
+  const anchors = normalizeDesktopWidgetPositions([...preview, null])
+  assert.deepEqual(packWidgetGrid(frames, false, anchors), preview)
+  assert.deepEqual(packWidgetGrid(frames, true, anchors), packWidgetGrid(frames, true))
+  assert.deepEqual(initial, snapshot)
+})
+
+test('drag priority pushes a colliding card down and fills available space above in unrelated columns', () => {
+  const frames = [{ cardColumns: 2, cardRows: 2 }, { cardColumns: 2, cardRows: 1 }, { cardColumns: 2, cardRows: 1 }]
+  const initial = packWidgetGrid(frames)
+  const moved = moveWidgetGrid(initial, 1, { x: 0, y: 0 })
+  assert.deepEqual(moved, [{ x: 0, y: 1, w: 2, h: 2 }, { x: 0, y: 0, w: 2, h: 1 }, { x: 4, y: 0, w: 2, h: 1 }])
+  assert.deepEqual(packWidgetGrid(frames, false, moved), moved)
+  assert.equal(normalizeDesktopWidgetPositions([{ x: 9, y: 1 }, ...Array(5).fill(null)]), null)
+  assert.equal(normalizeDesktopWidgetPositions([{ x: 0, y: 72 }, ...Array(5).fill(null)]), null)
+})
+
+test('resize patches never save untouched axes or content-driven minimums', () => {
+  const visible = { w: 3, h: 5 }
+  assert.deepEqual(resizeWidgetGridFromCells(visible, 1, 0, { minRows: 5 }), { cardColumns: 4 })
+  assert.deepEqual(resizeWidgetGridFromCells(visible, 0, -1, { minRows: 5 }), {})
+  assert.deepEqual(resizeWidgetGridFromCells(visible, 1, 1, { mobile: true, minRows: 5 }), { cardRows: 6 })
+})
+
+test('an exact card resize leaves neighbouring anchors unchanged and never copies an inferred size on a blocked axis', () => {
+  const config = { kind: 'TOTAL', cardColumns: 0, cardRows: 1 }
+  const original = { x: 0, y: 0, w: 2, h: 1 }
+  const blockers = [{ x: 2, y: 0, w: 2, h: 1 }, { x: 0, y: 3, w: 2, h: 1 }]
+  const change = fitWidgetResize(config, { cardColumns: 3, cardRows: 4 }, original, blockers)
+  assert.deepEqual(change, { patch: { cardRows: 3 }, cell: { ...original, h: 3 } })
+  const cells = packWidgetGrid([{ ...config, cardRows: 2 }, { cardColumns: 2, cardRows: 1 }], false, [original, blockers[1]])
+  assert.deepEqual(cells[1], blockers[1])
 })

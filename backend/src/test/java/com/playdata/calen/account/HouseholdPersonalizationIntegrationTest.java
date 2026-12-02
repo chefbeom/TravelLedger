@@ -392,6 +392,49 @@ class HouseholdPersonalizationIntegrationTest {
         assertThat(read(owner)).isEqualTo(before);
     }
 
+    @Test void desktopWidgetAnchorsRoundTripAndDoNotOverrideMobileLayoutOrGetDroppedByOlderClients() throws Exception {
+        ObjectNode request = draft(owner);
+        ObjectNode aggregate = (ObjectNode) request.at("/layout/0");
+        JsonNode anchors = mapper.readTree("[{\"x\":7,\"y\":1},null,{\"x\":0,\"y\":2},null,null,null]");
+        aggregate.put("desktopSlotPinned", true);
+        aggregate.set("desktopWidgetPositions", anchors);
+        aggregate.set("mobileWidgetOrder", mapper.readTree("[1,0,2,3,4,5]"));
+        JsonNode saved = write(owner, request, 200);
+        assertThat(read(owner)).isEqualTo(saved);
+        assertThat(saved.at("/layout/0/desktopWidgetPositions")).isEqualTo(anchors);
+
+        var olderLayout = saved.path("layout").deepCopy();
+        ((ObjectNode) olderLayout.get(0)).remove(List.of("desktopSlotPinned", "desktopWidgetPositions"));
+        var legacy = mapper.createObjectNode().put("version", 3);
+        legacy.set("payload", olderLayout);
+        mvc.perform(put("/api/account/preferences/layout-settings/household-calendar")
+                        .with(user(AppUserPrincipal.from(owner))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(legacy))).andExpect(status().isOk());
+        assertThat(read(owner).at("/layout/0/desktopWidgetPositions")).isEqualTo(anchors);
+        assertThat(read(owner).at("/layout/0/desktopSlotPinned").asBoolean()).isTrue();
+        assertThat(write(owner, draft(owner), 200).at("/layout/0/desktopWidgetPositions")).isEqualTo(anchors);
+
+        ObjectNode reset = (ObjectNode) read(owner);
+        ((ObjectNode) reset.at("/layout/0")).putNull("desktopWidgetPositions").putNull("desktopSlotPinned");
+        JsonNode resetSaved = write(owner, reset, 200);
+        assertThat(resetSaved.at("/layout/0/desktopWidgetPositions").isNull()).isTrue();
+        assertThat(resetSaved.at("/layout/0/desktopSlotPinned").isNull()).isTrue();
+        assertThat(resetSaved.at("/layout/0/mobileWidgetOrder/0").asInt()).isEqualTo(1);
+    }
+
+    @Test void invalidDesktopWidgetAnchorsDoNotChangeSettings() throws Exception {
+        JsonNode before = read(owner);
+        for (String anchors : List.of("[]", "[{\"x\":9,\"y\":0},null,null,null,null,null]", "[{\"x\":0,\"y\":72},null,null,null,null,null]", "[{\"x\":0,\"y\":1.5},null,null,null,null,null]")) {
+            ObjectNode request = draft(owner);
+            ((ObjectNode) request.at("/layout/0")).set("desktopWidgetPositions", mapper.readTree(anchors));
+            write(owner, request, 400);
+        }
+        ObjectNode invalid = draft(owner);
+        ((ObjectNode) invalid.at("/layout/0")).put("desktopSlotPinned", "true");
+        write(owner, invalid, 400);
+        assertThat(read(owner)).isEqualTo(before);
+    }
+
     @Test void malformedQueryPalettesCannotChangeSavedSettings() throws Exception {
         JsonNode before = read(owner);
         for (String field : List.of("x", "w", "h", "y")) {

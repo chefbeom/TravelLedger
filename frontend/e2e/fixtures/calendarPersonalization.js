@@ -1,3 +1,6 @@
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
 export function calendarSettings() {
   return {
     revision: 'revision-1',
@@ -13,8 +16,28 @@ export function calendarSettings() {
   }
 }
 
+// Use a free 4×4 rectangle for tests of a successful resize. Occupied-cell
+// cases use the dense layout in calendar-palette-footprint.spec.js instead.
+export function withFirstWidgetResizeRoom(saved = calendarSettings()) {
+  saved.layout.find(panel => panel.id === 'aggregate').desktopWidgetPositions = [
+    { x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }, { x: 4, y: 4 }, { x: 0, y: 4 }, { x: 0, y: 6 },
+  ]
+  return saved
+}
+
 export async function mockPersonalization(page, { saved = calendarSettings(), failSave = false, conflict = false, layoutUpdatedAt = null, sharedStore = null, entryOverrides = {}, entries = null } = {}) {
   const state = sharedStore || { saved, writes: [], reads: [], failSave, conflict, errors: [] }
+  if (process.env.E2E_CALENDAR_STATIC_BUILD === '1') {
+    // Run the same browser suite against the production build without requiring a loopback listener.
+    const dist = fileURLToPath(new URL('../../dist/', import.meta.url))
+    await page.route(/^http:\/\/127\.0\.0\.1(?::\d+)?\//, async route => {
+      const pathname = new URL(route.request().url()).pathname
+      if (pathname.startsWith('/api/')) return route.fallback()
+      const resolved = path.resolve(dist, `.${pathname === '/' ? '/index.html' : pathname}`)
+      if (!resolved.startsWith(dist)) return route.fulfill({ status: 404 })
+      try { await route.fulfill({ path: resolved }) } catch { await route.fulfill({ status: 404 }) }
+    })
+  }
   const entry = { id: 7, entryDate: '2026-10-22', entryTime: '12:30', entryType: 'EXPENSE', amount: 15000, title: '검증용 식사', categoryGroupId: 101, categoryDetailId: 102, paymentMethodId: 103, ...entryOverrides }
   page.on('pageerror', error => state.errors.push(error.message))
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, route => route.abort())

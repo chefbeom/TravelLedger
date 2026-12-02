@@ -36,15 +36,15 @@ async function desktopFrame(page) {
         card.dataset.aggregateIndex, card.dataset.widgetGridX, card.dataset.widgetGridY,
         card.dataset.widgetGridColumns, card.dataset.widgetGridRows, Math.round(card.getBoundingClientRect().height),
       ]),
-      quickEntryOverflow: (() => {
+      quickEntryIsContained: (() => {
         const entry = grid.querySelector('.household-entry-panel')
-        return entry.scrollHeight - entry.clientHeight
+        return entry.scrollHeight - entry.clientHeight <= 1 || getComputedStyle(entry).overflowY === 'auto'
       })(),
     }
   })
 }
 
-test('laptop, FHD and QHD fill the available width without changing the saved desktop grid', async ({ browser }, info) => {
+test('laptop, FHD and QHD keep the ledger dashboard width when entering the calendar', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Creates independent desktop browser contexts explicitly.')
   const saved = calendarSettings()
   saved.layout = ensureCalendarQueryPalette(saved.layout)
@@ -62,13 +62,25 @@ test('laptop, FHD and QHD fill the available width without changing the saved de
       }, staleLayout)
       state = await mockPersonalization(page, { saved, sharedStore: state })
       await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'desktop')
+      const shellBounds = () => page.locator('.main-shell--standalone').evaluate(element => {
+        const { x, width } = element.getBoundingClientRect()
+        return { x, width, maxWidth: getComputedStyle(element).maxWidth }
+      })
+      await page.getByRole('button', { name: '대시보드', exact: true }).click()
+      await expect(page.locator('.calendar-dashboard-grid')).toHaveCount(0)
+      const dashboardBounds = await shellBounds()
+      await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
+      await expect(page.locator('.calendar-dashboard-grid')).toBeVisible()
+      await expect.poll(shellBounds).toEqual(dashboardBounds)
+      if (width >= 1920) expect(dashboardBounds.width).toBeLessThan(width)
       await expect.poll(() => page.evaluate(() =>
         JSON.parse(localStorage.getItem('calen-household-calendar-panel-layout:v3:2')).layout)).toEqual(saved.layout)
       await page.evaluate(() => document.fonts.ready)
-      await expect.poll(async () => (await desktopFrame(page)).quickEntryOverflow).toBeLessThanOrEqual(1)
+      await expect.poll(async () => (await desktopFrame(page)).quickEntryIsContained).toBe(true)
       const current = await desktopFrame(page)
       expect(current.pitch).toBe(CALENDAR_DESKTOP_CELL_HEIGHT)
-      expect(current.width, `calendar width at ${width}px`).toBeGreaterThanOrEqual(current.viewport - 64)
+      expect(current.width, `calendar width at ${width}px`).toBeLessThanOrEqual(dashboardBounds.width)
+      expect(current.width).toBeGreaterThanOrEqual(dashboardBounds.width - 64)
       expect(current.leftGutter).toBeGreaterThanOrEqual(0)
       expect(current.rightGutter).toBeGreaterThanOrEqual(-1)
       expect(current.horizontalOverflow, `horizontal overflow at ${width}px: ${current.overflowSources.join(', ')}`).toBeLessThanOrEqual(1)

@@ -1,19 +1,17 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { GridStack } from 'gridstack'
-import 'gridstack/dist/gridstack.min.css'
 import { formatCompactNumber } from '../lib/format'
 import { resolveRange, shiftRange, summarizeEntries } from '../lib/analytics'
 import { useTableSelection } from '../lib/tableSelection'
 import { groupLedgerSheetEntries, rowContainsEntryId } from '../lib/ledgerSheetGroups'
 import { fetchLayoutSetting, fetchHouseholdPersonalization, saveHouseholdPersonalization } from '../lib/api'
 import {
-  CALENDAR_DESKTOP_CELL_HEIGHT, CALENDAR_MOBILE_CELL_HEIGHT,
-  clonePersonalization, personalizationChanged, moveDesktopCalendarPanel, projectDesktopCalendarPanels, resizeCalendarPanelFromGesture,
-  orderedMobilePanels, reorderMobilePanels, normalizeMobileWidgetOrder, normalizeMobileWidgetRows, reorderMobileWidgets, remapMobileWidgets,
+  CALENDAR_DESKTOP_CELL_HEIGHT, CALENDAR_MOBILE_CELL_HEIGHT, CALENDAR_LAYOUT_GRID_COLUMNS,
+  clonePersonalization, personalizationChanged, moveDesktopCalendarPanel, projectDesktopCalendarPanels, resizeDesktopCalendarPanel,
+  orderedMobilePanels, reorderMobilePanels, normalizeMobileWidgetOrder, normalizeMobileWidgetRows, reorderMobileWidgets,
 } from '../lib/calendarPersonalization'
 import { widgetFrame, reorderItem } from '../lib/calendarDirectEditing'
-import { widgetGridSize, widgetGridStyle, resizedWidgetGrid, resolvedWidgetGrid, packWidgetGrid } from '../lib/calendarWidgetGrid'
+import { WIDGET_GRID_COLUMNS, WIDGET_GRID_GAP, widgetGridSize, widgetGridStyle, resolvedWidgetGrid, packWidgetGrid, moveWidgetGrid, resizeWidgetGridFromCells, fitWidgetResize, normalizeDesktopWidgetPositions } from '../lib/calendarWidgetGrid'
 import { aggregateRequiredPanelRows, aggregateWidgetCellHeight } from '../lib/calendarAggregateLayout'
 import { CALENDAR_QUERY_ITEM_ID, ensureCalendarQueryPalette } from '../lib/calendarQueryLayout'
 import { isLegacyDefaultCalendarLayout } from '../lib/calendarDefaultLayout'
@@ -45,7 +43,6 @@ const DEFAULT_CALENDAR_VIEW_PREFERENCES = Object.freeze({
   quickEntryPanelEnabled: true,
   defaultWeekMode: 'month',
 })
-const CALENDAR_LAYOUT_GRID_COLUMNS = 9
 const CALENDAR_LAYOUT_GRID_MARGIN = 4
 const CALENDAR_LAYOUT_GRID_GAP = CALENDAR_LAYOUT_GRID_MARGIN * 2
 const CALENDAR_AGGREGATE_PANEL_ROWS = 2
@@ -434,7 +431,6 @@ const quickEntryPanelRef = ref(null)
 const ledgerSheetRef = ref(null)
 const aggregatePanelRef = ref(null)
 const aggregateGridRef = ref(null)
-const aggregateGridWidth = ref(0)
 const aggregatePanelChrome = ref(56)
 const aggregateLayoutReady = ref(false)
 const aggregateContentMinRows = ref({})
@@ -446,7 +442,6 @@ const quickEntryContentRef = ref(null)
 const calendarQueryControlsRef = ref(null)
 const calendarQueryLayoutRows = ref(1)
 const calendarNavHeight = ref(0)
-const desktopPreviewGuideRows = ref(0)
 const quickEntryRequiredRows = ref(0)
 const receiptFileInputRef = ref(null)
 const receiptCameraInputRef = ref(null)
@@ -459,13 +454,10 @@ const calendarPanelLayout = ref(createDefaultCalendarPanelLayout())
 const entryTimeText = ref('00:00')
 let calendarResizeObserver = null
 let quickEntryResizeObserver = null
-let layoutGridGesture = false
 let aggregateGridResizeObserver = null
 let aggregateObservedContent = new Set()
-let layoutGrid = null
 let layoutGridResizeObserver = null
 let layoutModeObserver = null
-let layoutGridRebuildTimer = 0
 let layoutRemoteHydrationSequence = 0
 let layoutChangedDuringRemoteHydration = false
 let viewPreferenceRemoteHydrationSequence = 0
@@ -1281,28 +1273,32 @@ const hasReceiptAnalysis = computed(() => Boolean(
 ))
 
 const personalizationCards = computed(() => normalizeAggregateConfigs(aggregateWidgetDraftConfigs.value).map((config, index) => buildAggregateCard(config, index)))
-const mobileWidgetSettings = computed(() => calendarPanelLayout.value.find(panel => panel.id === 'aggregate') || {})
-const mobileWidgetOrder = computed(() => normalizeMobileWidgetOrder(mobileWidgetSettings.value.mobileWidgetOrder) || Array.from({ length: aggregateWidgetMaxCount }, (_, index) => index))
-const mobileWidgetRows = computed(() => normalizeMobileWidgetRows(mobileWidgetSettings.value.mobileWidgetRows) || Array(aggregateWidgetMaxCount).fill(0))
+const aggregateLayoutSettings = computed(() => calendarPanelLayout.value.find(panel => panel.id === 'aggregate') || {})
+const mobileWidgetOrder = computed(() => normalizeMobileWidgetOrder(aggregateLayoutSettings.value.mobileWidgetOrder) || Array.from({ length: aggregateWidgetMaxCount }, (_, index) => index))
+const mobileWidgetRows = computed(() => normalizeMobileWidgetRows(aggregateLayoutSettings.value.mobileWidgetRows) || Array(aggregateWidgetMaxCount).fill(0))
+const desktopWidgetPositions = computed(() => aggregateLayoutSettings.value.desktopWidgetPositions || [])
 const aggregateCards = computed(() => {
   const cards = personalizationCards.value.filter(card => card.config.kind !== 'NONE' && !card.config.hidden)
   return isMobileLayoutMode.value ? cards.sort((a, b) => mobileWidgetOrder.value.indexOf(a.index) - mobileWidgetOrder.value.indexOf(b.index)) : cards
 })
 const aggregateGridFrames = computed(() => new Map(aggregateCards.value.map(card => {
+  const frame = resolvedWidgetGrid(card.config)
+  if (!isMobileLayoutMode.value) return [card.index, frame]
   const preview = directGesture.value?.type === 'widget-resize' && directGesture.value.index === card.index ? directGesture.value.size : null
-  const frame = resolvedWidgetGrid({ ...card.config, ...preview }, aggregateGridWidth.value, layoutCellHeight.value)
-  if (isMobileLayoutMode.value && mobileWidgetRows.value[card.index]) frame.cardRows = mobileWidgetRows.value[card.index]
-  if (isMobileLayoutMode.value && preview) frame.cardRows = preview.cardRows
-  // Keep the saved size unchanged, but give an individual card enough room for
-  // its configured text and details when the viewport is too narrow.
-  return [card.index, { ...frame, cardRows: Math.max(frame.cardRows, aggregateContentMinRows.value[card.index] || 1) }]
+  frame.cardRows = Math.max(preview?.cardRows ?? (mobileWidgetRows.value[card.index] || frame.cardRows), aggregateContentMinRows.value[card.index] || 1)
+  return [card.index, frame]
 })))
-const aggregateGridCells = computed(() => {
-  const indices = [...aggregateGridFrames.value.keys()]
-  return new Map(packWidgetGrid([...aggregateGridFrames.value.values()], isMobileLayoutMode.value).map((cell, index) => [indices[index], cell]))
+const baseAggregateGridCells = computed(() => {
+  const frames = aggregateGridFrames.value
+  const indices = [...frames.keys()]
+  const cells = packWidgetGrid([...frames.values()], isMobileLayoutMode.value, indices.map(index => desktopWidgetPositions.value[index]))
+  return new Map(cells.map((cell, index) => [indices[index], cell]))
 })
-const aggregateGridGuideCellCount = computed(() => 9 * Math.max(0, ...[...aggregateGridCells.value.values()].map(cell => cell.y + cell.h)))
-const aggregateContentRows = computed(() => Math.max(0, ...[...aggregateGridCells.value.values()].map(cell => cell.y + cell.h)))
+const aggregateGridCells = computed(() => directGesture.value?.cells || baseAggregateGridCells.value)
+const visibleWidgetOrder = computed(() => [...aggregateGridCells.value].sort(([, a], [, b]) => a.y - b.y || a.x - b.x).map(([index]) => index))
+const occupiedLayoutRows = items => Math.max(0, ...Array.from(items, item => item.y + item.h))
+const aggregateContentRows = computed(() => occupiedLayoutRows(aggregateGridCells.value.values()))
+const aggregateGridGuideCellCount = computed(() => WIDGET_GRID_COLUMNS * aggregateContentRows.value)
 const aggregateCompactCells = computed(() => !isMobileLayoutMode.value)
 const aggregateCellHeight = computed(() => aggregateWidgetCellHeight(layoutCellHeight.value, aggregatePanelChrome.value, isMobileLayoutMode.value))
 const aggregateVisiblePanelRows = computed(() => aggregateLayoutReady.value
@@ -1314,12 +1310,8 @@ const directGhostStyle = computed(() => ({
   left: `${clamp((directGesture.value?.x || 0) + 12, 8, window.innerWidth - 228)}px`,
   top: `${clamp((directGesture.value?.y || 0) + 12, 8, window.innerHeight - 64)}px`,
 }))
-const aggregateDisplayCardCount = computed(() => {
-  const sourceConfigs = aggregateWidgetDraftConfigs.value
-  return normalizeAggregateConfigs(sourceConfigs).filter((config) => config.kind !== 'NONE' && !config.hidden).length
-})
 const aggregateBadgeLabel = computed(() => (
-  `${aggregateDisplayCardCount.value}/${aggregateWidgetMaxCount}개`
+  `${aggregateCards.value.length}/${aggregateWidgetMaxCount}개`
 ))
 const mobilePanelOrder = computed(() => new Map(orderedMobilePanels(calendarPanelLayout.value).map((panel, index) => [panel.id, index])))
 
@@ -1330,21 +1322,23 @@ function calendarPanelContentRows(id) {
   return 1
 }
 
-const calendarLayoutPanels = computed(() => {
-  const panels = calendarPanelDefinitions.map((definition) => ({
+const visibleCalendarPanels = computed(() => calendarPanelDefinitions.map((definition) => ({
     ...definition,
     ...calendarPanelLayout.value.find((item) => item.id === definition.id),
   })).filter((panel) => (
     (panel.id !== 'aggregate' || isAggregatePanelEnabled.value)
     && (panel.id !== 'quick-entry' || isQuickEntryPanelEnabled.value)
     && (panel.id !== 'sheet' || transactionSheetViewMode.value === 'inline')
-  ))
+  )))
+const desktopCalendarPanels = computed(() => projectDesktopCalendarPanels(visibleCalendarPanels.value))
+const calendarLayoutPanels = computed(() => {
+  if (!isMobileLayoutMode.value) return desktopCalendarPanels.value
 
-  // Fit content using display-only rows. Each palette is supported by the
-  // palettes above its own columns, not by a whole row of unrelated columns.
-  const projected = panels.map(panel => {
+  // The mobile flow is full-width and may grow for readability. On desktop the
+  // saved rectangle is a hard boundary; content scrolls inside that rectangle.
+  return visibleCalendarPanels.value.map(panel => {
     const contentRows = calendarPanelContentRows(panel.id)
-    const height = isMobileLayoutMode.value && Number.isInteger(panel.mobileHeight) ? panel.mobileHeight : panel.h
+    const height = Number.isInteger(panel.mobileHeight) ? panel.mobileHeight : panel.h
     const h = Math.max(height, contentRows)
     if (panel.id === 'quick-entry') return {
       ...panel,
@@ -1354,20 +1348,19 @@ const calendarLayoutPanels = computed(() => {
     }
     return { ...panel, h }
   })
-  if (isMobileLayoutMode.value) return projected
-  return projectDesktopCalendarPanels(panels, projected)
 })
-const calendarLayoutContentPanels = computed(() => calendarLayoutPanels.value.filter(panel => panel.id !== CALENDAR_QUERY_ITEM_ID))
-const calendarQueryPanel = computed(() => calendarLayoutPanels.value.find(panel => panel.id === CALENDAR_QUERY_ITEM_ID))
-const calendarPanelLayoutKey = computed(() => (
-  calendarLayoutPanels.value.map((panel) => `${panel.id}:${panel.x}:${panel.y}:${panel.w}:${panel.h}`).join('|')
-))
+const renderedCalendarPanels = computed(() => {
+  const gesture = directGesture.value
+  if (gesture?.panels) return gesture.panels
+  if (gesture?.type === 'mobile-palette-resize') return calendarLayoutPanels.value.map(panel => panel.id === gesture.panelId ? { ...panel, h: gesture.height } : panel)
+  return calendarLayoutPanels.value
+})
+const calendarLayoutContentPanels = computed(() => renderedCalendarPanels.value.filter(panel => panel.id !== CALENDAR_QUERY_ITEM_ID))
+const calendarQueryPanel = computed(() => renderedCalendarPanels.value.find(panel => panel.id === CALENDAR_QUERY_ITEM_ID))
 const calendarQueryItemStyle = computed(() => calendarPanelLayoutItemStyle(calendarQueryPanel.value))
-// Keep a reachable drop row below the last palette, including palettes pushed
-// down by the active drag. Don't shrink the scrollable surface mid-gesture.
-const guideRowsFor = panels => 1 + Math.max(0, ...panels.map(panel => panel.y + panel.h))
-const calendarLayoutGuideRowCount = computed(() => Math.max(guideRowsFor(calendarLayoutPanels.value), desktopPreviewGuideRows.value))
-const calendarLayoutGuideCellCount = computed(() => CALENDAR_LAYOUT_GRID_COLUMNS * calendarLayoutGuideRowCount.value)
+// Painting an unused row at the bottom must not be required for dragging below
+// a palette. The pointer can target the bottom edge using grid coordinates.
+const calendarLayoutGuideCellCount = computed(() => CALENDAR_LAYOUT_GRID_COLUMNS * occupiedLayoutRows(renderedCalendarPanels.value))
 const calendarLayoutGridStyle = computed(() => ({
   '--calendar-layout-grid-columns': String(CALENDAR_LAYOUT_GRID_COLUMNS),
   '--calendar-layout-cell-height': `${layoutCellHeight.value}px`,
@@ -1376,7 +1369,7 @@ const calendarLayoutGridStyle = computed(() => ({
   '--calendar-aggregate-panel-rows': String(CALENDAR_AGGREGATE_PANEL_ROWS),
   '--calendar-aggregate-edit-panel-rows': String(CALENDAR_AGGREGATE_EDIT_PANEL_ROWS),
 }))
-const isCalendarGridStackActive = computed(() => !isMobileLayoutMode.value && isLayoutEditMode.value)
+const isDesktopLayoutEditing = computed(() => !isMobileLayoutMode.value && isLayoutEditMode.value)
 
 const entryDateMin = computed(() => props.entryDateLimit?.min || '')
 const entryDateMax = computed(() => props.entryDateLimit?.max || '')
@@ -1490,40 +1483,12 @@ watch(
 
 // The toolbar's highlight/week filters are temporary, not the saved defaults.
 
-watch(isAggregatePanelEnabled, () => {
-  queueLayoutGridRebuild()
-  refreshCalendarMeasurements()
-})
-
-watch(isReceiptOcrPanelEnabled, () => {
-  refreshCalendarMeasurements()
-})
+watch([isAggregatePanelEnabled, isReceiptOcrPanelEnabled, isLayoutEditMode], refreshCalendarMeasurements)
 
 watch(transactionSheetViewMode, (value) => {
   if (value !== 'modal') {
     isTransactionSheetModalOpen.value = false
   }
-  queueLayoutGridRebuild()
-  refreshCalendarMeasurements()
-})
-
-watch(calendarPanelLayoutKey, () => {
-  queueLayoutGridRebuild()
-})
-watch(calendarQueryLayoutRows, () => queueLayoutGridRebuild())
-
-watch(isCalendarGridStackActive, (value) => {
-  if (!value) {
-    destroyLayoutGrid()
-    refreshCalendarMeasurements()
-    return
-  }
-
-  if (!layoutGrid) {
-    nextTick(() => initLayoutGrid())
-    return
-  }
-
   refreshCalendarMeasurements()
 })
 
@@ -1572,26 +1537,22 @@ watch(() => aggregateWidgetDraftConfigs.value.map(item => `${item.kind}:${item.p
   if (isAggregateEditMode.value) emit('preview-aggregate-widget-configs', serializeAggregateWidgetConfigs(aggregateWidgetDraftConfigs.value))
 })
 
-watch(aggregateGridRef, (element, previous) => {
-  if (previous) {
-    aggregateGridResizeObserver?.disconnect()
-    aggregateObservedContent.clear()
-  }
+watch([aggregateGridRef, isMobileLayoutMode], ([element, mobile]) => {
+  aggregateGridResizeObserver?.disconnect()
+  aggregateObservedContent.clear()
   if (!element) return
   if (typeof ResizeObserver !== 'undefined') {
     aggregateGridResizeObserver ||= new ResizeObserver(updateAggregateGridMeasurements)
-    aggregateGridResizeObserver.observe(element)
-    const panel = element.closest('.household-aggregate-panel')
-    if (panel) aggregateGridResizeObserver.observe(panel)
-    const header = panel?.querySelector('.household-aggregate-header')
+    if (mobile) aggregateGridResizeObserver.observe(element)
+    const header = element.closest('.household-aggregate-panel')?.querySelector('.household-aggregate-header')
     if (header) aggregateGridResizeObserver.observe(header)
   }
   updateAggregateGridMeasurements()
 }, { flush: 'post' })
 
-watch(quickEntryContentRef, (element, previous) => {
-  if (previous) quickEntryResizeObserver?.disconnect()
-  if (!element) return
+watch([quickEntryContentRef, isMobileLayoutMode], ([element, mobile]) => {
+  quickEntryResizeObserver?.disconnect()
+  if (!element || !mobile) return
   if (typeof ResizeObserver !== 'undefined') {
     quickEntryResizeObserver ||= new ResizeObserver(updateQuickEntryRequiredRows)
     quickEntryResizeObserver.observe(element)
@@ -1599,7 +1560,9 @@ watch(quickEntryContentRef, (element, previous) => {
   updateQuickEntryRequiredRows()
 }, { flush: 'post' })
 
-watch(() => aggregateLayoutReady.value ? aggregateCards.value : [], () => nextTick(updateAggregateGridMeasurements), { flush: 'post' })
+watch(() => isMobileLayoutMode.value && aggregateLayoutReady.value ? aggregateCards.value : null, cards => {
+  if (cards) updateAggregateGridMeasurements()
+}, { flush: 'post' })
 
 onMounted(() => {
   if (typeof window === 'undefined') {
@@ -1622,9 +1585,6 @@ onMounted(() => {
   hydrateRemoteCalendarViewPreferences(viewPreferenceSequence, calendarViewPreferencePayload())
 
   nextTick(() => {
-    if (isCalendarGridStackActive.value) {
-      initLayoutGrid()
-    }
     const layoutGridElement = resolveElementRef(layoutGridRef.value)
     const topbar = layoutGridElement?.closest('.main-shell--standalone')?.querySelector(':scope > .topbar')
     const measureNavHeight = () => { calendarNavHeight.value = Math.ceil(topbar?.getBoundingClientRect().height ?? 0) }
@@ -1663,14 +1623,10 @@ onBeforeUnmount(() => {
   viewPreferenceRemoteHydrationSequence++
   window.removeEventListener('beforeunload', handlePersonalizationBeforeUnload)
   window.removeEventListener('calen:before-preference-navigation', handlePersonalizationNavigation)
-  if (layoutGridRebuildTimer) {
-    window.clearTimeout(layoutGridRebuildTimer)
-  }
   layoutGridResizeObserver?.disconnect()
   aggregateGridResizeObserver?.disconnect()
   quickEntryResizeObserver?.disconnect()
   aggregateObservedContent.clear()
-  destroyLayoutGrid()
 
   if (layoutModeObserver) {
     layoutModeObserver.disconnect()
@@ -1728,9 +1684,9 @@ function handleWorkspaceKeydown(event) {
       moveDesktopPaletteByKey(displayed, horizontal, direction)
       return
     }
-    const size = desktopPaletteSize(displayed, displayed, horizontal ? direction : 0, horizontal ? 0 : direction)
-    const resized = resizeCalendarPanelFromGesture(panel, displayed, size)
-    if (resized) updateDesktopPanelPlacement(resized)
+    applyDesktopPaletteLayout(resizeDesktopCalendarPanel(desktopCalendarPanels.value, id, {
+      w: displayed.w + (horizontal ? direction : 0), h: displayed.h + (horizontal ? 0 : direction),
+    }))
     return
   }
   if (event.key !== 'Backspace') {
@@ -1916,15 +1872,14 @@ function handlePersonalizationNavigation(event) {
 
 function updatePersonalizationPreference({ key, value }) {
   if (personalizationSaving.value) return
-  const previous = new Set(calendarLayoutPanels.value.map(item => item.id))
   applyCalendarViewPreferences(normalizeCalendarViewPreferences({ ...calendarViewPreferencePayload(), [key]: value }))
-  const revealed = calendarLayoutPanels.value.find(item => !previous.has(item.id))
-  if (revealed) updatePersonalizationPanel({ id: revealed.id, field: 'y', value: revealed.y })
 }
 
 function updatePersonalizationWidget({ index, field, value }) {
   if (personalizationSaving.value) return
   if (field === 'chartSize') updateAggregateWidgetSize(index, value)
+  else if (field === 'displaySize') updateAggregateWidgetLayout(index, { displaySize: value, cardWidth: 0 })
+  else if (['cardColumns', 'cardRows', 'cardWidth', 'cardHeight'].includes(field)) updateAggregateWidgetLayout(index, { [field]: value })
   else updateAggregateWidget(index, field, value)
 }
 
@@ -1933,7 +1888,7 @@ function updateInlinePersonalizationWidget(change) {
   else if (!(isMobileLayoutMode.value && change.field === 'cardColumns')) updatePersonalizationWidget(change)
 }
 
-function setMobileWidgetSettings(patch) {
+function setAggregateLayoutSettings(patch) {
   calendarPanelLayout.value = normalizeCalendarPanelLayout(calendarPanelLayout.value.map(panel => {
     if (panel.id !== 'aggregate') return panel
     const next = { ...panel }
@@ -1953,7 +1908,7 @@ function updateMobileWidgetRows(index, value) {
   rows[index] = requested === desktopRows ? 0 : requested
   const baseline = personalizationSnapshot.value?.baseline?.layout?.find(panel => panel.id === 'aggregate')
   const empty = rows.every(row => row === 0)
-  setMobileWidgetSettings({ mobileWidgetRows: empty ? (baseline?.mobileWidgetRows ? null : undefined) : rows })
+  setAggregateLayoutSettings({ mobileWidgetRows: empty ? (baseline?.mobileWidgetRows ? null : undefined) : rows })
   refreshCalendarMeasurements()
 }
 
@@ -1962,14 +1917,18 @@ function applyMobileWidgetOrder(indices) {
   if (next.every((value, index) => value === mobileWidgetOrder.value[index])) return
   const baseline = personalizationSnapshot.value?.baseline?.layout?.find(panel => panel.id === 'aggregate')
   const defaultOrder = next.every((value, index) => value === index)
-  setMobileWidgetSettings({ mobileWidgetOrder: defaultOrder ? (baseline?.mobileWidgetOrder ? null : undefined) : next })
+  setAggregateLayoutSettings({ mobileWidgetOrder: defaultOrder ? (baseline?.mobileWidgetOrder ? null : undefined) : next })
 }
 
-function remapMobileWidgetSettings(before, after) {
-  const settings = mobileWidgetSettings.value
-  if (!settings.mobileWidgetOrder && !settings.mobileWidgetRows) return
-  const remapped = remapMobileWidgets(before.map(widget => widget.id), after.map(widget => widget.id), settings.mobileWidgetOrder, settings.mobileWidgetRows)
-  if (remapped) setMobileWidgetSettings({ mobileWidgetOrder: remapped.order, mobileWidgetRows: remapped.rows })
+function applyDesktopWidgetPlacement(indices, before, after) {
+  if (!after.some((cell, position) => cell.x !== before[position].x || cell.y !== before[position].y)) return
+  rememberDesktopWidgetSlots(indices, after)
+}
+
+function rememberDesktopWidgetSlots(indices, cells) {
+  const positions = Array.from({ length: aggregateWidgetMaxCount }, (_, index) => desktopWidgetPositions.value[index] || null)
+  cells.forEach(({ x, y }, position) => { positions[indices[position]] = { x, y } })
+  setAggregateLayoutSettings({ desktopWidgetPositions: positions })
 }
 
 function selectPersonalizationWidget(index, event) {
@@ -1990,53 +1949,50 @@ function addPersonalizationWidget(duplicate = false) {
 
 function deletePersonalizationWidget() {
   if (!window.confirm('이 집계 위젯을 제거할까요? 거래 내역은 삭제되지 않습니다.')) return
+  if (desktopWidgetPositions.value[personalizationSelectedIndex.value]) {
+    const positions = [...desktopWidgetPositions.value]
+    positions[personalizationSelectedIndex.value] = null
+    setAggregateLayoutSettings({ desktopWidgetPositions: positions })
+  }
   updateAggregateWidget(personalizationSelectedIndex.value, 'kind', 'NONE')
 }
 
 function movePersonalizationWidget(direction) {
   if (personalizationSaving.value || personalizationLoading.value) return
-  const previous = personalizationSelectedIndex.value
+  const indices = visibleWidgetOrder.value
+  const from = indices.indexOf(personalizationSelectedIndex.value)
+  const to = from + direction
+  if (from < 0 || to < 0 || to >= indices.length) return
   if (isMobileLayoutMode.value) {
-    const indices = aggregateCards.value.map(card => card.index)
-    const from = indices.indexOf(previous)
-    const to = clamp(from + direction, 0, indices.length - 1)
-    if (from >= 0) applyMobileWidgetOrder(reorderItem(indices, from, to))
+    applyMobileWidgetOrder(reorderItem(indices, from, to))
     return
   }
-  moveAggregateWidget(previous, direction)
-  personalizationSelectedIndex.value = clamp(previous + direction, 0, aggregateWidgetMaxCount - 1)
+  const cells = indices.map(index => aggregateGridCells.value.get(index))
+  applyDesktopWidgetPlacement(indices, cells, moveWidgetGrid(cells, from, cells[to], to))
 }
 
 function updatePersonalizationPanel({ id, field, value }) {
-  const panel = calendarPanelLayout.value.find(item => item.id === id)
-  if (panel) updateDesktopPanelPlacement({ ...panel, [field]: value })
-}
-
-function updateDesktopPanelPlacement(panel) {
-  if (personalizationSaving.value || personalizationLoading.value) return
-  applyDesktopPaletteLayout(planDesktopPanelPlacement(panel, calendarLayoutPanels.value))
-}
-
-function planDesktopPanelPlacement(panel, display) {
-  const next = normalizeCalendarPanelLayout(calendarPanelLayout.value.map(item => item.id === panel.id ? panel : item))
-  const before = calendarPanelLayout.value.find(item => item.id === panel.id)
-  const after = next.find(item => item.id === panel.id)
-  if (!before || !after || ['x', 'y', 'w', 'h'].every(key => before[key] === after[key])) return null
-  const visible = new Set(display.map(item => item.id))
-  // A hidden palette can still be edited in settings. Its layout is not part of
-  // the visible packing, and keeps its own coordinates until it is shown again.
-  return visible.has(panel.id) ? projectDesktopCalendarPanels(next.filter(item => visible.has(item.id))) : [after]
-}
-
-function visibleDesktopPaletteSettings(display) {
-  const ids = new Set(display.map(panel => panel.id))
-  return calendarPanelLayout.value.filter(panel => ids.has(panel.id))
+  if (personalizationSaving.value || personalizationLoading.value || !['x', 'y', 'w', 'h'].includes(field) || !Number.isFinite(Number(value))) return
+  const display = desktopCalendarPanels.value
+  const before = display.find(item => item.id === id)
+  if (!before) {
+    calendarPanelLayout.value = normalizeCalendarPanelLayout(calendarPanelLayout.value.map(item => item.id === id ? { ...item, [field]: value } : item))
+    return
+  }
+  const target = { ...before, [field]: Math.round(Number(value)) }
+  if (field === 'w' || field === 'h') applyDesktopPaletteLayout(resizeDesktopCalendarPanel(display, id, target))
+  else applyDesktopPaletteLayout(moveDesktopCalendarPanel(display, id, { ...target, y: clamp(target.y, 0, 200) }))
 }
 
 function applyDesktopPaletteLayout(panels) {
   if (!panels || personalizationSaving.value || personalizationLoading.value) return
   const placements = new Map(panels.map(panel => [panel.id, panel]))
-  calendarPanelLayout.value = calendarPanelLayout.value.map(panel => placements.get(panel.id) || panel)
+  calendarPanelLayout.value = calendarPanelLayout.value.map(panel => {
+    const placement = placements.get(panel.id)
+    if (!placement) return panel
+    const { x, y, w, h, desktopSlotPinned } = placement
+    return { ...panel, x, y, w, h, ...(desktopSlotPinned ? { desktopSlotPinned } : {}) }
+  })
   refreshCalendarMeasurements()
 }
 
@@ -2052,7 +2008,7 @@ function moveDesktopPaletteByKey(panel, horizontal, direction) {
     if (!neighbour) return
     target.y = neighbour.y + (direction < 0 ? 0 : 1)
   }
-  applyDesktopPaletteLayout(moveDesktopCalendarPanel(visibleDesktopPaletteSettings(display), display, panel.id, target))
+  applyDesktopPaletteLayout(moveDesktopCalendarPanel(display, panel.id, target))
 }
 
 function updateMobilePaletteHeight(id, value) {
@@ -2092,17 +2048,22 @@ function hidePalette(id) {
 }
 
 function trackDirectPointer(event, handlers) {
-  if (!isLayoutEditMode.value || personalizationLoading.value || personalizationSaving.value || event.button > 0) return
-  stopDirectPointer?.()
+  if (!isLayoutEditMode.value || personalizationLoading.value || personalizationSaving.value || stopDirectPointer || event.button !== 0 || !event.isPrimary) return
   event.preventDefault()
   event.stopPropagation()
   const handle = event.currentTarget, pointerId = event.pointerId
   const start = { x: event.clientX, y: event.clientY }
   handle.setPointerCapture?.(pointerId)
-  handlers.start?.()
   let point = start, moved = false, scrollFrame = 0
+  const updateOnScroll = handlers.updateOnScroll || handlers.autoScroll
   const refresh = () => handlers.move(point.x - start.x, point.y - start.y, point)
   const scrolled = () => { if (moved) refresh() }
+  const wheel = next => {
+    if (!moved || next.ctrlKey || !next.cancelable || !next.deltaY) return
+    next.preventDefault()
+    const scale = next.deltaMode === 1 ? 16 : next.deltaMode === 2 ? window.innerHeight : 1
+    window.scrollBy({ top: next.deltaY * scale, behavior: 'instant' })
+  }
   const scroll = () => {
     if (handlers.autoScroll?.(point)) refresh()
     scrollFrame = window.requestAnimationFrame(scroll)
@@ -2120,126 +2081,144 @@ function trackDirectPointer(event, handlers) {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', end)
     window.removeEventListener('pointercancel', cancel)
+    window.removeEventListener('blur', blur)
     window.removeEventListener('keydown', key, true)
-    if (handlers.updateOnScroll) window.removeEventListener('scroll', scrolled, true)
+    handle.removeEventListener('lostpointercapture', cancel)
+    if (handlers.scrollPageOnWheel) window.removeEventListener('wheel', wheel, true)
+    if (updateOnScroll) window.removeEventListener('scroll', scrolled, true)
     window.cancelAnimationFrame(scrollFrame)
     if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId)
     stopDirectPointer = null
     if (cancelled || !moved) handlers.cancel?.()
-    else handlers.finish(point.x - start.x, point.y - start.y, point)
+    else handlers.finish()
     directGesture.value = null
+    refreshCalendarMeasurements()
   }
   const end = next => {
     if (next.pointerId !== pointerId) return
-    if (moved && handlers.updateOnScroll) {
+    if (moved) {
       point = { x: next.clientX, y: next.clientY }
       refresh() // Include scrolling that finished between the last preview and release.
     }
     cleanup(false)
   }
   const cancel = next => { if (!next || next.pointerId === pointerId) cleanup(true) }
+  const blur = () => cancel()
   const key = next => { if (next.key === 'Escape') { next.preventDefault(); next.stopPropagation(); cancel() } }
   stopDirectPointer = cancel
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', end)
   window.addEventListener('pointercancel', cancel)
+  window.addEventListener('blur', blur)
   window.addEventListener('keydown', key, true)
-  if (handlers.updateOnScroll) window.addEventListener('scroll', scrolled, { capture: true, passive: true })
+  handle.addEventListener('lostpointercapture', cancel)
+  if (handlers.scrollPageOnWheel) window.addEventListener('wheel', wheel, { capture: true, passive: false })
+  if (updateOnScroll) window.addEventListener('scroll', scrolled, { capture: true, passive: true })
+}
+
+function widgetResizeOptions(card) {
+  return { mobile: isMobileLayoutMode.value, chart: Boolean(card.chart), minRows: isMobileLayoutMode.value ? (aggregateContentMinRows.value[card.index] || 1) : 1 }
+}
+
+function applyWidgetResize(card, patch) {
+  if (isMobileLayoutMode.value) {
+    if (patch.cardRows) updateMobileWidgetRows(card.index, patch.cardRows)
+  } else if (Object.keys(patch).length) updateAggregateWidgetLayout(card.index, patch)
 }
 
 function resizeWidget(event, card) {
-  const element = event.currentTarget.closest('.household-aggregate-card'), rect = element.getBoundingClientRect()
-  const available = element.parentElement.clientWidth
-  const initial = resolvedWidgetGrid(card.config, aggregateGridWidth.value, layoutCellHeight.value)
-  const rowHeight = aggregateCellHeight.value
-  // A mobile full-width frame cannot infer a legacy desktop column count.
-  if (isMobileLayoutMode.value) {
-    initial.cardColumns = widgetGridSize(card.config).cardColumns
-    initial.cardRows = mobileWidgetRows.value[card.index] || initial.cardRows
-  }
-  const sizeFor = (dx, dy) => {
-    const snapped = resizedWidgetGrid(rect, dx, dy, available, rowHeight, Boolean(card.chart))
-    const minimumRows = aggregateContentMinRows.value[card.index] || 1
-    const rows = snapped.cardRows <= minimumRows && initial.cardRows < minimumRows
-      ? initial.cardRows : Math.max(snapped.cardRows, minimumRows)
-    return { cardColumns: !isMobileLayoutMode.value && Math.abs(dx) > 4 ? snapped.cardColumns : initial.cardColumns, cardRows: Math.abs(dy) > 4 ? rows : initial.cardRows }
-  }
+  const grid = aggregateGridRef.value
+  const origin = grid.getBoundingClientRect(), before = aggregateGridCells.value.get(card.index)
+  const columnWidth = (origin.width + WIDGET_GRID_GAP) / WIDGET_GRID_COLUMNS, rowHeight = aggregateCellHeight.value
+  const options = widgetResizeOptions(card)
+  const cells = baseAggregateGridCells.value
+  const occupied = [...cells].filter(([index]) => index !== card.index).map(([, cell]) => cell)
+  let size = {}
   inlineEditor.value = null
   trackDirectPointer(event, {
+    updateOnScroll: true,
     move(dx, dy, point) {
-      const size = sizeFor(dx, dy)
-      // Vue owns the preview styles too. Imperative style mutations were reset
-      // by this gesture's next render, leaving only pointerup visibly effective.
-      directGesture.value = { type: 'widget-resize', index: card.index, size, x: point.x, y: point.y, label: `${isMobileLayoutMode.value ? '화면 너비' : `${size.cardColumns}열`} × ${size.cardRows}행` }
+      const bounds = grid.getBoundingClientRect()
+      const columns = Math.round((dx + origin.left - bounds.left) / columnWidth)
+      const rows = Math.round((dy + origin.top - bounds.top) / rowHeight)
+      size = resizeWidgetGridFromCells(before, columns, rows, options)
+      const cell = options.mobile ? { ...before, h: size.cardRows ?? before.h } : fitWidgetResize(card.config, size, before, occupied).cell
+      const label = `${options.mobile ? '화면 너비' : `${cell.w}열`} × ${cell.h}행`
+      const preview = options.mobile ? undefined : new Map(cells).set(card.index, cell)
+      directGesture.value = { type: 'widget-resize', index: card.index, size, cells: preview, x: point.x, y: point.y, label }
     },
-    finish(dx, dy) {
-      const size = sizeFor(dx, dy)
-      if (size.cardColumns !== initial.cardColumns || size.cardRows !== initial.cardRows) {
-        if (isMobileLayoutMode.value) updateMobileWidgetRows(card.index, size.cardRows)
-        else updateAggregateWidgetLayout(card.index, size)
-      }
-    },
+    finish() { applyWidgetResize(card, size) },
   })
 }
 
 function resizeWidgetByKey(event, card) {
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
   event.preventDefault()
-  const element = event.currentTarget.closest('.household-aggregate-card'), rect = element.getBoundingClientRect()
   const horizontal = ['ArrowLeft', 'ArrowRight'].includes(event.key)
-  if (horizontal && isMobileLayoutMode.value) return
-  const size = widgetGridSize(card.config), inferred = resizedWidgetGrid(rect, 0, 0, element.parentElement.clientWidth, aggregateCellHeight.value, Boolean(card.chart))
-  const field = horizontal ? 'cardColumns' : 'cardRows', direction = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1
-  const visible = aggregateGridFrames.value.get(card.index)
-  const current = (!horizontal && isMobileLayoutMode.value ? mobileWidgetRows.value[card.index] : 0) || size[field] || inferred[field]
-  if (!horizontal && direction < 0 && visible.cardRows <= (aggregateContentMinRows.value[card.index] || 1)) return
-  const base = horizontal ? current : Math.max(current, visible.cardRows)
-  if (isMobileLayoutMode.value) updateMobileWidgetRows(card.index, base + direction)
-  else updateAggregateWidgetLayout(card.index, widgetGridSize({ ...card.config, [field]: Math.max(horizontal && card.chart ? 2 : 1, base + direction) }))
+  const direction = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1
+  const visible = aggregateGridCells.value.get(card.index)
+  applyWidgetResize(card, resizeWidgetGridFromCells(visible, horizontal ? direction : 0, horizontal ? 0 : direction, widgetResizeOptions(card)))
 }
 
 function moveWidgetDirect(event, card) {
-  const grid = event.currentTarget.closest('.household-aggregate-grid')
-  let target = card.index
+  const grid = aggregateGridRef.value, origin = grid.getBoundingClientRect()
+  const columnWidth = (origin.width + WIDGET_GRID_GAP) / WIDGET_GRID_COLUMNS, rowHeight = aggregateCellHeight.value
+  const indices = visibleWidgetOrder.value
+  const cells = indices.map(index => aggregateGridCells.value.get(index))
+  const from = indices.indexOf(card.index), source = cells[from]
+  let preview = cells, previewCells = aggregateGridCells.value, lastTarget = null, mobileOrder = indices
   inlineEditor.value = null
   trackDirectPointer(event, {
     autoScroll: point => scrollDuringDirectMove(grid.closest('.household-aggregate-panel'), point),
-    move(_dx, _dy, point) {
-      const candidates = [...grid.querySelectorAll('.household-aggregate-card')]
-      target = candidates.sort((a, b) => {
-        const distance = element => { const r = element.getBoundingClientRect(); return Math.hypot(r.x + r.width / 2 - point.x, r.y + r.height / 2 - point.y) }
-        return distance(a) - distance(b)
-      })[0]?.dataset.aggregateIndex ?? card.index
-      directGesture.value = { type: 'widget-move', index: card.index, targetIndex: Number(target), x: point.x, y: point.y, label: card.config.title || card.title }
+    move(dx, dy, point) {
+      const bounds = grid.getBoundingClientRect()
+      const target = {
+        x: clamp(source.x + Math.round((dx + origin.left - bounds.left) / columnWidth), 0, WIDGET_GRID_COLUMNS - source.w),
+        y: clamp(source.y + Math.round((dy + origin.top - bounds.top) / rowHeight), 0, occupiedLayoutRows(cells)),
+      }
+      if (!lastTarget || lastTarget.x !== target.x || lastTarget.y !== target.y) {
+        lastTarget = target
+        if (isMobileLayoutMode.value) {
+          const to = cells.findLastIndex(cell => cell.y <= target.y)
+          mobileOrder = reorderItem(indices, from, to)
+          let y = 0
+          const placement = new Map(mobileOrder.map(index => {
+            const cell = cells[indices.indexOf(index)]
+            const placed = { ...cell, y }
+            y += cell.h
+            return [index, placed]
+          }))
+          preview = indices.map(index => placement.get(index))
+        } else preview = moveWidgetGrid(cells, from, target)
+        previewCells = new Map(indices.map((index, i) => [index, preview[i]]))
+      }
+      directGesture.value = { type: 'widget-move', index: card.index, cells: previewCells, x: point.x, y: point.y, label: card.config.title || card.title }
     },
     finish() {
-      if (isMobileLayoutMode.value) {
-        const indices = aggregateCards.value.map(item => item.index)
-        applyMobileWidgetOrder(reorderItem(indices, indices.indexOf(card.index), indices.indexOf(Number(target))))
-        personalizationSelectedIndex.value = card.index
-      } else {
-        const previous = aggregateWidgetDraftConfigs.value
-        const next = normalizeAggregateConfigs(reorderItem(previous, card.index, Number(target)).map((item, index) => ({ ...item, layoutOrder: index + 1 })))
-        remapMobileWidgetSettings(previous, next)
-        aggregateWidgetDraftConfigs.value = next
-        personalizationSelectedIndex.value = Number(target)
-      }
+      if (isMobileLayoutMode.value) applyMobileWidgetOrder(mobileOrder)
+      else applyDesktopWidgetPlacement(indices, cells, preview)
     },
   })
 }
 
+function handleWidgetPointer(event, card) {
+  // Allow dragging from the card background with a mouse. On touch, the grip
+  // is the drag target so the rest of the card remains available for scrolling.
+  if (isLayoutEditMode.value && event.pointerType === 'mouse' && !event.target.closest('button, a, input, [contenteditable], [data-no-drag]')) moveWidgetDirect(event, card)
+}
+
 function resizeMobilePalette(event, panel) {
-  const element = event.currentTarget.closest('[data-calendar-panel-id]')
-  const original = element.style.getPropertyValue('height')
+  const grid = resolveElementRef(layoutGridRef.value), origin = grid.getBoundingClientRect()
+  const min = Math.max(panel.minH, calendarPanelContentRows(panel.id))
   let height = panel.h
   trackDirectPointer(event, {
+    updateOnScroll: true,
     move(_dx, dy) {
-      height = clamp(panel.h + Math.round(dy / layoutCellHeight.value), panel.minH, panel.maxH)
-      element.style.setProperty('height', `${height * layoutCellHeight.value}px`, 'important')
-      directGesture.value = { type: 'palette-resize', label: `${paletteNames[panel.id]} · ${height}칸` }
+      const rows = Math.round((dy + origin.top - grid.getBoundingClientRect().top) / layoutCellHeight.value)
+      if (panel.h <= panel.maxH) height = clamp(panel.h + rows, min, panel.maxH)
+      directGesture.value = { type: 'mobile-palette-resize', panelId: panel.id, height, label: `${paletteNames[panel.id]} · ${height}칸` }
     },
-    finish() { element.style.removeProperty('height'); updateMobilePaletteHeight(panel.id, height) },
-    cancel() { if (original) element.style.setProperty('height', original); else element.style.removeProperty('height') },
+    finish() { if (height !== panel.h) updateMobilePaletteHeight(panel.id, height) },
   })
 }
 
@@ -2311,7 +2290,7 @@ function editPersonalizationLayout() {
 function resetPersonalization(scope) {
   const label = { layout: '위젯 배치만', preferences: '달력·입력 기본값만', widgets: '집계 위젯 구성만' }[scope]
   if (!label || !window.confirm(`${label} 기본값으로 복원할까요? 거래 데이터는 변경되지 않으며 저장 전까지 취소할 수 있습니다.`)) return
-  if (scope === 'layout') calendarPanelLayout.value = createDefaultCalendarPanelLayout().map(panel => ({ ...panel, mobileOrder: null, mobileHeight: null, ...(panel.id === 'aggregate' ? { mobileWidgetOrder: null, mobileWidgetRows: null } : {}) }))
+  if (scope === 'layout') calendarPanelLayout.value = createDefaultCalendarPanelLayout().map(panel => ({ ...panel, desktopSlotPinned: null, mobileOrder: null, mobileHeight: null, ...(panel.id === 'aggregate' ? { mobileWidgetOrder: null, mobileWidgetRows: null, desktopWidgetPositions: null } : {}) }))
   if (scope === 'preferences') applyCalendarViewPreferences(defaultCalendarViewPreferences())
   if (scope === 'widgets') aggregateWidgetDraftConfigs.value = createDefaultAggregateConfigs()
   refreshCalendarMeasurements()
@@ -2566,8 +2545,10 @@ function normalizeCalendarPanelLayout(layouts) {
     }
     if (Object.hasOwn(raw, 'mobileOrder')) result.mobileOrder = Number.isInteger(raw.mobileOrder) && raw.mobileOrder >= 0 && raw.mobileOrder <= 200 ? raw.mobileOrder : null
     if (Object.hasOwn(raw, 'mobileHeight')) result.mobileHeight = Number.isInteger(raw.mobileHeight) && raw.mobileHeight >= definition.minH && raw.mobileHeight <= definition.maxH ? raw.mobileHeight : null
+    if (Object.hasOwn(raw, 'desktopSlotPinned')) result.desktopSlotPinned = raw.desktopSlotPinned === true ? true : null
     if (definition.id === 'aggregate' && Object.hasOwn(raw, 'mobileWidgetOrder')) result.mobileWidgetOrder = normalizeMobileWidgetOrder(raw.mobileWidgetOrder)
     if (definition.id === 'aggregate' && Object.hasOwn(raw, 'mobileWidgetRows')) result.mobileWidgetRows = normalizeMobileWidgetRows(raw.mobileWidgetRows)
+    if (definition.id === 'aggregate' && Object.hasOwn(raw, 'desktopWidgetPositions')) result.desktopWidgetPositions = normalizeDesktopWidgetPositions(raw.desktopWidgetPositions)
     return result
   })
 
@@ -2653,117 +2634,64 @@ async function hydrateRemoteCalendarPanelLayout(sequence) {
 
 
 
-function calendarPanelAttrs(panel) {
-  return {
-    x: panel.x,
-    y: panel.y,
-    w: panel.w,
-    h: panel.h,
-    minW: panel.minW,
-    minH: panel.id === CALENDAR_QUERY_ITEM_ID ? Math.max(panel.minH, calendarQueryLayoutRows.value) : panel.minH,
-    maxW: panel.maxW,
-    maxH: panel.id === 'aggregate' ? Math.max(panel.maxH, panel.h) : panel.maxH,
-  }
-}
-
 function updateCalendarQueryRows() {
-  if (layoutGridGesture) return
+  if (!isMobileLayoutMode.value || stopDirectPointer) return
   const controlsHeight = resolveElementRef(calendarQueryControlsRef.value)?.getBoundingClientRect().height || 44
   calendarQueryLayoutRows.value = Math.max(1, Math.ceil((controlsHeight + 32) / layoutCellHeight.value))
 }
 
-function readGridPanelFrame(element) {
-  const node = element?.gridstackNode
-  return node ? { x: node.x, y: node.y, w: node.w, h: node.h } : null
-}
-
-function renderDesktopPalettePreview(grid, display) {
-  // The dashboard decides placement. GridStack only renders those snapped,
-  // non-overlapping slots; its collision solver is not a second layout policy.
-  const previousRows = calendarLayoutGuideRowCount.value
-  desktopPreviewGuideRows.value = Math.max(desktopPreviewGuideRows.value, guideRowsFor(display))
-  if (calendarLayoutGuideRowCount.value !== previousRows) grid.updateOptions({ minRow: calendarLayoutGuideRowCount.value })
-  grid.load(display.map(({ id, x, y, w, h }) => ({ id, x, y, w, h })), false)
-}
-
 function moveDesktopPalette(event, panel) {
-  if (!isCalendarGridStackActive.value) return
-  const grid = layoutGrid
+  if (!isDesktopLayoutEditing.value) return
+  const grid = resolveElementRef(layoutGridRef.value)
   if (!grid) return
   const display = calendarLayoutPanels.value
-  const panels = visibleDesktopPaletteSettings(display)
-  const origin = grid.el.getBoundingClientRect()
-  const columnWidth = grid.cellWidth(), rowHeight = layoutCellHeight.value
-  let plan = null, lastTarget = null
+  const origin = grid.getBoundingClientRect()
+  const columnWidth = origin.width / CALENDAR_LAYOUT_GRID_COLUMNS, rowHeight = layoutCellHeight.value
+  const bottom = occupiedLayoutRows(display)
+  let plan = null, lastTarget = null, preview = display
   inlineEditor.value = null
 
   trackDirectPointer(event, {
-    start() { layoutGridGesture = true },
-    updateOnScroll: true,
+    // A wheel gesture while carrying an outer palette scrolls the board, even
+    // if the pointer crosses a fixed-height palette with its own scrollbar.
+    scrollPageOnWheel: true,
     autoScroll: point => scrollDuringDirectMove(null, point),
     move(dx, dy, point) {
-      if (grid !== layoutGrid) return
-      const bounds = grid.el.getBoundingClientRect()
+      const bounds = grid.getBoundingClientRect()
       const target = {
         x: clamp(panel.x + Math.round((dx + origin.left - bounds.left) / columnWidth), 0, CALENDAR_LAYOUT_GRID_COLUMNS - panel.w),
-        y: Math.max(0, panel.y + Math.round((dy + origin.top - bounds.top) / rowHeight)),
+        y: clamp(panel.y + Math.round((dy + origin.top - bounds.top) / rowHeight), 0, bottom),
       }
-      directGesture.value = { type: 'desktop-palette-move', panelId: panel.id, x: point.x, y: point.y, label: paletteNames[panel.id] }
-      if (lastTarget && target.x === lastTarget.x && target.y === lastTarget.y) return
-      lastTarget = target
-      plan = moveDesktopCalendarPanel(panels, display, panel.id, target)
-      const preview = plan ? projectDesktopCalendarPanels(plan, display) : display
-      renderDesktopPalettePreview(grid, preview)
+      if (!lastTarget || target.x !== lastTarget.x || target.y !== lastTarget.y) {
+        lastTarget = target
+        plan = moveDesktopCalendarPanel(display, panel.id, target)
+        preview = plan || display
+      }
+      directGesture.value = { type: 'desktop-palette-move', panels: preview, panelId: panel.id, x: point.x, y: point.y, label: paletteNames[panel.id] }
     },
-    finish() { finishLayoutGridGesture(grid, plan) },
-    cancel() { finishLayoutGridGesture(grid, null) },
+    finish() { applyDesktopPaletteLayout(plan) },
   })
 }
 
-function finishLayoutGridGesture(grid, plan) {
-  layoutGridGesture = false
-  desktopPreviewGuideRows.value = 0
-  if (grid !== layoutGrid) return
-  applyDesktopPaletteLayout(plan)
-  queueLayoutGridRebuild()
-}
-
-function desktopPaletteSize(panel, before, columns, rows) {
-  const { minW, maxW, minH, maxH } = calendarPanelAttrs(panel)
-  return {
-    w: clamp(before.w + columns, minW, Math.min(maxW, CALENDAR_LAYOUT_GRID_COLUMNS - before.x)),
-    h: clamp(before.h + rows, Math.max(minH, calendarPanelContentRows(panel.id)), Math.max(maxH, before.h)),
-  }
-}
-
-function resizeDesktopPalette(event, panel) {
-  const element = event.currentTarget.closest('[data-calendar-panel-id]')
-  const grid = layoutGrid, before = readGridPanelFrame(element)
-  const saved = calendarPanelLayout.value.find(item => item.id === panel.id)
-  if (!grid || !before || !saved) return
+function resizeDesktopPalette(event, before) {
+  const grid = resolveElementRef(layoutGridRef.value)
+  if (!grid) return
   const display = calendarLayoutPanels.value
-  const contentRows = calendarPanelContentRows(panel.id)
-  const columnWidth = grid.cellWidth(), rowHeight = layoutCellHeight.value
+  const origin = grid.getBoundingClientRect()
+  const columnWidth = origin.width / CALENDAR_LAYOUT_GRID_COLUMNS, rowHeight = layoutCellHeight.value
   let plan = null, lastSize = before
-  // Resize on each axis independently and compact neighbouring palettes in the
-  // preview too. A narrower form's content can be measured after the gesture.
   trackDirectPointer(event, {
-    start() { layoutGridGesture = true },
+    updateOnScroll: true,
     move(dx, dy) {
-      if (layoutGrid !== grid) return
-      const size = desktopPaletteSize(panel, before, Math.round(dx / columnWidth), Math.round(dy / rowHeight))
+      const bounds = grid.getBoundingClientRect()
+      const size = { w: before.w + Math.round((dx + origin.left - bounds.left) / columnWidth), h: before.h + Math.round((dy + origin.top - bounds.top) / rowHeight) }
       if (size.w === lastSize.w && size.h === lastSize.h) return
       lastSize = size
-      const update = resizeCalendarPanelFromGesture(saved, before, size)
-      plan = update ? planDesktopPanelPlacement(update, display) : null
-      const resized = plan?.find(item => item.id === panel.id)
-      const fitted = resized && display.map(item => item.id === panel.id
-        ? { ...item, h: Math.max(resized.h, contentRows) }
-        : item)
-      renderDesktopPalettePreview(grid, plan ? projectDesktopCalendarPanels(plan, fitted) : display)
+      plan = resizeDesktopCalendarPanel(display, before.id, size)
+      const fitted = plan?.find(item => item.id === before.id) || before
+      directGesture.value = { type: 'desktop-palette-resize', panelId: before.id, panels: plan || display, label: `${paletteNames[before.id]} · ${fitted.w}열 × ${fitted.h}행` }
     },
-    finish() { finishLayoutGridGesture(grid, plan) },
-    cancel() { finishLayoutGridGesture(grid, null) },
+    finish() { applyDesktopPaletteLayout(plan) },
   })
 }
 
@@ -2783,13 +2711,7 @@ function syncMobileLayoutMode() {
 
   stopDirectPointer?.()
   isMobileLayoutMode.value = nextIsMobile
-  if (nextIsMobile) {
-    destroyLayoutGrid()
-    refreshCalendarMeasurements()
-    return
-  }
-
-  queueLayoutGridRebuild()
+  refreshCalendarMeasurements()
 }
 
 function calendarPanelLayoutItemStyle(panel) {
@@ -2798,10 +2720,6 @@ function calendarPanelLayoutItemStyle(panel) {
       '--mobile-calendar-panel-order': String(mobilePanelOrder.value.get(panel.id) ?? 0),
       '--calendar-panel-rows': String(panel.h),
     }
-  }
-
-  if (isCalendarGridStackActive.value) {
-    return null
   }
 
   const columnStart = (Number(panel.x ?? 0) || 0) + 1
@@ -2815,78 +2733,6 @@ function calendarPanelLayoutItemStyle(panel) {
     gridColumn: columnStart + ' / span ' + columnSpan,
     gridRow: rowStart + ' / span ' + rowSpan,
   }
-}
-
-function destroyLayoutGrid() {
-  desktopPreviewGuideRows.value = 0
-  if (!layoutGrid) {
-    return
-  }
-
-  layoutGrid.destroy(false)
-  layoutGrid = null
-  layoutGridGesture = false
-}
-
-function initLayoutGrid() {
-  if (!isCalendarGridStackActive.value) {
-    destroyLayoutGrid()
-    return
-  }
-  if (layoutGridGesture) return
-
-  const layoutGridElement = resolveElementRef(layoutGridRef.value)
-  if (!layoutGridElement) {
-    return
-  }
-
-  destroyLayoutGrid()
-  // GridStack mutates/removes its DOM attributes. Restore the canonical projection
-  // before reinitializing after a breakpoint or a presentation-row height change.
-  for (const panel of calendarLayoutPanels.value) {
-    const element = layoutGridElement.querySelector(`[data-calendar-panel-id="${panel.id}"]`)
-    if (!element) continue
-    for (const [key, value] of Object.entries(calendarPanelAttrs(panel))) element.setAttribute(`gs-${key.replace(/[A-Z]/g, match => `-${match.toLowerCase()}`)}`, String(value))
-  }
-  layoutGrid = GridStack.init({
-    column: CALENDAR_LAYOUT_GRID_COLUMNS,
-    margin: CALENDAR_LAYOUT_GRID_MARGIN,
-    cellHeight: layoutCellHeight.value,
-    minRow: calendarLayoutGuideRowCount.value,
-    disableDrag: true,
-    disableResize: true,
-    float: true,
-    // A snapped preview should stay under the pointer and not be saved while
-    // its DOM bounds are still interpolating toward the target cells.
-    animate: false,
-  }, layoutGridElement)
-  updateCalendarQueryRows()
-}
-
-function queueLayoutGridRebuild() {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  if (!isCalendarGridStackActive.value) {
-    destroyLayoutGrid()
-    refreshCalendarMeasurements()
-    return
-  }
-
-  if (layoutGridGesture) return
-
-  if (layoutGridRebuildTimer) {
-    window.clearTimeout(layoutGridRebuildTimer)
-  }
-
-  layoutGridRebuildTimer = window.setTimeout(async () => {
-    await nextTick()
-    layoutGridRebuildTimer = 0
-    if (layoutGridGesture) return
-    initLayoutGrid()
-    refreshCalendarMeasurements()
-  }, 0)
 }
 
 async function toggleLayoutEditMode() {
@@ -2911,9 +2757,9 @@ function setQuickEntryContentElement(element) {
 }
 
 function updateQuickEntryRequiredRows() {
-  // Rebuilding GridStack while its resize handle is active would interrupt the
-  // gesture. Recalculate after resizestop with the final content width instead.
-  if (layoutGridGesture) return
+  // Freeze content minimums under the pointer. Re-measure against the final
+  // width after releasing or cancelling the gesture.
+  if (!isMobileLayoutMode.value || stopDirectPointer) return
   const content = quickEntryContentRef.value
   const panel = content?.closest('.household-entry-panel')
   if (!panel || !content.getBoundingClientRect().width || !layoutCellHeight.value) return
@@ -2924,14 +2770,8 @@ function updateQuickEntryRequiredRows() {
   quickEntryRequiredRows.value = Math.max(1, needed)
 }
 
-function updateAggregateGridWidth() {
-  const width = resolveElementRef(aggregateGridRef.value)?.clientWidth
-  if (width > 0) aggregateGridWidth.value = width
-}
-
 function updateAggregateGridMeasurements() {
-  if (layoutGridGesture) return
-  updateAggregateGridWidth()
+  if (stopDirectPointer) return
   const grid = resolveElementRef(aggregateGridRef.value)
   const panel = grid?.closest('.household-aggregate-panel')
   if (!panel) return
@@ -2939,6 +2779,7 @@ function updateAggregateGridMeasurements() {
   const chrome = grid.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
     + (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0)
   if (chrome > 0 && Number.isFinite(chrome)) aggregatePanelChrome.value = chrome
+  if (!isMobileLayoutMode.value) return
 
   const minimumRows = {}, observedContent = new Set()
   for (const card of grid.querySelectorAll('.calendar-widget')) {
@@ -3194,11 +3035,10 @@ function parseAggregateWidgetSize(value, fallbackConfig = {}) {
 }
 function getAggregateCardGridStyle(card) {
   const config = card?.config ?? {}
-  const frame = aggregateGridFrames.value.get(card.index)
   const cell = aggregateGridCells.value.get(card.index)
   const order = normalizeAggregateLayoutOrder(config.layoutOrder, (card?.index ?? 0) + 1)
   return {
-    ...widgetGridStyle(frame, aggregateCellHeight.value),
+    ...widgetGridStyle({ cardRows: cell.h, cardColumns: cell.w }, aggregateCellHeight.value),
     '--aggregate-card-grid-column': `${cell.x + 1} / span ${cell.w}`,
     '--aggregate-card-grid-row': `${cell.y + 1} / span ${cell.h}`,
     '--aggregate-card-col-span': String(cell.w),
@@ -3476,6 +3316,16 @@ function updateAggregateWidgetSize(index, value) {
 
 function updateAggregateWidgetLayout(index, patch) {
   if (personalizationSaving.value || personalizationLoading.value) return
+  if (!isMobileLayoutMode.value) {
+    const cells = baseAggregateGridCells.value, before = cells.get(index)
+    if (before) {
+      const neighbours = [...cells].filter(([slot]) => slot !== index).map(([, cell]) => cell)
+      const fitted = fitWidgetResize(aggregateWidgetDraftConfigs.value[index], patch, before, neighbours)
+      patch = fitted.patch
+      if (fitted.cell.w !== before.w || fitted.cell.h !== before.h) rememberDesktopWidgetSlots([...cells.keys()], [...cells.values()])
+    }
+  }
+  if (!Object.keys(patch).length) return
   aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(
     aggregateWidgetDraftConfigs.value.map((config, configIndex) => (
       configIndex === index ? { ...config, ...patch } : config
@@ -3483,26 +3333,6 @@ function updateAggregateWidgetLayout(index, patch) {
   )
 }
 
-function moveAggregateWidget(index, direction) {
-  const configs = normalizeAggregateConfigs(aggregateWidgetDraftConfigs.value).slice(0, aggregateWidgetMaxCount)
-  const nextIndex = index + direction
-  if (index < 0 || nextIndex < 0 || index >= configs.length || nextIndex >= configs.length) return
-
-  const nextConfigs = configs.slice()
-  const currentConfig = nextConfigs[index]
-  nextConfigs[index] = nextConfigs[nextIndex]
-  nextConfigs[nextIndex] = currentConfig
-  const reordered = normalizeAggregateConfigs(
-    nextConfigs.map((config, configIndex) => ({
-      ...config,
-      layoutX: Math.min(configIndex + 1, getAggregateMaxColumnForWidth(config.layoutW)),
-      layoutY: 1,
-      layoutOrder: configIndex + 1,
-    })),
-  )
-  remapMobileWidgetSettings(configs, reordered)
-  aggregateWidgetDraftConfigs.value = reordered
-}
 function syncAggregateWidgetDraft() {
   aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(props.aggregateWidgetConfigs)
 }
@@ -4569,7 +4399,7 @@ defineExpose({
       :loading="personalizationLoading" :dirty="personalizationDirty" :error="personalizationError"
       :notice="personalizationNotice"
       :conflict="personalizationConflict" :can-save="Boolean(personalizationRevision)" :mobile="isMobileLayoutMode"
-      :preferences="personalizationPreferences" :widgets="isMobileLayoutMode ? aggregateWidgetDraftConfigs.map((widget, index) => ({ ...widget, cardRows: mobileWidgetRows[index] })) : aggregateWidgetDraftConfigs" :cards="personalizationCards" :mobile-widget-order="aggregateCards.map(card => card.index)"
+      :preferences="personalizationPreferences" :widgets="isMobileLayoutMode ? aggregateWidgetDraftConfigs.map((widget, index) => ({ ...widget, cardRows: mobileWidgetRows[index] })) : aggregateWidgetDraftConfigs" :cards="personalizationCards" :widget-order="visibleWidgetOrder"
       :selected-index="personalizationSelectedIndex" :panels="calendarPanelDefinitions.filter(item => item.id !== 'sheet' || transactionSheetViewMode === 'inline').map(item => ({ ...item, ...calendarPanelLayout.find(panel => panel.id === item.id) }))" :payment-methods="paymentMethods"
       @section="personalizationSection = $event" @close="cancelPersonalization" @save="savePersonalization"
       @reload="reloadPersonalization" @preference="updatePersonalizationPreference" @widget="updateInlinePersonalizationWidget"
@@ -4581,7 +4411,7 @@ defineExpose({
       :panel="{ ...calendarPanelDefinitions.find(item => item.id === inlineEditor?.panelId), ...calendarPanelLayout.find(item => item.id === inlineEditor?.panelId), ...(isMobileLayoutMode ? { h: calendarLayoutPanels.find(item => item.id === inlineEditor?.panelId)?.h } : {}) }"
       :preferences="personalizationPreferences" :payment-methods="paymentMethods" :busy="personalizationSaving || personalizationLoading"
       :can-duplicate="aggregateWidgetDraftConfigs.some(item => item.kind === 'NONE')"
-      :mobile="isMobileLayoutMode" :mobile-widget-order="aggregateCards.map(card => card.index)"
+      :mobile="isMobileLayoutMode" :widget-order="visibleWidgetOrder"
       @close="inlineEditor = null" @widget="updateInlinePersonalizationWidget" @preference="updatePersonalizationPreference" @panel="updateInlinePersonalizationPanel" @hide="hidePalette"
       @duplicate="addPersonalizationWidget(true); inlineEditor = null" @delete="deletePersonalizationWidget(); inlineEditor = null"
       @move="movePersonalizationWidget($event); inlineEditor = null" />
@@ -4605,7 +4435,7 @@ defineExpose({
     </nav>
 
     <section v-if="isAggregateEditMode" id="household-calendar-layout-editor" class="calendar-draft-toolbar" aria-label="개인 설정 편집" aria-live="polite">
-      <div><strong>대시보드 편집 중</strong><span>{{ personalizationDirty ? '저장하지 않은 변경사항' : '변경사항 없음' }} · 윗부분을 잡아 이동 · 모서리로 크기 조절 · 카드 옆에서 내용 편집</span><span v-if="directGesture?.label" role="status">{{ directGesture.label }}</span></div>
+      <div><strong>대시보드 편집 중</strong><span>{{ personalizationDirty ? '저장하지 않은 변경사항' : '변경사항 없음' }} · 윗부분을 잡아 이동 · 모서리로 크기 조절 · 카드 옆에서 내용 편집</span><span v-if="directGesture?.label" class="sr-only" role="status">{{ directGesture.label }}</span></div>
       <div><button v-if="!isAggregatePanelEnabled" type="button" class="button button--secondary" @click="updatePersonalizationPreference({ key: 'aggregatePanelEnabled', value: true })">집계 팔레트 추가</button><button v-if="!isQuickEntryPanelEnabled" type="button" class="button button--secondary" @click="updatePersonalizationPreference({ key: 'quickEntryPanelEnabled', value: true })">입력 팔레트 추가</button><button v-for="card in personalizationCards.filter(item => item.config.hidden && item.config.kind !== 'NONE')" :key="card.id" type="button" class="button button--secondary" @click="updatePersonalizationWidget({ index: card.index, field: 'hidden', value: false })">{{ card.config.title || card.title }} 다시 표시</button><button type="button" class="button button--ghost" @click="openPersonalization('dashboard')">전체 설정</button><button type="button" class="button button--secondary" :disabled="personalizationSaving" @click="cancelPersonalization">취소</button><button type="button" class="button button--primary" :disabled="!personalizationDirty || personalizationLoading || personalizationSaving || !personalizationRevision" @click="savePersonalization">{{ personalizationSaving ? '저장 중…' : '변경사항 저장' }}</button></div>
     </section>
 
@@ -4636,23 +4466,21 @@ defineExpose({
         ref="layoutGridRef"
         class="calendar-dashboard-grid"
         :class="{
-          'grid-stack': isCalendarGridStackActive,
-          'household-calendar-layout-grid--editing': isLayoutEditMode && !isMobileLayoutMode,
-          'calendar-dashboard-grid--static': !isCalendarGridStackActive && !isMobileLayoutMode,
+          'household-calendar-layout-grid--editing': isDesktopLayoutEditing,
           'household-calendar-layout-grid--mobile-flow': isMobileLayoutMode,
         }"
       >
-        <div v-if="isCalendarGridStackActive" class="household-calendar-layout-guide" aria-hidden="true">
+        <div v-if="isDesktopLayoutEditing" class="household-calendar-layout-guide" aria-hidden="true">
           <span v-for="index in calendarLayoutGuideCellCount" :key="index"></span>
         </div>
-        <div class="calendar-query-item household-calendar-layout-item--calendar-query" :class="isCalendarGridStackActive ? 'grid-stack-item' : 'calendar-dashboard-item'" :style="calendarQueryItemStyle"
-          :gs-id="CALENDAR_QUERY_ITEM_ID" :data-calendar-panel-id="CALENDAR_QUERY_ITEM_ID"
+        <div class="calendar-dashboard-item calendar-query-item household-calendar-layout-item--calendar-query" :style="calendarQueryItemStyle"
+          :data-calendar-panel-id="CALENDAR_QUERY_ITEM_ID"
           :data-palette-drop-target="directGesture?.type === 'palette-move' && directGesture.targetId === CALENDAR_QUERY_ITEM_ID"
           :data-desktop-palette-moving="directGesture?.type === 'desktop-palette-move' && directGesture.panelId === CALENDAR_QUERY_ITEM_ID"
-          :gs-x="calendarQueryPanel.x" :gs-y="calendarQueryPanel.y" :gs-w="calendarQueryPanel.w" :gs-h="calendarQueryPanel.h" :gs-min-h="Math.max(calendarQueryPanel.minH, calendarQueryLayoutRows)" gs-max-h="12" gs-min-w="9" gs-max-w="9" gs-no-move="false" gs-no-resize="false" gs-locked="false" tabindex="-1">
+          :data-palette-x="calendarQueryPanel.x" :data-palette-y="calendarQueryPanel.y" :data-palette-w="calendarQueryPanel.w" :data-palette-h="calendarQueryPanel.h" tabindex="-1">
           <span v-if="isLayoutEditMode && isMobileLayoutMode" class="calendar-mobile-resize" role="button" tabindex="0" :data-palette-resize="CALENDAR_QUERY_ITEM_ID" aria-label="날짜·조회 팔레트 크기 조절" @pointerdown="resizeMobilePalette($event, calendarQueryPanel)"></span>
-          <span v-else-if="isCalendarGridStackActive" class="calendar-desktop-resize" role="button" tabindex="0" :data-palette-resize="CALENDAR_QUERY_ITEM_ID" aria-label="날짜·조회 팔레트 크기 조절" title="모서리를 끌거나 방향키로 크기 조절" @pointerdown="resizeDesktopPalette($event, calendarQueryPanel)"></span>
-          <div class="calendar-query-item__content" :class="isCalendarGridStackActive ? 'grid-stack-item-content' : 'calendar-dashboard-content'">
+          <span v-else-if="isDesktopLayoutEditing" class="calendar-desktop-resize" role="button" tabindex="0" :data-palette-resize="CALENDAR_QUERY_ITEM_ID" aria-label="날짜·조회 팔레트 크기 조절" title="모서리를 끌거나 방향키로 크기 조절" @pointerdown="resizeDesktopPalette($event, calendarQueryPanel)"></span>
+          <div class="calendar-query-item__content calendar-dashboard-content">
             <div class="calendar-dashboard-panel" @pointerdown="handlePaletteHeaderPointer($event, calendarQueryPanel)">
               <span v-if="isLayoutEditMode" class="calendar-palette-move-handle" role="button" tabindex="0" :data-palette-move="CALENDAR_QUERY_ITEM_ID" aria-label="날짜·조회 팔레트 이동" title="잡아 끌거나 방향키로 이동" @pointerdown="moveCalendarPalette($event, calendarQueryPanel)">⠿</span>
             <section class="panel calendar-query-toolbar" aria-label="달력 조회">
@@ -4678,24 +4506,14 @@ defineExpose({
         <div
           v-for="panel in calendarLayoutContentPanels"
           :key="panel.id"
-          :class="[
-            isCalendarGridStackActive ? 'grid-stack-item' : 'calendar-dashboard-item',
-            `household-calendar-layout-item--${panel.id}`,
-          ]"
+          class="calendar-dashboard-item"
+          :class="`household-calendar-layout-item--${panel.id}`"
           :style="calendarPanelLayoutItemStyle(panel)"
-          :gs-id="panel.id"
           :data-calendar-panel-id="panel.id"
           :data-palette-drop-target="directGesture?.type === 'palette-move' && directGesture.targetId === panel.id"
           :data-desktop-palette-moving="directGesture?.type === 'desktop-palette-move' && directGesture.panelId === panel.id"
           :data-palette-selected="inlineEditor?.type === 'panel' && inlineEditor.panelId === panel.id"
-          :gs-x="isCalendarGridStackActive ? calendarPanelAttrs(panel).x : null"
-          :gs-y="isCalendarGridStackActive ? calendarPanelAttrs(panel).y : null"
-          :gs-w="isCalendarGridStackActive ? calendarPanelAttrs(panel).w : null"
-          :gs-h="isCalendarGridStackActive ? calendarPanelAttrs(panel).h : null"
-          :gs-min-w="isCalendarGridStackActive ? calendarPanelAttrs(panel).minW : null"
-          :gs-min-h="isCalendarGridStackActive ? calendarPanelAttrs(panel).minH : null"
-          :gs-max-w="isCalendarGridStackActive ? calendarPanelAttrs(panel).maxW : null"
-          :gs-max-h="isCalendarGridStackActive ? calendarPanelAttrs(panel).maxH : null"
+          :data-palette-x="panel.x" :data-palette-y="panel.y" :data-palette-w="panel.w" :data-palette-h="panel.h"
           :id="panel.id === 'quick-entry'
             ? 'household-calendar-entry-editor-target'
             : panel.id === 'sheet'
@@ -4705,8 +4523,8 @@ defineExpose({
           tabindex="-1"
         >
           <span v-if="isLayoutEditMode && isMobileLayoutMode" class="calendar-mobile-resize" role="button" tabindex="0" :data-palette-resize="panel.id" :aria-label="`${paletteNames[panel.id]} 팔레트 크기 조절`" @pointerdown="resizeMobilePalette($event, panel)"></span>
-          <span v-else-if="isCalendarGridStackActive" class="calendar-desktop-resize" role="button" tabindex="0" :data-palette-resize="panel.id" :aria-label="`${paletteNames[panel.id]} 팔레트 크기 조절`" title="모서리를 끌거나 방향키로 크기 조절" @pointerdown="resizeDesktopPalette($event, panel)"></span>
-          <div :class="isCalendarGridStackActive ? 'grid-stack-item-content' : 'calendar-dashboard-content'">
+          <span v-else-if="isDesktopLayoutEditing" class="calendar-desktop-resize" role="button" tabindex="0" :data-palette-resize="panel.id" :aria-label="`${paletteNames[panel.id]} 팔레트 크기 조절`" title="모서리를 끌거나 방향키로 크기 조절" @pointerdown="resizeDesktopPalette($event, panel)"></span>
+          <div class="calendar-dashboard-content">
             <div
               class="calendar-dashboard-panel"
               @pointerdown="handlePaletteHeaderPointer($event, panel)"
@@ -5110,18 +4928,21 @@ defineExpose({
             :data-aggregate-display-size="card.config.displaySize"
             :data-widget-columns="card.config.cardColumns"
             :data-widget-rows="isMobileLayoutMode && mobileWidgetRows[card.index] ? mobileWidgetRows[card.index] : card.config.cardRows"
-            :data-widget-grid-columns="isMobileLayoutMode ? 9 : aggregateGridFrames.get(card.index).cardColumns"
-            :data-widget-grid-rows="aggregateGridFrames.get(card.index).cardRows"
+            :data-widget-grid-columns="aggregateGridCells.get(card.index).w"
+            :data-widget-grid-rows="aggregateGridCells.get(card.index).h"
             :data-widget-grid-x="aggregateGridCells.get(card.index).x"
             :data-widget-grid-y="aggregateGridCells.get(card.index).y"
             :data-widget-resizing="directGesture?.type === 'widget-resize' && directGesture.index === card.index"
-            :data-widget-drop-target="directGesture?.type === 'widget-move' && directGesture.targetIndex === card.index"
+            :data-widget-drop-target="directGesture?.type === 'widget-move' && directGesture.index === card.index"
+            @pointerdown="handleWidgetPointer($event, card)"
           >
-            <span v-if="isLayoutEditMode" class="calendar-widget-move-handle" role="button" tabindex="0" :aria-label="`${card.config.title || card.title} 위젯 이동`" data-no-drag="true" @pointerdown="moveWidgetDirect($event, card)" @keydown.left.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.up.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.right.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)" @keydown.down.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)">⠿</span>
             <button v-if="isAggregateEditMode" type="button" class="button button--secondary calendar-widget-edit" data-no-drag="true" data-inline-editor-trigger :aria-label="`${card.config.title || card.title} 위젯 설정`" @click="selectPersonalizationWidget(card.index, $event)">설정</button>
             <button v-if="isLayoutEditMode" type="button" class="calendar-widget-resize" data-no-drag="true" :aria-label="`${card.config.title || card.title} 위젯 크기 조절`" title="모서리를 끌거나 방향키로 한 칸씩 크기 조절" @pointerdown="resizeWidget($event, card)" @keydown="resizeWidgetByKey($event, card)"></button>
             <div class="household-aggregate-card__copy">
-              <span class="household-aggregate-card__eyebrow" :contenteditable="isLayoutEditMode ? 'plaintext-only' : 'false'" :role="isLayoutEditMode ? 'textbox' : null" :aria-label="isLayoutEditMode ? '위젯 제목 직접 수정' : null" data-no-drag="true" @blur="isLayoutEditMode && $event.target.textContent !== (card.config.title || card.title) && updatePersonalizationWidget({ index: card.index, field: 'title', value: $event.target.textContent })" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.stop.prevent="$event.target.textContent = card.config.title || card.title; $event.target.blur()">{{ card.config.title || card.title }}</span>
+              <div class="calendar-widget-heading">
+                <span v-if="isLayoutEditMode" class="calendar-widget-move-handle" role="button" tabindex="0" :aria-label="`${card.config.title || card.title} 위젯 이동`" title="빈 칸이나 다른 카드 위치로 이동" data-no-drag="true" @pointerdown="moveWidgetDirect($event, card)" @keydown.left.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.up.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.right.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)" @keydown.down.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)">⠿</span>
+                <span class="household-aggregate-card__eyebrow" :contenteditable="isLayoutEditMode ? 'plaintext-only' : 'false'" :role="isLayoutEditMode ? 'textbox' : null" :aria-label="isLayoutEditMode ? '위젯 제목 직접 수정' : null" data-no-drag="true" @blur="isLayoutEditMode && $event.target.textContent !== (card.config.title || card.title) && updatePersonalizationWidget({ index: card.index, field: 'title', value: $event.target.textContent })" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.stop.prevent="$event.target.textContent = card.config.title || card.title; $event.target.blur()">{{ card.config.title || card.title }}</span>
+              </div>
               <template v-if="card.config.kind === 'NONE'">
                 <strong>-</strong>
                 <small>이 슬롯은 저장 후 화면에서 숨김 처리됩니다.</small>

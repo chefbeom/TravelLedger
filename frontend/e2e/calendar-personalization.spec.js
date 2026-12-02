@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { ensureCalendarQueryPalette } from '../src/lib/calendarQueryLayout.js'
-import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
 
 const dialog = page => page.getByRole('dialog', { name: '개인화 설정', exact: true })
 const tab = (page, name) => dialog(page).getByRole('tab', { name, exact: false })
@@ -40,7 +40,7 @@ test('one selected widget uses a common editor; cancel restores values without s
 })
 
 test('save commits widget, input visibility, defaults and layout in one request and reload restores them', async ({ page }) => {
-  const state = await mockPersonalization(page)
+  const state = await mockPersonalization(page, { saved: withFirstWidgetResizeRoom() })
   await open(page)
   await tab(page, '집계 위젯').click()
   await dialog(page).getByLabel('위젯 이름', { exact: true }).fill('나의 합계')
@@ -192,15 +192,15 @@ test('desktop drag or mobile direct resizing is a cancellable draft', async ({ p
     page.once('dialog', prompt => prompt.accept())
     await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
   } else {
-    const grid = page.locator('.calendar-dashboard-grid.grid-stack')
+    const grid = page.locator('.calendar-dashboard-grid.household-calendar-layout-grid--editing')
     await expect(grid).toBeVisible()
-    await expect.poll(() => grid.evaluate(element => element.gridstack?.engine?.nodes.filter(node => node.id !== 'calendar-query').length)).toBe(3)
+    await expect(grid.locator(':scope > [data-calendar-panel-id]:not(.calendar-query-item)')).toHaveCount(3)
     const handle = grid.locator('[data-calendar-panel-id="quick-entry"] .household-entry-panel__header')
     await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const box = await handle.boundingBox()
     const target = await grid.evaluate(element => {
-      const calendar = element.gridstack.engine.nodes.find(node => node.id === 'calendar')
-      return { row: calendar.y + calendar.h, cellWidth: element.gridstack.cellWidth(), cellHeight: element.gridstack.getCellHeight(true) }
+      const calendar = element.querySelector('[data-calendar-panel-id="calendar"]')
+      return { row: Number(calendar.dataset.paletteY) + Number(calendar.dataset.paletteH), cellWidth: element.getBoundingClientRect().width / 9, cellHeight: parseFloat(getComputedStyle(element).gridAutoRows) }
     })
     await page.mouse.move(box.x + 25, box.y + box.height / 2)
     await page.mouse.down()
@@ -208,8 +208,8 @@ test('desktop drag or mobile direct resizing is a cancellable draft', async ({ p
     // Dropping into the calendar's columns should place the draft directly below it,
     // rather than leaving a gap in the original column.
     await expect.poll(() => grid.evaluate(element => {
-      const { x, y } = element.gridstack.engine.nodes.find(node => node.id === 'quick-entry')
-      return { x, y }
+      const { paletteX, paletteY } = element.querySelector('[data-calendar-panel-id="quick-entry"]').dataset
+      return { x: Number(paletteX), y: Number(paletteY) }
     })).toEqual({ x: 4, y: target.row })
     await page.mouse.up()
     const toolbar = page.locator('.calendar-draft-toolbar')
@@ -282,7 +282,7 @@ test('inline sheet stays below full-sized calendar and input after ending layout
     await expect(dialog(page)).toHaveCount(0)
     await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
   } else {
-    await expect.poll(() => page.locator('.grid-stack').evaluate(element => element.gridstack?.engine?.nodes.filter(node => node.id !== 'calendar-query').length)).toBe(4)
+    await expect(page.locator('.household-calendar-layout-grid--editing > [data-calendar-panel-id]:not(.calendar-query-item)')).toHaveCount(4)
     await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
   }
   const after = await bounds()

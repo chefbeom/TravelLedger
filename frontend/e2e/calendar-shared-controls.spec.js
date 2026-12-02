@@ -7,13 +7,14 @@ async function metrics(page) {
       const r = element.getBoundingClientRect(), s = getComputedStyle(element)
       return { x: r.x, y: r.y, w: r.width, h: r.height, scroll: element.scrollHeight, minH: s.minHeight, height: s.height, align: s.alignSelf, order: s.order, position: s.position }
     }
+    const slot = ({ dataset }) => ({ x: Number(dataset.paletteX), y: Number(dataset.paletteY), w: Number(dataset.paletteW), h: Number(dataset.paletteH) })
     return {
       mode: document.documentElement.dataset.layoutMode,
       grid: rect(grid), query: rect(grid.querySelector('.calendar-query-item')),
-      queryNode: grid.querySelector('.calendar-query-item').gridstackNode && ['x', 'y', 'w', 'h'].map(key => [key, grid.querySelector('.calendar-query-item').gridstackNode[key]]),
+      querySlot: slot(grid.querySelector('.calendar-query-item')),
       toolbar: rect(grid.querySelector('.calendar-query-toolbar')), controls: rect(grid.querySelector('.calendar-query-toolbar__controls')),
       guideCells: grid.querySelectorAll('.household-calendar-layout-guide > span').length,
-      panels: [...grid.querySelectorAll('[data-calendar-panel-id]')].map(item => ({ id: item.dataset.calendarPanelId, rect: rect(item), node: item.gridstackNode && ['x', 'y', 'w', 'h'].map(key => [key, item.gridstackNode[key]]) })),
+      panels: [...grid.querySelectorAll('[data-calendar-panel-id]')].map(item => ({ id: item.dataset.calendarPanelId, rect: rect(item), slot: slot(item) })),
     }
   })
 }
@@ -30,7 +31,7 @@ test('legacy common controls start above both palettes and do not write an upgra
   }
   const result = await metrics(page)
   expect(result.query.h).toBeLessThan(page.viewportSize().width < 760 ? 400 : 150)
-  if (page.viewportSize().width >= 760) expect(result.queryNode.find(([key]) => key === 'h')[1]).toBe(1)
+  if (page.viewportSize().width >= 760) expect(result.querySlot.h).toBe(1)
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
   expect(state.saved.layout).toEqual(original)
   expect(state.errors).toEqual([])

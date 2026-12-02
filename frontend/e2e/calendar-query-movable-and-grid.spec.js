@@ -94,7 +94,7 @@ test('query drag uses a real mouse/touch handle, while date controls remain clic
     await page.mouse.move(x, y - 8)
     await board.evaluate(element => window.scrollBy({ top: element.getBoundingClientRect().top - 180, behavior: 'instant' }))
     await page.mouse.move(x, (await board.boundingBox()).y + grabOffset, { steps: 10 })
-    await expect.poll(() => query(page).evaluate(element => element.gridstackNode.y)).toBe(0)
+    await expect(query(page)).toHaveAttribute('data-palette-y', '0')
     await page.mouse.up()
   }
   await expect(toolbar(page).getByRole('button', { name: '변경사항 저장', exact: true })).toBeEnabled()

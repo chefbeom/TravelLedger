@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
 
-const gridSelector = '.calendar-dashboard-grid.grid-stack'
+const gridSelector = '.calendar-dashboard-grid.household-calendar-layout-grid--editing'
 
 async function openLayoutEditor(page, expectedPanels = 4) {
   await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
-  await expect.poll(() => page.locator(gridSelector).evaluate(grid => grid.gridstack?.engine?.nodes.filter(node => node.id !== 'calendar-query').length)).toBe(expectedPanels)
+  await expect(page.locator(gridSelector).locator(':scope > [data-calendar-panel-id]:not(.calendar-query-item)')).toHaveCount(expectedPanels)
 }
 
 async function layoutGeometry(page) {
@@ -16,17 +16,17 @@ async function layoutGeometry(page) {
       return { left, top, right, bottom }
     }
     const panels = [...grid.querySelectorAll(':scope > [data-calendar-panel-id]')].map(item => {
-      const { x, y, w, h } = item.gridstackNode
+      const [x, y, w, h] = ['paletteX', 'paletteY', 'paletteW', 'paletteH'].map(key => Number(item.dataset[key]))
       const first = cells[y * 9 + x], last = cells[(y + h - 1) * 9 + x + w - 1]
       if (!first || !last) return { id: item.dataset.calendarPanelId, error: 10000 }
       const start = edges(first), end = edges(last)
       const expected = { left: start.left, top: start.top, right: end.right, bottom: end.bottom }
-      const content = edges(item.querySelector(':scope > .grid-stack-item-content'))
+      const content = edges(item.querySelector(':scope > .calendar-dashboard-content'))
       const panel = edges(item.querySelector('.calendar-dashboard-panel > .panel'))
       const error = Math.max(...[content, panel].flatMap(rect => Object.keys(expected).map(edge => Math.abs(expected[edge] - rect[edge]))))
       return { id: item.dataset.calendarPanelId, x, y, w, h, expected, content, panel, error }
     })
-    return { panels, maxError: Math.max(...panels.map(panel => panel.error)) }
+    return { panels, guideCells: cells.length, maxError: Math.max(...panels.map(panel => panel.error)) }
   })
 }
 
@@ -34,12 +34,18 @@ async function expectAligned(page) {
   await expect.poll(async () => (await layoutGeometry(page)).maxError, {
     message: 'Every card and its border must fit the guide cells at its saved grid coordinates',
   }).toBeLessThan(1)
+  const { panels, guideCells } = await layoutGeometry(page)
+  expect(guideCells, 'The guide ends at the last occupied row; no empty strip below all palettes').toBe(9 * Math.max(...panels.map(panel => panel.y + panel.h)))
+  for (const [index, a] of panels.entries()) for (const b of panels.slice(index + 1)) {
+    expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${a.id} overlaps ${b.id}`).toBe(false)
+  }
 }
 
 async function gridMetrics(page, id) {
   return page.locator(gridSelector).evaluate((grid, panelId) => {
-    const { x, y, w, h } = grid.gridstack.engine.nodes.find(node => node.id === panelId)
-    return { x, y, w, h, cellWidth: grid.gridstack.cellWidth(), cellHeight: grid.gridstack.getCellHeight(true) }
+    const item = grid.querySelector(`[data-calendar-panel-id="${panelId}"]`)
+    const [x, y, w, h] = ['paletteX', 'paletteY', 'paletteW', 'paletteH'].map(key => Number(item.dataset[key]))
+    return { x, y, w, h, cellWidth: grid.getBoundingClientRect().width / 9, cellHeight: parseFloat(getComputedStyle(grid).gridAutoRows) }
   }, id)
 }
 
@@ -77,7 +83,7 @@ async function resizePanel(page, id, w, h, checkPreview) {
 }
 
 test('editing guides align with card borders at every viewport size and in both themes', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-desktop', 'GridStack editing is desktop-only; mobile uses the settings editor.')
+  test.skip(testInfo.project.name !== 'chromium-desktop', 'Mobile editing uses a single-column flow.')
   test.setTimeout(90_000)
   const saved = calendarSettings()
   saved.preferences.transactionSheetViewMode = 'inline'
@@ -99,7 +105,7 @@ test('editing guides align with card borders at every viewport size and in both 
 })
 
 test('dragged and resized cards snap to the same cells and retain their coordinates after save and reload', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-desktop', 'GridStack editing is desktop-only.')
+  test.skip(testInfo.project.name !== 'chromium-desktop', 'Mobile editing uses a single-column flow.')
   test.setTimeout(90_000)
   const saved = calendarSettings()
   saved.preferences.transactionSheetViewMode = 'inline'
@@ -107,7 +113,7 @@ test('dragged and resized cards snap to the same cells and retain their coordina
   await openLayoutEditor(page)
   const quickHeight = (await gridMetrics(page, 'quick-entry')).h
   await resizePanel(page, 'quick-entry', 2, quickHeight)
-  await expect.poll(() => page.locator('.household-entry-panel').evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+  await expect.poll(() => page.locator('.household-entry-panel').evaluate(element => element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === 'auto')).toBe(true)
   await expectAligned(page)
   await dragPanel(page, 'quick-entry', 1, 0)
   await resizePanel(page, 'calendar', 5, 3)
@@ -117,8 +123,7 @@ test('dragged and resized cards snap to the same cells and retain their coordina
   await expect(page.locator(gridSelector)).toHaveCount(0)
   await expect(page.locator('.household-calendar-layout-guide')).toHaveCount(0)
   expect(state.writes).toHaveLength(1)
-  // Content can make the aggregate or quick-entry palette taller on screen.
-  // Moving or narrowing a palette must not save that temporary height.
+  // A width-only resize and a move leave the assigned row count unchanged.
   expect(state.saved.layout.find(panel => panel.id === 'calendar-query').y).toBe(2)
   expect(state.saved.layout.find(panel => panel.id === 'calendar')).toMatchObject({ x: 0, w: 5, h: 3 })
   expect(state.saved.layout.find(panel => panel.id === 'quick-entry')).toMatchObject({ x: 7, y: 3, w: 2, h: saved.layout.find(item => item.id === 'quick-entry').h })
@@ -151,7 +156,7 @@ test('saved holes close and a scrolled drop below the calendar stays there after
   expect(state.writes).toEqual([])
 
   await openLayoutEditor(page, 3)
-  const dropRow = Math.max(...(await layoutGeometry(page)).panels.map(panel => panel.y + panel.h))
+  const dropRow = Math.max(...(await layoutGeometry(page)).panels.map(panel => panel.y + panel.h)) - 1
   const cell = board.locator('.household-calendar-layout-guide > span').nth(dropRow * 9)
   const handle = aggregate.locator('[data-palette-move]')
   await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
@@ -160,7 +165,7 @@ test('saved holes close and a scrolled drop below the calendar stays there after
   await page.mouse.move(x, startY)
   await page.mouse.down()
   await page.mouse.move(x, startY + 8)
-  // Simulate scrolling down with the palette held, then move into the last visible drop row.
+  // Scroll with the palette held, then drop near the bottom of the last occupied row.
   await cell.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
   const pitch = (await gridMetrics(page, 'aggregate')).cellHeight
   await page.mouse.move(x, (await board.boundingBox()).y + dropRow * pitch + grabOffset, { steps: 10 })
@@ -177,7 +182,7 @@ test('saved holes close and a scrolled drop below the calendar stays there after
   await expect.poll(gap).toBe(0)
   expect(state.writes).toEqual([])
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()
-  await expect(board).not.toHaveClass(/grid-stack/)
+  await expect(board).not.toHaveClass(/household-calendar-layout-grid--editing/)
   await expect.poll(gap).toBe(0)
   expect(state.saved.layout.find(panel => panel.id === 'aggregate').h).toBe(saved.layout[0].h)
   expect(state.saved.layout.find(panel => panel.id === 'quick-entry').h).toBe(saved.layout[2].h)
@@ -239,14 +244,14 @@ test('QHD keeps the grown drop grid and its save controls usable during a drag',
   expect(state.errors).toEqual([])
 })
 
-test('the resize keys adjust the visible height rather than stepping through hidden saved rows', async ({ page }, testInfo) => {
+test('the resize keys adjust the exact footprint instead of changing the height to fit content', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium-desktop', 'Exercises the desktop snap grid.')
   await page.setViewportSize({ width: 2560, height: 1440 })
   const saved = calendarSettings()
   saved.layout.find(panel => panel.id === 'quick-entry').h = 3
   const state = await mockPersonalization(page, { saved })
   await openLayoutEditor(page, 3)
-  await expect.poll(async () => (await gridMetrics(page, 'quick-entry')).h).toBeGreaterThan(3)
+  await expect.poll(async () => (await gridMetrics(page, 'quick-entry')).h).toBe(3)
   const before = await gridMetrics(page, 'quick-entry')
   const handle = page.getByRole('button', { name: '빠른 거래 입력 팔레트 크기 조절', exact: true })
   await handle.press('ArrowDown')
@@ -307,7 +312,7 @@ test('wheel scrolling with a palette held updates the drop in the left columns b
   expect(state.errors).toEqual([])
 })
 
-test('shrinking the calendar pulls the palette below it up during the resize preview', async ({ page }, testInfo) => {
+test('shrinking the calendar does not move the palette below it', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium-desktop', 'Exercises the desktop grid resize handle.')
   const saved = calendarSettings()
   saved.layout = [
@@ -324,8 +329,8 @@ test('shrinking the calendar pulls the palette below it up during the resize pre
     return below.y - above.y - above.h
   }
   await expect.poll(belowCalendar).toBe(0)
-  await resizePanel(page, 'calendar', 6, 4, async () => await expect.poll(belowCalendar).toBe(0))
-  await expect.poll(belowCalendar).toBe(0)
+  await resizePanel(page, 'calendar', 6, 4, async () => await expect.poll(belowCalendar).toBe(2))
+  await expect.poll(belowCalendar).toBe(2)
   expect(state.writes).toEqual([])
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
   expect(state.saved.layout.find(panel => panel.id === 'calendar').h).toBe(6)
@@ -346,7 +351,7 @@ test('switching to mobile hides the grid guides and returning to desktop restore
   }))
   for (const panel of panels) { expect(panel.left).toBeGreaterThanOrEqual(0); expect(panel.right).toBeLessThanOrEqual(391) }
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect.poll(() => page.locator(gridSelector).evaluate(grid => grid.gridstack?.engine?.nodes.filter(node => node.id !== 'calendar-query').length)).toBe(3)
+  await expect(page.locator(gridSelector).locator(':scope > [data-calendar-panel-id]:not(.calendar-query-item)')).toHaveCount(3)
   await expectAligned(page)
   expect((await layoutGeometry(page)).panels.map(({ id, x, y, w, h }) => ({ id, x, y, w, h }))).toEqual(before)
   expect(state.writes).toEqual([])

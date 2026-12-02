@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
 
 const widget = (page, index) => page.locator(`.calendar-widget[data-aggregate-index="${index}"]`)
 const inspector = page => page.getByRole('region', { name: '위젯 직접 편집', exact: true })
@@ -86,7 +86,7 @@ test('stored per-widget typography and colors are identical in view and edit, in
 })
 
 test('changing a card frame never rescales its text or its siblings, and persists after saving', async ({ page }) => {
-  const saved = aggregateSettings()
+  const saved = withFirstWidgetResizeRoom(aggregateSettings())
   Object.assign(saved.widgets[0], { cardColumns: 2, cardRows: 1 })
   const state = await mockPersonalization(page, { saved })
   const mobile = await mobileLayout(page)
@@ -154,7 +154,7 @@ test('aggregate details wrap without clipping, cards are flat, and header tools 
 })
 
 test('pointer and touch resizing preview only the selected widget and cancel restores its settings', async ({ page }) => {
-  const state = await mockPersonalization(page, { saved: aggregateSettings() })
+  const state = await mockPersonalization(page, { saved: withFirstWidgetResizeRoom(aggregateSettings()) })
   await edit(page)
   const before = await Promise.all([0, 1, 2, 3, 4].map(index => appearance(widget(page, index))))
   const handle = widget(page, 0).getByRole('button', { name: /위젯 크기 조절/ })
@@ -187,7 +187,9 @@ test('pointer and touch resizing preview only the selected widget and cancel res
 })
 
 test('resizing the aggregate palette does not resize the cards or their personalized typography', async ({ page }) => {
-  const state = await mockPersonalization(page, { saved: aggregateSettings() })
+  const saved = aggregateSettings()
+  saved.layout.find(panel => panel.id === 'aggregate').y = 12
+  const state = await mockPersonalization(page, { saved })
   const mobile = await mobileLayout(page)
   await edit(page)
   const before = await Promise.all([0, 1, 2, 3, 4].map(index => appearance(widget(page, index))))

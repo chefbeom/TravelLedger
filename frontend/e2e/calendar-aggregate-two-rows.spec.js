@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
 
 function twoRowSettings() {
   const settings = calendarSettings()
@@ -27,42 +27,37 @@ async function measure(page) {
       return { x: Number(card.dataset.widgetGridX), y: Number(card.dataset.widgetGridY),
         w: Number(card.dataset.widgetGridColumns), h: Number(card.dataset.widgetGridRows),
         top: rect.top, bottom: rect.bottom, height: rect.height,
-        overflowY: Math.max(0, card.scrollHeight - card.clientHeight),
+        overflowY: Math.max(0, card.scrollHeight - card.clientHeight), scrollMode: getComputedStyle(card).overflowY,
         overflowX: Math.max(0, card.scrollWidth - card.clientWidth) }
     })
     return { outerPitch, innerPitch, panelHeight: panelRect.height,
-      panelOverflowY: Math.max(0, panel.scrollHeight - panel.clientHeight),
+      panelOverflowY: Math.max(0, panel.scrollHeight - panel.clientHeight), scrollMode: getComputedStyle(panel).overflowY,
       panelOverflowX: Math.max(0, panel.scrollWidth - panel.clientWidth),
       panelBottom: panelRect.bottom, cards }
   })
 }
 
-test('two rows of aggregate widgets fit inside a two-cell palette in view and edit modes', async ({ page }, info) => {
+test('two rows of aggregate widgets keep their exact cells in view and edit modes', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Desktop matrix explicitly checks both viewport sizes.')
   const state = await mockPersonalization(page, { saved: twoRowSettings() })
   for (const width of [1600, 1366, 1024]) {
     await page.setViewportSize({ width, height: 1000 })
     for (const editing of [false, true]) {
-      if (editing) await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
-      await expect.poll(async () => {
-        const current = await measure(page)
-        return Math.max(current.panelOverflowY, ...current.cards.map(card => card.overflowY))
-      }, { message: `content fits without nested scrolling at ${width}` }).toBeLessThanOrEqual(1)
+      if (editing) {
+        await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
+        await expect(page.locator('.calendar-dashboard')).toHaveClass(/calendar-dashboard--editing/)
+      }
       const layout = await measure(page)
       expect(layout.cards).toHaveLength(6)
-      if (width >= 1366) {
-        expect(Math.max(...layout.cards.map(card => card.y + card.h))).toBe(2)
-        expect(Math.abs(layout.panelHeight - (2 * layout.outerPitch - 8))).toBeLessThan(2)
-      } else {
-        // If the configured text cannot physically fit, grow only the affected
-        // cards and the palette instead of clipping or adding nested scrollbars.
-        expect(layout.panelHeight).toBeGreaterThan(2 * layout.outerPitch - 8)
-      }
-      expect(layout.panelOverflowY, `aggregate panel height at ${width}`).toBeLessThanOrEqual(1)
+      expect(Math.max(...layout.cards.map(card => card.y + card.h))).toBe(2)
+      expect(Math.abs(layout.panelHeight - (2 * layout.outerPitch - 8))).toBeLessThan(2)
+      if (layout.panelOverflowY > 1) expect(layout.scrollMode).toBe('auto')
       expect(layout.panelOverflowX).toBeLessThanOrEqual(1)
-      expect(layout.cards.map(card => card.overflowY), `card content at ${width}`).toEqual([0, 0, 0, 0, 0, 0])
       expect(layout.cards.map(card => card.overflowX), `card width at ${width}`).toEqual([0, 0, 0, 0, 0, 0])
-      for (const card of layout.cards) expect(card.bottom).toBeLessThanOrEqual(layout.panelBottom + 1)
+      for (const card of layout.cards) {
+        expect(Math.abs(card.height - (card.h * layout.innerPitch - 8))).toBeLessThan(1)
+        if (card.overflowY > 1) expect(card.scrollMode).toBe('auto')
+      }
       if (editing) {
         await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
       }
@@ -103,12 +98,12 @@ test('mobile and long configured text remain readable without nested aggregate s
   expect(state.errors).toEqual([])
 })
 
-test('moving another palette does not save the aggregate presentation height', async ({ page }, info) => {
+test('moving another palette does not change the aggregate footprint', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium-desktop')
   await page.setViewportSize({ width: 1024, height: 900 })
   const saved = twoRowSettings()
   const state = await mockPersonalization(page, { saved })
-  await expect.poll(async () => (await measure(page)).panelHeight).toBeGreaterThan(250)
+  await expect.poll(async () => (await measure(page)).panelHeight).toBe(248)
   await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
   const handle = page.getByRole('button', { name: '날짜·조회 팔레트 이동', exact: true })
   await handle.press('ArrowDown')
@@ -120,16 +115,16 @@ test('moving another palette does not save the aggregate presentation height', a
   expect(state.errors).toEqual([])
 })
 
-test('resizing only the width does not save the temporary readable height', async ({ page }, info) => {
+test('long text stays within one row before and after a width-only resize', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium-desktop')
   await page.setViewportSize({ width: 1024, height: 900 })
-  const saved = twoRowSettings()
+  const saved = withFirstWidgetResizeRoom(twoRowSettings())
   saved.widgets[0].textSize = 'LARGE'
   saved.widgets[0].title = '긴 집계 카드 제목을 표시할 때 임시로 늘어난 높이까지 설정에 저장되지 않는지 확인'
   const state = await mockPersonalization(page, { saved })
   const card = page.locator('.calendar-widget[data-aggregate-index="0"]')
   await expect(card).toHaveAttribute('data-widget-rows', '1')
-  await expect(card).toHaveAttribute('data-widget-grid-rows', '2')
+  await expect(card).toHaveAttribute('data-widget-grid-rows', '1')
   await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
   const handle = card.getByRole('button', { name: /위젯 크기 조절/ })
   await handle.scrollIntoViewIfNeeded()

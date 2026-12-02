@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
 
 const widgets = page => page.locator('.calendar-widget')
 const widget = (page, index = 0) => page.locator(`.calendar-widget[data-aggregate-index="${index}"]`)
@@ -92,7 +92,7 @@ test('mixed legacy and grid cards, wrapping and guides stay aligned without modi
 })
 
 test('held mouse/touch gestures paint every snapped size before release and Escape restores all geometry', async ({ page }, testInfo) => {
-  const saved = mixedSettings()
+  const saved = withFirstWidgetResizeRoom(mixedSettings())
   saved.widgets[0] = { ...saved.widgets[0], cardColumns: 3, cardRows: 2 }
   const state = await mockPersonalization(page, { saved })
   await edit(page)

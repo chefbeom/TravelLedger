@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
 
 const canvas = page => page.locator('.calendar-dashboard')
 const widget = (page, index) => page.locator(`.calendar-widget[data-aggregate-index="${index}"]`)
@@ -7,7 +7,7 @@ async function edit(page) {
   await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
   await expect(canvas(page)).toHaveClass(/calendar-dashboard--editing/)
   await expect(page.getByRole('dialog', { name: '개인화 설정', exact: true })).toHaveCount(0)
-  if ((await page.locator('html').getAttribute('data-layout-mode')) !== 'mobile') await expect.poll(() => page.locator('.calendar-dashboard-grid').evaluate(grid => grid.gridstack?.engine.nodes.filter(node => node.id !== 'calendar-query').length)).toBe(3)
+  await expect(page.locator('.calendar-dashboard-grid > [data-calendar-panel-id]:not(.calendar-query-item)')).toHaveCount(3)
   await expect(page.locator('[data-calendar-panel-id="sheet"]')).toHaveCount(0)
   const titleClearance = await page.locator('[data-calendar-panel-id="aggregate"]').evaluate(palette => {
     const range = document.createRange()
@@ -143,7 +143,12 @@ test('direct content controls update payment totals, goals and graph series, whi
 })
 
 test('widget ordering and keyboard resizing operate on the selected card without a separate settings dialog', async ({ page }) => {
-  const state = await mockPersonalization(page)
+  const saved = calendarSettings()
+  saved.widgets = saved.widgets.map(widget => ({ ...widget, cardColumns: 2, cardRows: 2 }))
+  saved.layout.find(item => item.id === 'aggregate').desktopWidgetPositions = [
+    { x: 0, y: 0 }, { x: 2, y: 0 }, { x: 4, y: 0 }, { x: 6, y: 0 }, { x: 0, y: 4 }, null,
+  ]
+  const state = await mockPersonalization(page, { saved })
   await edit(page)
   const title = widget(page, 0).getByRole('textbox', { name: '위젯 제목 직접 수정', exact: true })
   await title.fill('순서 검증 첫 위젯')
@@ -158,18 +163,21 @@ test('widget ordering and keyboard resizing operate on the selected card without
   await page.keyboard.press('ArrowRight')
   const mobile = await page.locator('html').getAttribute('data-layout-mode') === 'mobile'
   if (mobile) await expect(page.locator('.calendar-widget').nth(1)).toHaveAttribute('data-aggregate-index', '0')
-  else await expect(widget(page, 1).locator('.household-aggregate-card__eyebrow')).toHaveText('순서 검증 첫 위젯')
-  await widget(page, mobile ? 0 : 1).getByRole('button', { name: /위젯 이동/ }).focus()
+  else await expect(widget(page, 0)).toHaveAttribute('data-widget-grid-x', '2')
+  await widget(page, 0).getByRole('button', { name: /위젯 이동/ }).focus()
   await page.keyboard.press('ArrowDown')
   if (mobile) await expect(page.locator('.calendar-widget').nth(2)).toHaveAttribute('data-aggregate-index', '0')
-  else await expect(widget(page, 2).locator('.household-aggregate-card__eyebrow')).toHaveText('순서 검증 첫 위젯')
+  else await expect(widget(page, 0)).toHaveAttribute('data-widget-grid-x', '4')
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()
   await expect(canvas(page)).not.toHaveClass(/calendar-dashboard--editing/)
   if (mobile) {
     expect(state.saved.widgets[0].title).toBe('순서 검증 첫 위젯')
     expect(state.saved.layout.find(item => item.id === 'aggregate').mobileWidgetRows[0]).toBe(rows)
     expect(state.saved.layout.find(item => item.id === 'aggregate').mobileWidgetOrder.slice(0, 3)).toEqual([1, 2, 0])
-  } else expect(state.saved.widgets[2]).toMatchObject({ title: '순서 검증 첫 위젯', cardRows: rows })
+  } else {
+    expect(state.saved.widgets[0]).toMatchObject({ title: '순서 검증 첫 위젯', cardRows: rows })
+    expect(state.saved.layout.find(item => item.id === 'aggregate').desktopWidgetPositions[0]).toEqual({ x: 4, y: 0 })
+  }
   expect(state.errors).toEqual([])
 })
 
@@ -200,16 +208,19 @@ test('chart corner resize previews the real chart and survives saving', async ({
   const chart = widget(page, 3)
   const before = await chart.boundingBox()
   const touch = page.viewportSize().width < 760
-  const rowHeight = await page.locator('.household-aggregate-grid').evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue('--calendar-widget-cell-height')))
+  const { rowHeight, columnWidth } = await page.locator('.household-aggregate-grid').evaluate(element => ({
+    rowHeight: parseFloat(getComputedStyle(element).getPropertyValue('--calendar-widget-cell-height')),
+    columnWidth: (element.getBoundingClientRect().width + 8) / 9,
+  }))
   const rows = Math.round((before.height + 8) / rowHeight) + 1
-  await dragPointer(page, chart.getByRole('button', { name: /위젯 크기 조절/ }), touch ? -20 : 60, rowHeight * 0.7, touch)
+  await dragPointer(page, chart.getByRole('button', { name: /위젯 크기 조절/ }), touch ? -20 : -columnWidth * 0.7, rowHeight * 0.7, touch)
   await expect.poll(async () => Math.round((await chart.boundingBox()).height)).toBe(rowHeight * rows - 8)
   const after = await chart.boundingBox()
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()
   await expect(canvas(page)).not.toHaveClass(/calendar-dashboard--editing/)
   if (touch) expect(state.saved.layout.find(item => item.id === 'aggregate').mobileWidgetRows[3]).toBe(rows)
   else expect(state.saved.widgets[3].cardRows).toBe(rows)
-  expect(state.saved.widgets[3].cardColumns).toBe(touch ? 0 : Math.round((after.width + 8) / (((await chart.locator('..').boundingBox()).width + 8) / 9)))
+  expect(state.saved.widgets[3].cardColumns).toBe(touch ? 0 : 2)
   expect(Math.abs((await chart.boundingBox()).height - after.height)).toBeLessThan(1)
   expect(state.errors).toEqual([])
 })
@@ -228,16 +239,16 @@ test('palette movement has grab cursors and a drop preview, with direct touch re
     await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const box = await handle.boundingBox()
     const grid = page.locator('.calendar-dashboard-grid')
-    const pitch = await grid.evaluate(element => element.gridstack.cellWidth())
+    const pitch = await grid.evaluate(element => element.getBoundingClientRect().width / 9)
     await page.mouse.move(box.x + 25, box.y + 10)
     await page.mouse.down()
     await page.mouse.move(box.x + 25 - pitch, box.y + 250, { steps: 20 })
     await expect(page.locator('[data-desktop-palette-moving="true"]')).toHaveAttribute('data-calendar-panel-id', 'quick-entry')
     await expect(handle).toHaveCSS('cursor', 'grabbing')
     await expect.poll(() => grid.evaluate(element => {
-      const nodes = element.gridstack.engine.nodes
-      const quick = nodes.find(node => node.id === 'quick-entry'), calendar = nodes.find(node => node.id === 'calendar')
-      return quick.y - calendar.y - calendar.h
+      const quick = element.querySelector('[data-calendar-panel-id="quick-entry"]').dataset
+      const calendar = element.querySelector('[data-calendar-panel-id="calendar"]').dataset
+      return Number(quick.paletteY) - Number(calendar.paletteY) - Number(calendar.paletteH)
     })).toBe(0)
     await page.mouse.up()
   }
@@ -265,7 +276,8 @@ test('direct move gestures reorder widgets on desktop and palettes with touch on
     await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const source = await handle.boundingBox(), target = await widget(page, 1).boundingBox()
     await dragPointer(page, handle, target.x + target.width / 2 - source.x - source.width / 2, target.y + target.height / 2 - source.y - source.height / 2)
-    await expect(widget(page, 1).locator('.household-aggregate-card__eyebrow')).toHaveText('마우스로 이동한 위젯')
+    await expect.poll(async () => Number(await widget(page, 0).getAttribute('data-widget-grid-x'))).toBeGreaterThan(0)
+    await expect(widget(page, 0).locator('.household-aggregate-card__eyebrow')).toHaveText('마우스로 이동한 위젯')
   }
   const beforeSave = await geometry(page)
   await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '변경사항 저장', exact: true }).click()

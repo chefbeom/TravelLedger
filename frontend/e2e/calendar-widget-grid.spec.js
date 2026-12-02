@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
 
 const card = page => page.locator('.calendar-widget[data-aggregate-index="0"]')
 const inline = page => page.getByRole('region', { name: '위젯 직접 편집', exact: true })
 const toolbar = page => page.locator('.calendar-draft-toolbar')
 
 function gridSettings() {
-  const saved = calendarSettings()
+  const saved = withFirstWidgetResizeRoom()
   saved.layout[0].h = 4
   saved.layout[1].y = saved.layout[2].y = 4
   saved.widgets[0] = { ...saved.widgets[0], cardColumns: 3, cardRows: 2, cardWidth: 310, cardHeight: 230 }

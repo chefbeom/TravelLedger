@@ -7,10 +7,8 @@ html body .app-shell.app-shell .calendar-overview-toolbar__intro span { font-siz
 html body .app-shell.app-shell .calendar-overview-toolbar__settings { margin-left: auto; }
 html body .app-shell.app-shell :is(.calendar-overview-toolbar, .calendar-query-toolbar) .button { min-height: 40px; padding: 7px 12px; white-space: nowrap; }
 html body .app-shell.app-shell .calendar-query-item { position: relative; min-width: 0; min-height: 0; }
-html body .app-shell.app-shell .calendar-query-item.grid-stack-item { position: absolute; }
-html body .app-shell.app-shell .calendar-query-item:not(.grid-stack-item) { top: auto !important; left: auto !important; width: 100% !important; height: 100% !important; }
 html body .app-shell.app-shell .calendar-query-item__content { position: absolute; inset: var(--calendar-layout-grid-margin); overflow: hidden; }
-html body .app-shell.app-shell .calendar-query-toolbar { display: flex; align-items: center; min-width: 0; height: 100%; box-sizing: border-box; padding: 12px 18px 12px 30px; margin: 0; border: 1px solid var(--line); background: var(--surface-panel); scroll-margin-top: 100px; overflow: auto; container-type: inline-size; }
+html body .app-shell.app-shell .calendar-query-toolbar { display: flex; align-items: safe center; min-width: 0; height: 100%; box-sizing: border-box; padding: 12px 18px 12px 30px; margin: 0; border: 1px solid var(--line); background: var(--surface-panel); scroll-margin-top: 100px; overflow: auto; container-type: inline-size; }
 html body .app-shell.app-shell .calendar-dashboard--editing .calendar-query-toolbar { cursor: grab; touch-action: none; }
 html body .app-shell.app-shell .calendar-dashboard--editing .calendar-query-toolbar :is(button, select) { cursor: pointer; touch-action: auto; }
 html body .app-shell.app-shell .calendar-query-toolbar__heading { position: relative; display: flex; align-items: center; min-height: 34px; padding-left: 12px; padding-right: 96px; margin-bottom: 10px; }
@@ -31,12 +29,6 @@ html body .app-shell.app-shell .calendar-draft-toolbar > div { display: flex; fl
 html body .app-shell.app-shell .calendar-draft-toolbar > div:first-child { flex: 1; }
 html body .app-shell.app-shell .calendar-draft-toolbar span { font-size: 12px; color: var(--text-soft); }
 html body .app-shell.app-shell .calendar-dashboard { position: relative; min-width: 0; }
-/* Only the ledger calendar opts out of the shared page's maximum width.
-   Its nine columns scale with the available width; saved coordinates do not. */
-html:not([data-layout-mode='mobile']) body .app-shell.app-shell .main-shell--standalone:has(.household-calendar-workspace) {
-  width: 100%;
-  max-width: none;
-}
 html:not([data-layout-mode='mobile']) body .app-shell.app-shell .household-calendar-workspace > :is(.calendar-overview-toolbar, .calendar-draft-toolbar, .household-calendar-aggregate-recovery, .calendar-dashboard) {
   box-sizing: border-box;
   width: 100%;
@@ -44,19 +36,17 @@ html:not([data-layout-mode='mobile']) body .app-shell.app-shell .household-calen
 }
 /* The dock is in flow on this page. Its animated sprite must not make the page wider. */
 html body .app-shell:has(.household-calendar-workspace) .pet-companion { overflow-x: clip; }
-html body .app-shell.app-shell .calendar-dashboard-grid:not(.grid-stack) { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); grid-auto-rows: var(--calendar-layout-cell-height); gap: 0; align-items: stretch; min-width: 0; }
-/* The guide shares GridStack's origin, cell pitch and content insets; no legacy board padding. */
-html body .app-shell.app-shell .calendar-dashboard-grid.grid-stack > .household-calendar-layout-guide {
-  left: var(--gs-item-margin-left);
-  right: var(--gs-item-margin-right);
-  top: var(--gs-item-margin-top);
-  column-gap: calc(var(--gs-item-margin-left) + var(--gs-item-margin-right));
-  row-gap: calc(var(--gs-item-margin-top) + var(--gs-item-margin-bottom));
+/* The ledger keeps the shared page width. Its view, preview and guides use one grid. */
+html body .app-shell.app-shell .calendar-dashboard-grid { position: relative; display: grid; grid-template-columns: repeat(var(--calendar-layout-grid-columns), minmax(0, 1fr)); grid-auto-rows: var(--calendar-layout-cell-height); gap: 0; align-items: stretch; min-width: 0; }
+html body .app-shell.app-shell .calendar-dashboard-grid > .household-calendar-layout-guide {
+  left: var(--calendar-layout-grid-margin);
+  right: var(--calendar-layout-grid-margin);
+  top: var(--calendar-layout-grid-margin);
+  gap: var(--calendar-layout-grid-gap);
   grid-template-columns: repeat(var(--calendar-layout-grid-columns), minmax(0, 1fr));
-  grid-auto-rows: calc(var(--gs-cell-height) - var(--gs-item-margin-top) - var(--gs-item-margin-bottom));
+  grid-auto-rows: calc(var(--calendar-layout-cell-height) - var(--calendar-layout-grid-gap));
 }
 html body .app-shell.app-shell .calendar-dashboard-item, html body .app-shell.app-shell .calendar-dashboard-content, html body .app-shell.app-shell .calendar-dashboard-panel { min-width: 0; width: 100%; height: 100%; min-height: 0; }
-/* Read mode uses the very same cell pitch and insets as GridStack edit mode. */
 html body .app-shell.app-shell .calendar-dashboard .calendar-dashboard-item { position: relative; width: 100% !important; height: 100% !important; top: auto !important; left: auto !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-dashboard-content { position: absolute; inset: var(--calendar-layout-grid-margin); width: auto; height: auto; overflow: hidden; border-radius: 14px; }
 html body .app-shell.app-shell .calendar-dashboard-panel { position: relative; container-type: inline-size; }
@@ -80,11 +70,6 @@ html body .app-shell.app-shell .calendar-dashboard .household-aggregate-card .ho
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-chart-preview-button { width: 100%; min-height: 150px; height: auto; padding: 0; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-chart--preview, html body .app-shell.app-shell .calendar-dashboard .household-aggregate-chart--preview svg { width: 100% !important; height: auto !important; min-height: 120px; max-height: 220px; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget-edit { align-self: flex-end; min-height: 34px; padding: 5px 10px; }
-html body .app-shell.app-shell .calendar-dashboard .grid-stack-item-content { border-radius: 14px; }
-/* Edit-mode borders fill their slots; oversized content scrolls inside the card, not outside it. */
-html body .app-shell.app-shell .calendar-dashboard .grid-stack-item > .grid-stack-item-content { overflow: hidden; }
-html body .app-shell.app-shell .calendar-dashboard .grid-stack-item .calendar-dashboard-panel { height: 100%; min-height: 0; }
-html body .app-shell.app-shell .calendar-dashboard .grid-stack-item .calendar-dashboard-panel > .panel { box-sizing: border-box; height: 100% !important; min-height: 0 !important; max-height: 100%; margin: 0; overflow-y: auto !important; overflow-x: hidden !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-calendar-panel-dragbar { padding: 10px 14px; color: var(--brand-readable-strong); cursor: move; background: var(--brand-soft); border-radius: 8px; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-chart-modal { z-index: 1200; }
 

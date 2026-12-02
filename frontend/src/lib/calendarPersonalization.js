@@ -1,3 +1,5 @@
+import { firstAvailableGridRow, fitGridResize } from './gridFootprint.js'
+
 export const PERSONALIZATION_SECTIONS = [
   { id: 'dashboard', label: '대시보드 구성', description: '표시·순서·배치와 크기' },
   { id: 'calendar', label: '달력 표시', description: '기본 보기와 거래 시트' },
@@ -11,15 +13,7 @@ export const personalizationChanged = (left, right) => JSON.stringify(left) !== 
 // Saved layout dimensions are in grid cells; only the row pitch is fixed.
 export const CALENDAR_DESKTOP_CELL_HEIGHT = 128
 export const CALENDAR_MOBILE_CELL_HEIGHT = 112
-
-// Keep the saved height on a width-only resize. When the user explicitly
-// changes the height, save the snapped size they chose, not a delta from an
-// unrelated height that may be smaller than the current content minimum.
-export function resizeCalendarPanelFromGesture(panel, before, size) {
-  if (!panel || !before || !size || !Number.isInteger(size.w) || !Number.isInteger(size.h)) return null
-  const w = size.w, h = size.h === before.h ? panel.h : size.h
-  return w === panel.w && h === panel.h ? null : { ...panel, w, h }
-}
+export const CALENDAR_LAYOUT_GRID_COLUMNS = 9
 
 // Desktop coordinates remain the source for the initial mobile ordering.
 // An explicit mobile reorder records ranks separately and never rewrites x/y.
@@ -81,45 +75,58 @@ export function remapMobileWidgets(beforeIds, afterIds, order, rows) {
   return { order: savedOrder ? savedOrder.map(remap) : null, rows: nextRows }
 }
 
-function compactCalendarPanels(panels, ordered, fittedPanels = panels) {
-  const fittedById = new Map(fittedPanels.map(panel => [panel.id, panel]))
-  const columnBottoms = Array(9).fill(0)
+function compactCalendarPanels(panels, ordered) {
+  const columnBottoms = Array(CALENDAR_LAYOUT_GRID_COLUMNS).fill(0)
   const placed = new Map()
   for (const panel of ordered) {
-    const fitted = fittedById.get(panel.id) || panel
-    const { id, x, w } = panel
-    const h = Math.max(panel.h, fitted.h)
+    const { id, x, w, h } = panel
     // A palette rests on the first support in its own columns. Never pull it
     // past a palette that it was placed below, or shift it sideways to fill a gap.
     const y = Math.max(...columnBottoms.slice(x, x + w))
     columnBottoms.fill(y + h, x, x + w)
-    placed.set(id, { ...fitted, x, y, w, h })
+    placed.set(id, { ...panel, y })
   }
   return panels.map(panel => placed.get(panel.id))
 }
 
-// Saved rows establish order, not blank space. Use the fitted heights only in
-// the view so expanding a form/widget never affects account settings.
-export function projectDesktopCalendarPanels(panels, display = panels) {
-  return compactCalendarPanels(panels, [...panels].sort((a, b) => a.y - b.y || a.x - b.x), display)
+export function projectDesktopCalendarPanels(panels) {
+  const ordered = [...panels].sort((a, b) => a.y - b.y || a.x - b.x)
+  // Older layouts used y only as an ordering hint. After a deliberate resize,
+  // keep the projected slots as exact anchors so shrinking doesn't pull neighbours in.
+  if (!panels.some(panel => panel.desktopSlotPinned)) return compactCalendarPanels(panels, ordered)
+  const occupied = [], placed = new Map()
+  for (const panel of [...ordered.filter(panel => panel.desktopSlotPinned), ...ordered.filter(panel => !panel.desktopSlotPinned)]) {
+    const rectangle = { ...panel, y: firstAvailableGridRow(panel, occupied) }
+    occupied.push(rectangle)
+    placed.set(panel.id, rectangle)
+  }
+  return panels.map(panel => placed.get(panel.id))
 }
 
-export function moveDesktopCalendarPanel(panels, display, id, target) {
-  const current = display.find(panel => panel.id === id)
+export function resizeDesktopCalendarPanel(panels, id, size) {
+  const before = panels.find(panel => panel.id === id)
+  if (!before || !Number.isInteger(size?.w) || !Number.isInteger(size?.h)) return null
+  const requested = {
+    w: Math.max(before.minW ?? 1, Math.min(before.maxW ?? CALENDAR_LAYOUT_GRID_COLUMNS, size.w)),
+    h: Math.max(before.minH ?? 1, Math.min(before.maxH ?? 12, size.h)),
+  }
+  const fitted = fitGridResize(before, requested, panels.filter(panel => panel.id !== id), CALENDAR_LAYOUT_GRID_COLUMNS)
+  if (fitted.w === before.w && fitted.h === before.h) return null
+  return panels.map(panel => ({ ...(panel.id === id ? fitted : panel), desktopSlotPinned: true }))
+}
+
+export function moveDesktopCalendarPanel(panels, id, target) {
+  const current = panels.find(panel => panel.id === id)
   if (!current) return null
-  const x = Math.max(0, Math.min(9 - current.w, target.x)), y = Math.max(0, target.y)
+  const x = Math.max(0, Math.min(CALENDAR_LAYOUT_GRID_COLUMNS - current.w, target.x)), y = Math.max(0, target.y)
   if (x === current.x && y === current.y) return null
 
-  // The drop row is in the rendered grid. Use it to place the moving palette
-  // before or after the others, then derive saved rows from their saved heights.
-  const visible = new Map(display.map(panel => [panel.id, panel]))
-  const order = panels.map(panel => panel.id === id ? { ...panel, x, y } : { ...panel, y: visible.get(panel.id).y })
+  // A move is an explicit reorder; reclaim the empty rows. A content update
+  // or resize doesn't enter this path.
+  const order = panels.map(panel => panel.id === id ? { ...panel, x, y } : panel)
     .sort((a, b) => a.y - b.y || (a.id === id ? -1 : b.id === id ? 1 : a.x - b.x))
   const layout = compactCalendarPanels(panels, order)
-  return projectDesktopCalendarPanels(layout, display).some(panel => {
-    const before = visible.get(panel.id)
-    return panel.x !== before.x || panel.y !== before.y
-  }) ? layout : null
+  return layout.some((panel, index) => panel.x !== panels[index].x || panel.y !== panels[index].y) ? layout : null
 }
 
 export function isPreferenceNavigationAllowed() {

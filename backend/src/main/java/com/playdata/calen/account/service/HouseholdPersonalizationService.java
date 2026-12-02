@@ -97,7 +97,9 @@ public class HouseholdPersonalizationService {
     public UserLayoutSettingResponse saveCompatibleLayout(Long ownerId, String scope, UserLayoutSettingRequest request) {
         lockOwner(ownerId);
         if ("household-calendar".equals(scope) && request != null && request.payload() != null && request.payload().isArray()) {
-            request = new UserLayoutSettingRequest(request.version(), preserveCalendarQuery(ownerId, request.payload()));
+            JsonNode merged = preserveCalendarQuery(ownerId, request.payload());
+            for (JsonNode panel : merged) validateDesktopSlots(panel);
+            request = new UserLayoutSettingRequest(request.version(), merged);
         }
         if ("household-calendar-view".equals(scope) && request != null && request.payload() instanceof ObjectNode incoming) {
             JsonNode current = layouts.getLayoutSetting(ownerId, scope).payload();
@@ -156,7 +158,7 @@ public class HouseholdPersonalizationService {
                 } else if (matching != null) {
                     // Older clients do not know these fields. Missing means
                     // preserve; an explicit null intentionally clears them.
-                    for (String key : Set.of("mobileOrder", "mobileHeight", "mobileWidgetOrder", "mobileWidgetRows")) {
+                    for (String key : Set.of("mobileOrder", "mobileHeight", "mobileWidgetOrder", "mobileWidgetRows", "desktopSlotPinned", "desktopWidgetPositions")) {
                         if (!matching.has(key) && existing.has(key)) matching.set(key, existing.get(key).deepCopy());
                     }
                 }
@@ -199,8 +201,29 @@ public class HouseholdPersonalizationService {
                         throw new BadRequestException("모바일 위젯 배치를 확인해 주세요.");
                 }
             }
+            validateDesktopSlots(panel);
         }
         if (!ids.containsAll(Set.of("aggregate", "calendar", "quick-entry", "sheet"))) throw new BadRequestException("기본 위젯 배치 정보가 누락되었습니다.");
+    }
+
+    private void validateDesktopSlots(JsonNode panel) {
+        JsonNode pinned = panel.get("desktopSlotPinned");
+        if (pinned != null && !pinned.isNull() && !pinned.isBoolean())
+            throw new BadRequestException("데스크톱 팔레트 위치 설정을 확인해 주세요.");
+        JsonNode positions = panel.get("desktopWidgetPositions");
+        if (positions == null || positions.isNull()) return;
+        if (!"aggregate".equals(panel.path("id").asText()) || !positions.isArray() || positions.size() != 6)
+            throw new BadRequestException("데스크톱 집계 위젯 배치를 확인해 주세요.");
+        for (JsonNode position : positions) {
+            if (position.isNull()) continue;
+            if (!isGridCoordinate(position.path("x"), 9) || !isGridCoordinate(position.path("y"), 6 * 12))
+                throw new BadRequestException("데스크톱 집계 위젯 배치 범위를 확인해 주세요.");
+        }
+    }
+
+    private boolean isGridCoordinate(JsonNode coordinate, int exclusiveLimit) {
+        return coordinate.isIntegralNumber() && coordinate.canConvertToInt()
+                && coordinate.asInt() >= 0 && coordinate.asInt() < exclusiveLimit;
     }
 
     private void validatePreferences(JsonNode preferences) {

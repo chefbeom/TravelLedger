@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { ensureCalendarQueryPalette } from '../src/lib/calendarQueryLayout.js'
 import { orderedMobilePanels } from '../src/lib/calendarPersonalization.js'
-import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
 
 const widget = page => page.locator('.calendar-widget[data-aggregate-index="0"]')
 const editor = page => page.getByRole('dialog', { name: '개인화 설정', exact: true })
@@ -24,7 +24,7 @@ test('separate computers restore the complete account settings and old device ca
   // This scenario edits the desktop grid; mobile-specific editing is covered
   // by calendar-cross-device.spec.js using independent browser contexts.
   await page.setViewportSize({ width: 1440, height: 900 })
-  const state = await mockPersonalization(page, { layoutUpdatedAt: '2026-10-20T12:00:00Z' })
+  const state = await mockPersonalization(page, { saved: withFirstWidgetResizeRoom(), layoutUpdatedAt: '2026-10-20T12:00:00Z' })
   await openSettings(page)
   await tab(page, '집계 위젯')
   await editor(page).getByLabel('위젯 이름', { exact: true }).fill('다른 컴퓨터에서도 유지')

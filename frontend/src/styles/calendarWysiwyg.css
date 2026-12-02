@@ -1,7 +1,7 @@
 /* Direct tools preserve identical palette/widget geometry in view and edit modes. */
 /* Reserve grip space in both modes so the edit overlay never covers the first title characters. */
 html body .app-shell.app-shell .calendar-dashboard .panel__header > div:first-child { padding-left: 12px; }
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-card__eyebrow { padding-left: 10px; padding-right: 38px; }
+.calendar-widget-heading { --widget-grip-width: 16px; position: relative; min-width: 0; padding-inline: var(--widget-grip-width) 38px; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-palette-tools { position: absolute; top: 6px; right: 8px; z-index: 8; display: flex; gap: 4px; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-palette-tools .button { min-height: 32px; padding: 5px 8px; font-size: 12px; white-space: nowrap; box-shadow: none !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-aggregate-tools { position: static; flex-wrap: nowrap; min-width: 0; }
@@ -21,14 +21,13 @@ html body .app-shell.app-shell .calendar-dashboard .calendar-aggregate-tools .bu
 .calendar-dashboard--editing .panel__header, .calendar-dashboard--editing .household-calendar-panel-dragbar { cursor: grab; touch-action: none; }
 .calendar-dashboard--editing .panel__header button, .calendar-dashboard--editing [data-no-drag] { touch-action: auto; }
 .calendar-dashboard--editing .panel__header button { cursor: pointer; }
-.calendar-dashboard--editing .calendar-dashboard-grid.grid-stack { overflow-anchor: none; }
+.calendar-dashboard--editing .calendar-dashboard-grid { overflow-anchor: none; }
 .calendar-palette-move-handle:active, .calendar-widget-move-handle:active, [data-desktop-palette-moving='true'] :is(.panel__header, .household-calendar-panel-dragbar, .calendar-query-toolbar, .calendar-palette-move-handle) { cursor: grabbing !important; }
-[data-palette-selected='true'] > :is(.grid-stack-item-content, .calendar-dashboard-content) { outline: 2px solid var(--brand-readable-strong); outline-offset: -2px; }
+[data-palette-selected='true'] > .calendar-dashboard-content { outline: 2px solid var(--brand-readable-strong); outline-offset: -2px; }
 .calendar-palette-move-handle:focus-visible, .calendar-widget-move-handle:focus-visible, .calendar-mobile-resize:focus-visible, .calendar-desktop-resize:focus-visible { outline: 2px solid var(--brand-readable-strong); outline-offset: 1px; }
-[data-desktop-palette-moving='true'] > .grid-stack-item-content { outline: 2px dashed var(--brand-readable-strong); outline-offset: -2px; }
-[data-desktop-palette-moving='true'] > .grid-stack-item-content::after { content: '여기에 배치'; position: absolute; top: 50%; left: 50%; z-index: 20; transform: translate(-50%, -50%); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--brand-readable-strong); color: var(--text); background: var(--surface-panel); font-size: 13px; white-space: nowrap; pointer-events: none; }
+[data-desktop-palette-moving='true'] > .calendar-dashboard-content { outline: 2px dashed var(--brand-readable-strong); outline-offset: -2px; }
+[data-desktop-palette-moving='true'] > .calendar-dashboard-content::after { content: '여기에 배치'; position: absolute; top: 50%; left: 50%; z-index: 20; transform: translate(-50%, -50%); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--brand-readable-strong); color: var(--text); background: var(--surface-panel); font-size: 13px; white-space: nowrap; pointer-events: none; }
 html body .app-shell.app-shell .calendar-dashboard :is(.calendar-desktop-resize, .calendar-mobile-resize) { position: absolute; right: 4px; bottom: 4px; z-index: 10; width: 24px; height: 24px; background: none; border-right: 3px solid var(--brand-readable-strong); border-bottom: 3px solid var(--brand-readable-strong); cursor: nwse-resize; touch-action: none; transform: none; }
-html body .app-shell.app-shell .calendar-dashboard > .grid-stack > .grid-stack-item > .ui-resizable-handle { display: none; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-mobile-resize { cursor: ns-resize; }
 .calendar-direct-ghost { position: fixed; z-index: 1700; pointer-events: none; box-sizing: border-box; width: 220px; max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 14px 18px; background: var(--surface-panel); color: var(--text); border: 2px solid var(--brand-readable-strong); border-radius: 10px; box-shadow: 0 12px 32px #0004; }
 [data-palette-drop-target='true']::before { content: '여기에 배치'; position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; border: 3px dashed var(--brand-readable-strong); background: var(--brand-soft); color: var(--text); font-weight: 700; pointer-events: none; }
@@ -65,13 +64,12 @@ html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-a
 .calendar-widget [contenteditable='plaintext-only'] { cursor: text; outline-offset: 3px; }
 .calendar-widget [contenteditable='plaintext-only']:focus { outline: 1px dashed var(--brand-readable-strong); }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget-edit { position: absolute; top: 3px; right: 3px; z-index: 3; min-height: 28px; padding: 3px 7px; font-size: 11px; opacity: 0; }
-.calendar-widget-move-handle { position: absolute; top: 4px; left: 0; z-index: 3; width: 18px; height: 30px; display: grid; place-items: center; color: var(--text-soft); cursor: grab; touch-action: none !important; user-select: none; opacity: 0; }
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget-resize { position: absolute; right: 3px; bottom: 3px; z-index: 3; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-right: 3px solid var(--brand-readable-strong); border-bottom: 3px solid var(--brand-readable-strong); border-radius: 0; background: transparent !important; border-color: var(--brand-readable-strong) !important; box-shadow: none !important; cursor: nwse-resize; touch-action: none !important; opacity: 0; }
+.calendar-dashboard--editing .calendar-widget { cursor: grab; }
+.calendar-widget-move-handle { position: absolute; inset-block: 0; inset-inline-start: 0; width: var(--widget-grip-width); min-height: 0; display: grid; place-items: center; color: var(--text); cursor: grab; touch-action: none !important; user-select: none; }
+html body .app-shell.app-shell .calendar-dashboard .calendar-widget-resize { position: absolute; right: 3px; bottom: 3px; z-index: 3; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-right: 3px solid var(--brand-readable-strong); border-bottom: 3px solid var(--brand-readable-strong); border-radius: 0; background: transparent !important; border-color: var(--brand-readable-strong) !important; box-shadow: none !important; cursor: nwse-resize; touch-action: none !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget:hover > .calendar-widget-edit,
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget:focus-within > .calendar-widget-edit,
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget[data-aggregate-selected='true'] > .calendar-widget-edit,
-.calendar-widget:is(:hover, :focus-within, [data-aggregate-selected='true']) > .calendar-widget-move-handle,
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget:is(:hover, :focus-within, [data-aggregate-selected='true']) > .calendar-widget-resize { opacity: 1; }
+html body .app-shell.app-shell .calendar-dashboard .calendar-widget[data-aggregate-selected='true'] > .calendar-widget-edit { opacity: 1; }
 .calendar-widget[data-widget-drop-target='true'] { outline: 3px dashed var(--brand-readable-strong) !important; outline-offset: -3px; }
 
 /* One appearance contract for the saved card, edit canvas and settings preview.
@@ -104,6 +102,7 @@ html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .c
   flex: none; align-content: start !important; align-self: stretch !important; gap: 4px !important;
 }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget .household-aggregate-card__eyebrow {
+  display: block; padding: 0 !important;
   font-size: var(--calendar-widget-title-size) !important; line-height: 1.4 !important;
   color: var(--calendar-widget-color, var(--text)) !important;
   -webkit-text-fill-color: currentColor !important;
@@ -146,7 +145,7 @@ html body .app-shell.app-shell .calendar-dashboard .calendar-dashboard-panel > .
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .household-aggregate-header { margin-bottom: 4px !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget { padding: 4px !important; row-gap: 2px !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__copy { gap: 2px !important; }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__eyebrow { padding-left: 16px; line-height: 1.15 !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__eyebrow { line-height: 1.15 !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__copy strong { line-height: 1.1 !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget :is(.household-aggregate-card__copy small, .household-aggregate-card__meta, .household-aggregate-goal__stats) { line-height: 1.15 !important; }
 .personalization-preview > strong { font-size: var(--calendar-widget-title-size); }
@@ -176,6 +175,8 @@ html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[da
 .calendar-inline-editor :focus-visible { outline: 2px solid var(--brand-readable-strong); outline-offset: 2px; }
 .calendar-inline-editor footer { display: flex; justify-content: flex-end; padding-top: 14px; }
 @media (max-width: 760px) {
+  .calendar-widget-heading { --widget-grip-width: 22px; }
+  .calendar-widget-move-handle { inset-block-start: -4px; }
   .calendar-inline-editor { max-height: 55dvh; }
   .calendar-inline-editor .button, .calendar-inline-editor label :is(input:not([type='checkbox']), select) { min-height: 44px; }
   .calendar-palette-move-handle { width: 24px; height: 44px; top: 4px; }

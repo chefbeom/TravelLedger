@@ -1210,8 +1210,8 @@ const receiptPendingReviewIds = computed(() => pendingReceiptReviewIds(
   props.receiptOcr?.reviewSummaryRequests, props.receiptOcr?.historyItems,
   receiptReviewItems.value, props.receiptOcr?.appliedEntryMarkers,
 ))
-const receiptPendingReviewCount = computed(() => receiptPendingReviewIds.value.length)
 const receiptUnreadReviewCount = computed(() => unreadReceiptReviewIds(receiptPendingReviewIds.value, receiptSeenReviewIds.value).length)
+const receiptNotificationCount = computed(() => receiptOcrView.value === 'history' ? 0 : receiptUnreadReviewCount.value)
 // Visiting history acknowledges all completed requests, including other pages.
 // This changes notifications only; approval and entry usage remain untouched.
 watch([() => props.receiptOcr?.isOpen, receiptOcrView, receiptPendingReviewIds], ([isOpen, view, pendingIds]) => {
@@ -4599,6 +4599,10 @@ defineExpose({
         <button type="button" class="button button--primary" @click="toggleLayoutEditMode">대시보드 편집</button>
       </div>
     </section>
+    <nav class="household-mobile-calendar-actions" aria-label="모바일 가계부 빠른 작업">
+      <button v-if="isQuickEntryPanelEnabled" type="button" class="button button--primary" @click="scrollToEntryEditor">빠른 거래 입력</button>
+      <button type="button" class="button button--secondary" aria-label="거래 시트 바로 가기" @click="openTransactionSheet">거래 시트</button>
+    </nav>
 
     <section v-if="isAggregateEditMode" id="household-calendar-layout-editor" class="calendar-draft-toolbar" aria-label="개인 설정 편집" aria-live="polite">
       <div><strong>대시보드 편집 중</strong><span>{{ personalizationDirty ? '저장하지 않은 변경사항' : '변경사항 없음' }} · 윗부분을 잡아 이동 · 모서리로 크기 조절 · 카드 옆에서 내용 편집</span><span v-if="directGesture?.label" role="status">{{ directGesture.label }}</span></div>
@@ -5522,11 +5526,11 @@ defineExpose({
             type="button"
             :class="['receipt-ocr-modal__nav-button', { 'is-active': receiptOcrView === 'history' }]"
             aria-label="분석 내용 확인 및 불러오기"
-            :aria-describedby="receiptUnreadReviewCount ? 'receipt-review-pending-badge' : undefined"
+            :aria-describedby="receiptNotificationCount ? 'receipt-review-pending-badge' : undefined"
             @click="setReceiptOcrModalView('history')"
           >
             분석 내용 확인 및 불러오기
-            <span v-if="receiptUnreadReviewCount" id="receipt-review-pending-badge" class="receipt-ocr-review-badge" role="status" :aria-label="`새 분석 완료 요청 ${receiptUnreadReviewCount}건`">{{ receiptUnreadReviewCount }}</span>
+            <span v-if="receiptNotificationCount" id="receipt-review-pending-badge" class="receipt-ocr-review-badge" role="status" :aria-label="`새 분석 완료 요청 ${receiptNotificationCount}건`">{{ receiptNotificationCount }}</span>
           </button>
           <button
             type="button"
@@ -5564,9 +5568,9 @@ defineExpose({
             <h3>이미지에서 거래 내역을 간편하게 정리하세요.</h3>
             <p>영수증이나 결제 내역을 선택해 분석하고, 내용을 확인한 뒤 가계부에 반영할 수 있습니다.</p>
           </div>
-          <div v-if="receiptPendingReviewCount" class="receipt-ocr-welcome__pending" role="status">
-            <span v-if="receiptUnreadReviewCount" class="receipt-ocr-review-dot" aria-hidden="true"></span>
-            <div><strong>완료된 분석 {{ receiptPendingReviewCount }}건이 검수를 기다리고 있습니다.</strong><p>아직 사용하지 않은 거래 후보가 있는 요청입니다. 내용을 열어 확인해 주세요.</p></div>
+          <div v-if="receiptNotificationCount" class="receipt-ocr-welcome__pending" role="status">
+            <span class="receipt-ocr-review-dot" aria-hidden="true"></span>
+            <div><strong>새로 완료된 분석 {{ receiptNotificationCount }}건이 있습니다.</strong><p>분석 기록에서 거래 후보를 확인할 수 있습니다.</p></div>
             <button type="button" class="button button--primary" @click="setReceiptOcrModalView('history')">대기 결과 확인</button>
           </div>
           <p v-else-if="receiptOcr?.isReviewSummaryLoading" role="status">검수 대기 내역을 확인하고 있습니다.</p>

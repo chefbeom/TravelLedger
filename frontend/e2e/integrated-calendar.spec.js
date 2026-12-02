@@ -39,7 +39,7 @@ test('mobile browser back closes native calendar settings before navigation', as
   expect(page.url()).toBe(initialUrl)
 })
 
-async function mockCalendar(page, { theme = 'default' } = {}) {
+async function mockCalendar(page, { theme = 'default', dense = false } = {}) {
   const state = { requests: [], delayMs: 0, conflict: false, events: [], errors: [], writes: [], selected: false, sharedAvailable: true, failPlaces: false, failRecordOptions: false, failCategories: false, importedPlace: false, mapAdded: false, mapSelected: false, mapAvailable: true, routeMode: false, adjustments: false }
   page.on('pageerror', error => state.errors.push(error.message))
   if (theme === 'toss') await page.addInitScript(() => localStorage.setItem('calen-theme-mode', 'toss'))
@@ -91,6 +91,10 @@ async function mockCalendar(page, { theme = 'default' } = {}) {
     else if (path === '/api/integrated-calendar/shared-map/21/day') json = { id: 21, title: '친구 장소 모음', entries: [{ id: 7, placeId: 55, sourceKind: 'VISIT', placeName: '친구 장소', title: '친구 방문', photoCount: 0 }] }
     else if (path === '/api/integrated-calendar/shared-map/21/map' || path === '/api/integrated-calendar/shared-map/21/overview') json = { collections: [], places: [], visits: [], totalPlaces: 0, totalPages: 0, readOnly: true, visitsIncluded: true, title: '친구 장소 모음' }
     else if (path === '/api/integrated-calendar/shared-map/21/place-source/55') json = { place: { id: 55, name: '친구 장소', latitude: 37, longitude: 127, visited: true, visitCount: 1, collectionIds: [] }, visit: { id: 'visit:7', placeId: 55, title: '친구 방문', date: '2024-02-15', photos: [] } }
+    else if (path === '/api/integrated-calendar/day/ledger' && dense && url.searchParams.get('date') === '2024-02-15') json = Array.from({ length: 28 }, (_, index) => ({
+      id: index + 1, title: `검증 거래 ${index + 1}`, entryDate: '2024-02-15', entryTime: `10:${String(index).padStart(2, '0')}`,
+      entryType: index % 2 ? 'INCOME' : 'EXPENSE', amount: 1000 + index, paymentMethodName: '카드',
+    }))
     else if (path === '/api/integrated-calendar/day/ledger' && state.adjustments) json = [
       { id: 4, title: '취소된 구매', entryDate: '2024-02-15', entryTime: '10:00', entryType: 'EXPENSE', amount: 30000, paymentMethodName: '카드', cancelledAt: '2024-02-15T10:00:00', financiallyExcluded: true },
       { id: 5, title: '환불 입금', entryDate: '2024-02-15', entryTime: '11:00', entryType: 'INCOME', amount: 25000, paymentMethodName: '현금', adjustmentType: 'REFUND', adjustmentOriginId: 4, adjustmentPrincipal: 30000, adjustmentDeduction: 5000, adjustmentExtra: 0 },
@@ -100,6 +104,9 @@ async function mockCalendar(page, { theme = 'default' } = {}) {
       { id: 1, title: '분할 거래', entryDate: '2024-02-15', entryTime: '00:00', entryType: 'EXPENSE', amount: 30000, paymentMethodName: '카드', splitPaymentGroupId: 'g', splitPaymentCount: 2, installmentMonths: 3 },
       { id: 2, title: '분할 거래', entryDate: '2024-02-15', entryTime: '00:00', entryType: 'EXPENSE', amount: 20000, paymentMethodName: '현금', splitPaymentGroupId: 'g', splitPaymentCount: 2 },
     ] : []
+    else if (path === '/api/integrated-calendar/day/places' && dense && url.searchParams.get('date') === '2024-02-15') json = [
+      { id: 29, placeId: 4, placeName: '서울 장소', title: '사진 타일 검증', time: '10:39', categories: [], photoCount: 1, thumbnailPhotoId: 5, sourceKind: 'VISIT' },
+    ]
     else if (path === '/api/integrated-calendar/day/places' && state.importedPlace) json = [
       { id: 17, placeId: 4, placeName: '서울 장소', title: '여행 원본', categories: [], photoCount: 0, sourceKind: 'TRAVEL_IMPORT', sourceTravelRecordId: 17 },
       { id: 18, placeId: 4, placeName: '서울 장소', title: '별도 방문', categories: [], photoCount: 0, sourceKind: 'VISIT', sourceTravelRecordId: 17 },
@@ -124,6 +131,30 @@ async function mockCalendar(page, { theme = 'default' } = {}) {
   await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /지출/)
   return state
 }
+
+test('adjacent months are shaded and busy days use tiles without stretching the month grid', async ({ page }) => {
+  await mockCalendar(page, { theme: 'toss', dense: true })
+  const adjacent = dayCell(page, '2024-03-01')
+  await expect(adjacent.locator('.integrated-calendar__month-label')).toHaveText('3월')
+  expect(await adjacent.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(await dayCell(page, '2024-02-16').evaluate(el => getComputedStyle(el).backgroundColor))
+  await openDayPanel(page)
+  const tiles = page.locator('.integrated-calendar__tile')
+  await expect(tiles.locator('[data-tone="income"]')).toHaveCount(14)
+  await expect(tiles.locator('[data-tone="expense"]')).toHaveCount(14)
+  const photoTile = tiles.getByRole('button', { name: /사진 타일 검증/ })
+  await expect(photoTile.locator('img')).toHaveAttribute('src', /photos\/5\/content/)
+  await expect(photoTile).toHaveText('')
+  const compact = await isCompact(page)
+  const details = page.locator('.integrated-calendar__details')
+  const month = page.locator('.integrated-calendar__month')
+  if (!compact) expect((await details.boundingBox()).height).toBeCloseTo((await month.boundingBox()).height, 0)
+  await page.getByRole('button', { name: '상세 목록', exact: true }).click()
+  await expect(entries(page).filter({ hasText: '검증 거래' })).toHaveCount(28)
+  if (!compact) {
+    expect((await details.boundingBox()).height).toBeCloseTo((await month.boundingBox()).height, 0)
+    expect(await details.locator('.integrated-calendar__timeline-area').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  }
+})
 
 test('mobile prioritizes the calendar while filters remain keyboard accessible', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

@@ -8,7 +8,7 @@ const photos = [1, 2, 3, 4].map(id => ({ id, mediaId: id, clusterId: id === 4 ? 
 const clusters = [10, 20].map(id => { const members = photos.filter(p => p.clusterId === id); return { ...members[0], id, representativeMediaId: members[0].id, representativePhotoUrl: members[0].photoUrl, photoCount: members.length, memoryCount: members.length } })
 const overview = { includedPlanCount: 1, markers: [], routes: [], photoPins: photos, photoClusters: clusters }
 
-async function mock(page, authenticated = true) {
+async function mock(page, authenticated = true, recurringRules = []) {
   const settings = calendarSettings()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -27,7 +27,8 @@ async function mock(page, authenticated = true) {
     else if (path === '/api/account/preferences/household-aggregates') json = { widgets: settings.widgets }
     else if (path === '/api/account/preferences/household-personalization') json = settings
     else if (path === '/api/record-shares/counts') json = { ledger: 0, travel: 0 }
-    else if (['/api/statistics/category-breakdown', '/api/statistics/payment-breakdown', '/api/statistics/compare', '/api/record-shares/groups', '/api/travel/plans', '/api/recurring-ledger/rules', '/api/recurring-ledger/occurrences/pending', '/api/file/photos', '/api/file/recent', '/api/travel/photo-frame-media'].includes(path)) json = []
+    else if (path === '/api/recurring-ledger/rules') json = recurringRules
+    else if (['/api/statistics/category-breakdown', '/api/statistics/payment-breakdown', '/api/statistics/compare', '/api/record-shares/groups', '/api/travel/plans', '/api/recurring-ledger/occurrences/pending', '/api/file/photos', '/api/file/recent', '/api/travel/photo-frame-media'].includes(path)) json = []
     else if (path.includes('/photo-clusters/')) { const id = Number(path.split('/').at(-1)); const members = photos.filter(p => p.clusterId === id); json = { id, representativeMediaId: members[0]?.id, representativePhoto: members[0], photos: members, page: 0, size: 12, totalPhotoCount: members.length, hasNext: false } }
     else if (path === '/api/travel/my-map') json = overview
     else if (path === '/api/travel/public/map-shares/mobile-fixture') json = { token: 'mobile-fixture', title: '공유 지도 검증', ownerDisplayName: '테스터', overview }
@@ -35,6 +36,26 @@ async function mock(page, authenticated = true) {
   })
   return errors
 }
+
+test('recurring rules show ten per page and sort nearest dates with upcoming ties first', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-06T12:00:00+09:00'))
+  await mock(page, true, Array.from({ length: 12 }, (_, index) => ({
+    id: index + 1, title: `자동이체 ${index + 1}번`, active: true, entryType: 'EXPENSE', amount: 5000, frequency: 'MONTHLY',
+    startDate: '2026-12-01', nextDueDate: `2026-12-${String(index + 1).padStart(2, '0')}`,
+  })))
+  await page.goto('/#household')
+  await page.getByRole('button', { name: '정기결제', exact: true }).click()
+  const rules = page.locator('.recurring-ledger-list--compact .recurring-ledger-item')
+  const pagination = page.getByTestId('recurring-rule-pagination')
+  await expect(rules).toHaveCount(10)
+  await pagination.getByRole('button', { name: '다음' }).click()
+  await expect(rules).toHaveCount(2)
+  await page.getByRole('combobox', { name: '정기 입출금 정렬', exact: true }).selectOption('near')
+  await expect(pagination).toContainText('1 / 2 페이지')
+  await expect(rules.nth(0)).toContainText('자동이체 6번')
+  await expect(rules.nth(1)).toContainText('자동이체 7번')
+  await expect(rules.nth(2)).toContainText('자동이체 5번')
+})
 
 async function mountMap(page, kind) {
   await page.goto('/')

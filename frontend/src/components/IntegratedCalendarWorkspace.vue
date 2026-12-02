@@ -233,6 +233,7 @@ onBeforeUnmount(() => {
 .integrated-calendar {
   --ic-surface: var(--surface-elevated, #faf8f2);
   --ic-surface-muted: var(--surface-soft, #ebe8dd);
+  --ic-month-adjacent: #e2e5d9;
   --ic-panel: var(--panel-bg, #f4f1e8);
   --ic-line: var(--line, #a3b18a);
   --ic-text: var(--text);
@@ -255,6 +256,7 @@ onBeforeUnmount(() => {
 :root[data-theme='toss'] .integrated-calendar {
   --ic-surface: var(--dark-card, #20292c);
   --ic-surface-muted: var(--dark-surface, #1d2427);
+  --ic-month-adjacent: #141a1d;
   --ic-panel: var(--dark-surface-raised, #1b2225);
   --ic-line: var(--line, #4a595d);
   --ic-accent: #9bd3a3;
@@ -281,7 +283,7 @@ onBeforeUnmount(() => {
 .integrated-calendar { word-break: keep-all; display: grid; gap: .625rem; min-width: 0; padding: clamp(.6rem, 1.2vw, 1.5rem); }
 .integrated-calendar h1,.integrated-calendar h2,.integrated-calendar h3,.integrated-calendar p { margin: 0; }
 .integrated-calendar__layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem); align-items: start; gap: 1rem; }
-.integrated-calendar__details { position: sticky; top: 1rem; min-width: 0; max-height: calc(100dvh - 2rem); overflow: auto; padding: 1rem; border: 1px solid var(--ic-line); background: var(--ic-panel); }
+.integrated-calendar__details { align-self: stretch; contain: size; min-width: 0; min-height: 0; box-sizing: border-box; overflow: hidden; padding: .75rem; border: 1px solid var(--ic-line); background: var(--ic-panel); }
 .integrated-calendar .integrated-calendar__peek { position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .5rem 1rem calc(.5rem + env(safe-area-inset-bottom)); text-align: left; font-weight: 700; background-color: var(--ic-panel) !important; border: 1px solid var(--ic-accent) !important; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; }
 .integrated-calendar .integrated-calendar__peek { display: flex; gap: 0; }
 .integrated-calendar__peek-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

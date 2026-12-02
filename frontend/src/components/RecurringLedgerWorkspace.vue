@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { sortRecurringRulesNearToday } from '../lib/recurringRuleOrder.js'
 import {
   approveRecurringLedgerOccurrence,
   createRecurringLedgerRule,
@@ -51,16 +52,17 @@ const action = ref('')
 const errorMessage = ref('')
 const feedback = ref('')
 const editingRuleId = ref(null)
-const RECURRING_RULES_PAGE_SIZE = 5
+const RECURRING_RULES_PAGE_SIZE = 10
 const ruleFilter = ref('ALL')
+const ruleSort = ref('default')
+const sortToday = ref(getToday())
 const rulePage = ref(1)
 
 const filteredRules = computed(() => {
-  if (ruleFilter.value === 'INCOME' || ruleFilter.value === 'EXPENSE') {
-    return rules.value.filter((rule) => rule.entryType === ruleFilter.value)
-  }
-  return rules.value
+  const matched = ruleFilter.value === 'ALL' ? rules.value : rules.value.filter(rule => rule.entryType === ruleFilter.value)
+  return ruleSort.value === 'near' ? sortRecurringRulesNearToday(matched, sortToday.value) : matched
 })
+watch(ruleSort, () => { sortToday.value = getToday(); rulePage.value = 1 })
 
 const totalRulePages = computed(() => Math.max(1, Math.ceil(filteredRules.value.length / RECURRING_RULES_PAGE_SIZE)))
 const paginatedRules = computed(() => {
@@ -696,7 +698,7 @@ function formatRuleSchedule(rule) {
           </div>
         </section>
 
-        <section class="panel panel--compact">
+        <section class="panel panel--compact recurring-ledger-rules">
           <div class="panel__header">
             <div>
               <h3>등록된 정기 입출금</h3>
@@ -739,6 +741,7 @@ function formatRuleSchedule(rule) {
                 {{ option.label }} <span>{{ option.count }}</span>
               </button>
             </div>
+            <label class="recurring-ledger-sort">정렬 <select v-model="ruleSort" aria-label="정기 입출금 정렬"><option value="default">기본 순서</option><option value="near">오늘과 가까운 예정일순</option></select></label>
             <span class="recurring-ledger-filter-bar__summary">{{ rulePageSummary }}</span>
           </div>
 
@@ -749,23 +752,20 @@ function formatRuleSchedule(rule) {
           <div v-else-if="!filteredRules.length" class="panel__empty">
             선택한 구분의 정기 입출금이 없습니다.
           </div>
-          <div v-else class="recurring-ledger-list">
+          <div v-else class="recurring-ledger-list recurring-ledger-list--compact">
             <article
               v-for="rule in paginatedRules"
               :key="rule.id"
               :class="['recurring-ledger-item', entryTypeClass(rule.entryType), { 'recurring-ledger-item--inactive': !rule.active }]"
             >
-              <div>
+              <div class="recurring-ledger-item__copy">
                 <div class="recurring-ledger-item__title">
-                  <strong>{{ rule.title }}</strong>
+                  <strong :title="`${rule.title} · 시작 ${formatDate(rule.startDate)}${rule.endDate ? ` · 종료 ${formatDate(rule.endDate)}` : ''}`">{{ rule.title }}</strong>
                   <span :class="['chip', rule.entryType === 'INCOME' ? 'chip--income' : 'chip--expense']">{{ entryTypeLabel(rule.entryType) }}</span>
                   <span v-if="!rule.active" class="chip chip--neutral">일시정지</span>
                 </div>
-                <p>{{ formatAmount(rule.amount) }} · {{ formatRuleSchedule(rule) }} · {{ formatCategory(rule) }}</p>
-                <small>
-                  {{ formatDate(rule.startDate) }}<template v-if="rule.endDate"> ~ {{ formatDate(rule.endDate) }}</template>
-                  <template v-if="rule.active && rule.nextDueDate"> · 다음 예정 {{ formatDate(rule.nextDueDate) }}</template>
-                </small>
+                <p :title="`${formatAmount(rule.amount)} · ${formatRuleSchedule(rule)} · ${formatCategory(rule)}`">{{ formatAmount(rule.amount) }} · {{ formatRuleSchedule(rule) }} · {{ formatCategory(rule) }}</p>
+                <small v-if="rule.active && rule.nextDueDate" class="recurring-ledger-item__due">다음 예정 {{ formatDate(rule.nextDueDate) }}</small>
               </div>
               <div class="recurring-ledger-item__actions">
                 <button class="button button--secondary" type="button" :disabled="isSubmitting" @click="editRule(rule)">수정</button>
@@ -1116,5 +1116,24 @@ function formatRuleSchedule(rule) {
   .recurring-ledger-filter-bar__summary {
     margin-left: 0;
   }
+}
+.recurring-ledger-sort { display: flex; align-items: center; gap: .4rem; font-size: .8rem; }
+.recurring-ledger-sort select { min-height: 2.25rem; max-width: 100%; }
+.recurring-ledger-rules { container-type: inline-size; }
+.recurring-ledger-list--compact { gap: 4px; }
+.recurring-ledger-list--compact .recurring-ledger-item { padding: 6px 8px; gap: 6px; }
+.recurring-ledger-list--compact .recurring-ledger-item__copy { flex: 1; min-width: 0; }
+.recurring-ledger-list--compact .recurring-ledger-item__title { flex-wrap: nowrap; gap: .25rem; }
+.recurring-ledger-list--compact .recurring-ledger-item__title strong,
+.recurring-ledger-list--compact .recurring-ledger-item p { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recurring-ledger-list--compact .recurring-ledger-item :is(p, small) { margin: 1px 0 0; }
+.recurring-ledger-list--compact .recurring-ledger-item__actions { gap: 4px; }
+.recurring-ledger-list--compact .recurring-ledger-item__actions .button { min-height: 30px !important; padding: 3px 6px !important; font-size: .75rem; }
+@container (min-width: 42rem) {
+  .recurring-ledger-list--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recurring-ledger-list--compact .recurring-ledger-item { align-items: stretch; flex-direction: column; }
+}
+@media (pointer: coarse) {
+  .recurring-ledger-list--compact .recurring-ledger-item__actions .button, .recurring-ledger-sort select { min-height: 44px !important; }
 }
 </style>

@@ -791,13 +791,15 @@ function getUnobscuredCenter(target, zoom, withPopup = false) {
   return mapInstance.unproject(mapInstance.project(target, zoom).add(size.divideBy(2).subtract(desired)), zoom)
 }
 
-function fitToAll({ animate = true } = {}) {
+function fitToAll({ animate = true, bounds = null } = {}) {
   if (!mapInstance) {
     return
   }
   focusZoomInFlight = null
 
-  const bounds = collectBounds()
+  // Mobile chrome can change the canvas size in the same render as the data.
+  if (props.preserveUserView) mapInstance.invalidateSize({ animate: false, pan: false, debounceMoveend: true })
+  bounds ??= collectBounds()
   if (!bounds.length) {
     mapInstance.setView(DEFAULT_CENTER, DEFAULT_ZOOM, {
       animate,
@@ -906,10 +908,16 @@ function buildClusterIcon(aggregate, active) {
   })
 }
 
+let renderedUnifiedRoutes = null
 function renderRoutes() {
   if (!routeLayer) {
     return
   }
+
+  // The unified workspace replaces this array only when route sources change.
+  // A viewport response for places must not rebuild every polyline and tooltip.
+  if (props.preserveUserView && props.routes === renderedUnifiedRoutes) return
+  renderedUnifiedRoutes = props.routes
 
   routeLayer.clearLayers()
 
@@ -1239,16 +1247,19 @@ function previewAnchorIdentity(aggregate) {
 }
 
 function renderMap({ shouldFit = false } = {}) {
+  if (!mapInstance) return
   renderRoutes()
 
-  const hasDataBounds = collectBounds().length > 0
-  if (props.autoFitReady && (!props.preserveUserView || !hasUserNavigated) && (!hasFittedInitialView || shouldFit || (hasDataBounds && !hasFittedDataView))) {
-    hasFittedInitialView = true
-    hasFittedDataView = hasDataBounds || hasFittedDataView
-    fitToAll({ animate: !shouldFit && !props.preserveUserView })
-    queueMapResize()
-    scheduleRenderClusters(0)
-    return
+  if (props.autoFitReady && (!props.preserveUserView || !hasUserNavigated) && (!hasFittedInitialView || shouldFit || !hasFittedDataView)) {
+    const bounds = collectBounds()
+    if (!hasFittedInitialView || shouldFit || bounds.length) {
+      hasFittedInitialView = true
+      hasFittedDataView ||= bounds.length > 0
+      fitToAll({ animate: !shouldFit && !props.preserveUserView, bounds })
+      queueMapResize()
+      scheduleRenderClusters(0)
+      return
+    }
   }
 
   renderClusters()
@@ -1789,7 +1800,10 @@ watch(
 
     // The home overview is a starting view, not a delayed camera move. Apply
     // it before the first rendered markers become interactive.
-    fitToAll({ animate: !props.preserveUserView })
+    const bounds = collectBounds()
+    hasFittedInitialView = true
+    hasFittedDataView ||= bounds.length > 0
+    fitToAll({ animate: !props.preserveUserView, bounds })
     queueMapResize()
   },
 )

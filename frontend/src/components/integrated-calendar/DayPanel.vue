@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatDayHeading } from '../../lib/integratedCalendarView.js'
 import CalendarIcon from './CalendarIcon.vue'
 import DayTimelineRow from './DayTimelineRow.vue'
@@ -24,11 +24,20 @@ const heading = computed(() => formatDayHeading(props.date, props.todayIso))
 const groups = computed(() => GROUPS.map(([key, label]) => ({ key, label, items: props.timeline.filter(item => item.group === key) })).filter(group => group.items.length))
 const totalsText = computed(() => {
   const totals = props.dayTotals
-  if (!totals) return ''
+  if (!totals || props.hideAmounts) return ''
   return [totals.income ? `수입 ${props.currency(totals.income)}` : '', totals.expense ? `지출 ${props.currency(totals.expense)}` : ''].filter(Boolean).join(' · ')
 })
 const showSkeleton = computed(() => props.initialLoading && !props.timeline.length)
 const showEmpty = computed(() => !props.initialLoading && !props.pendingSources.length && !props.timeline.length)
+const showDetailed = ref(false)
+const dense = computed(() => props.timeline.length >= 9)
+const tiles = computed(() => dense.value && !showDetailed.value)
+const timelineArea = ref(null)
+watch(() => props.date, () => { showDetailed.value = false; if (timelineArea.value) timelineArea.value.scrollTop = 0 })
+const ICON = { ledger: 'ledger', places: 'places', travel: 'travel', routes: 'routes', events: 'events' }
+function tileLabel(item) {
+  return [item.timeLabel, item.title, item.amount && (props.hideAmounts ? '금액 숨김' : item.amount.text)].filter(Boolean).join(' · ')
+}
 </script>
 
 <template>
@@ -44,25 +53,41 @@ const showEmpty = computed(() => !props.initialLoading && !props.pendingSources.
       <p v-if="totalsText" class="integrated-calendar__panel-totals">{{ totalsText }}</p>
       <div class="integrated-calendar__panel-actions">
         <button type="button" class="integrated-calendar__add" @click="emit('add-event')"><CalendarIcon name="plus" :size="16" />일정 추가</button>
+        <button v-if="dense" type="button" class="integrated-calendar__density" @click="showDetailed = !showDetailed">{{ tiles ? '상세 목록' : '요약 타일' }}</button>
         <button v-if="mode === 'sheet'" type="button" class="integrated-calendar__close" @click="emit('close')">닫기</button>
       </div>
     </header>
-    <ol class="integrated-calendar__timeline" aria-label="이 날의 항목" :aria-busy="initialLoading || revalidating ? 'true' : 'false'">
+    <div ref="timelineArea" class="integrated-calendar__timeline-area">
+    <ol class="integrated-calendar__timeline" :class="{ 'integrated-calendar__timeline--tiles': tiles }" aria-label="이 날의 항목" :aria-busy="initialLoading || revalidating ? 'true' : 'false'">
       <template v-if="showSkeleton">
         <li v-for="n in 3" :key="n" class="integrated-calendar__skeleton-row" aria-hidden="true" />
       </template>
       <template v-for="group in groups" :key="group.key">
         <li role="presentation" class="integrated-calendar__timeline-group">{{ group.label }}</li>
-        <DayTimelineRow v-for="item in group.items" :key="item.key" :item="item" :hide-amounts="hideAmounts" :busy="sharedBusy && item.primary.action.type === 'shared-travel'" :currency="currency" @open="emit('open', $event, item)" />
+        <template v-if="tiles">
+          <li v-for="item in group.items" :key="item.key" class="integrated-calendar__tile" :data-layer="item.layer">
+            <button type="button" :aria-label="tileLabel(item)" :title="tileLabel(item)" :disabled="sharedBusy && item.primary.action.type === 'shared-travel'" @click="emit('open', item.primary.action, item)">
+              <span v-if="item.amount" class="integrated-calendar__tile-amount" :data-tone="hideAmounts ? null : item.amount.tone" :data-struck="!hideAmounts && item.amount.struck ? 'true' : null">{{ hideAmounts ? '•••' : item.amount.text }}</span>
+              <img v-else-if="item.thumb?.src" :src="item.thumb.src" alt="" width="48" height="48" loading="lazy" decoding="async" />
+              <template v-else><CalendarIcon :name="item.shared ? 'shared' : ICON[item.layer]" :size="14" /><span class="integrated-calendar__tile-label">{{ item.title }}</span></template>
+            </button>
+          </li>
+        </template>
+        <template v-else>
+          <DayTimelineRow v-for="item in group.items" :key="item.key" :item="item" :hide-amounts="hideAmounts" :busy="sharedBusy && item.primary.action.type === 'shared-travel'" :currency="hideAmounts ? () => '•••' : currency" @open="emit('open', $event, item)" />
+        </template>
       </template>
     </ol>
     <p v-if="pendingSources.length && !showSkeleton" role="status" class="integrated-calendar__panel-note">나머지 자료를 불러오는 중…</p>
     <p v-if="showEmpty" class="integrated-calendar__panel-empty">{{ noLayers ? '표시할 자료를 하나 이상 켜 주세요.' : '이 날짜에 표시할 항목이 없습니다.' }}</p>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .integrated-calendar__panel { display: grid; gap: .75rem; align-content: start; min-width: 0; }
+.integrated-calendar__panel--panel { height: 100%; min-height: 0; align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
+.integrated-calendar__panel--panel .integrated-calendar__timeline-area { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .integrated-calendar__handle { justify-self: center; width: 2.5rem; height: .25rem; background: var(--ic-line); }
 .integrated-calendar__panel-head { display: grid; gap: .5rem; }
 .integrated-calendar__panel-title { display: flex; align-items: center; gap: .25rem; min-width: 0; }
@@ -74,8 +99,19 @@ const showEmpty = computed(() => !props.initialLoading && !props.pendingSources.
 .integrated-calendar .integrated-calendar__panel-title .integrated-calendar__icon-button:first-child { margin-left: -.25rem; }
 .integrated-calendar .integrated-calendar__panel-totals { margin: 0; font-weight: 700; }
 .integrated-calendar__panel-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
-.integrated-calendar .integrated-calendar__add, .integrated-calendar .integrated-calendar__close { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.75rem; padding: .25rem .875rem; }
+.integrated-calendar .integrated-calendar__add, .integrated-calendar .integrated-calendar__close, .integrated-calendar .integrated-calendar__density { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.75rem; padding: .25rem .625rem; }
 .integrated-calendar__timeline { display: grid; gap: .375rem; margin: 0; padding: 0; list-style: none; }
+.integrated-calendar__timeline--tiles { grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr)); gap: .3rem; }
+.integrated-calendar__timeline--tiles .integrated-calendar__timeline-group { grid-column: 1 / -1; }
+.integrated-calendar__tile { min-width: 0; }
+.integrated-calendar .integrated-calendar__tile > button { display: grid; place-content: center; justify-items: center; gap: 2px; width: 100%; min-width: 0; height: 3.15rem; min-height: 0; padding: .1rem .2rem; overflow: hidden; text-align: center; background: var(--ic-surface) !important; border: 1px solid var(--ic-line) !important; }
+.integrated-calendar .integrated-calendar__tile > button:is(:hover,:focus-visible) { border-color: var(--ic-accent) !important; }
+.integrated-calendar__tile img { width: 2.75rem; height: 2.75rem; object-fit: cover; }
+.integrated-calendar__tile-label { max-width: 100%; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .7rem; }
+.integrated-calendar__tile-amount { max-width: 100%; font-size: .75rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.integrated-calendar .integrated-calendar__tile-amount[data-tone='income'] { color: var(--ic-income) !important; -webkit-text-fill-color: var(--ic-income) !important; }
+.integrated-calendar .integrated-calendar__tile-amount[data-tone='expense'] { color: var(--ic-expense) !important; -webkit-text-fill-color: var(--ic-expense) !important; }
+.integrated-calendar__tile-amount[data-struck='true'] { text-decoration: line-through; }
 .integrated-calendar .integrated-calendar__timeline-group { margin-top: .375rem; color: var(--ic-text-soft); font-size: .8125rem; font-weight: 700; }
 .integrated-calendar__skeleton-row { height: 3.25rem; background: var(--ic-surface-muted); }
 .integrated-calendar .integrated-calendar__panel-note, .integrated-calendar .integrated-calendar__panel-empty { margin: 0; color: var(--ic-text-soft); }

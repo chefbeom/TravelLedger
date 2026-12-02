@@ -23,7 +23,21 @@ html body .household-sheet-panel.household-sheet-panel .sheet-table__actions-inn
   -webkit-text-fill-color: #fff !important;
 }
 
-.household-inline-tools { display: none; }
+.household-inline-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.household-mobile-calendar-actions { display: none; }
+html body .app-shell:not(.app-shell--login) > .theme-switcher { position: static; margin-inline: auto; padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); }
+html body .app-shell:not(.app-shell--login) > .theme-switcher .theme-switcher__actions { justify-content: flex-end; flex-wrap: wrap; }
+html body .app-shell:has(:is(.record-map-hub, .integrated-calendar, .household-workspace)) .pet-companion__dock {
+  position: relative !important; inset: auto !important; margin: .5rem 0 .5rem auto; transform: none !important; z-index: auto;
+}
+html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 6px; }
+html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs > :is(.button, .household-data-actions) { min-width: 0; width: 100%; }
+html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs > .household-data-actions > .button { width: 100%; }
+html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs :is(.button, .household-data-actions > .button) { min-height: 44px; padding-inline: 5px; white-space: normal; word-break: keep-all; font-size: .8rem; }
+html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs > .household-data-actions:has(.household-data-actions__menu) { grid-column: 1 / -1; }
+html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs .household-data-actions__menu { position: static !important; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; margin-top: 4px; }
+html[data-layout-mode='mobile'] body .app-shell .household-mobile-calendar-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .375rem; }
+.household-mobile-calendar-actions .button { min-height: 44px; }
 .household-sheet-panel { container: household-sheet / inline-size; }
 .household-sheet-filter { display: grid; gap: 2px; min-width: 0; font-size: 12px; }
 .household-sheet-filter select { min-width: 0; min-height: 40px; }

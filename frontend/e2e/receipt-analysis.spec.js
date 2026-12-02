@@ -676,7 +676,7 @@ test('visiting history clears unread badges persistently without approving resul
   await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
   await page.getByRole('button', { name: '영수증·거래내역 인식', exact: true }).click()
   await expect(badge).toHaveCount(0)
-  await expect(modal.locator('.receipt-ocr-welcome__pending')).toContainText('완료된 분석 3건')
+  await expect(modal.locator('.receipt-ocr-welcome__pending')).toHaveCount(0)
   expect(histories.every(history => !history.result.approvedEntryIndexes?.length)).toBe(true)
   expect(errors).toEqual([])
 })

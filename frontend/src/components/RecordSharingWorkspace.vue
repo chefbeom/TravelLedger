@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { fetchRecordShares, fetchRecordShareGroups, respondToRecordShare, fetchRecordSharedTravel,
   fetchCategories, fetchPaymentMethods, searchTravelShareRecipients, saveTravelShareGroup, deleteTravelShareGroup } from '../lib/api'
 import { buildSharedLedgerDraft, buildSharedLedgerPayload } from '../lib/recordSharing'
@@ -23,6 +23,7 @@ const payments = ref([])
 const draft = reactive({})
 const groups = ref([])
 const groupForm = reactive({ id: null, name: '', query: '', recipients: [], editing: false })
+const memberSearchInput = ref(null)
 const searchResults = ref([])
 const searchBusy = ref(false)
 const searchCompleted = ref(false)
@@ -126,6 +127,7 @@ function editGroup(group) {
   groupForm.name = group.name
   groupForm.recipients = group.members.filter((member) => String(member.userId) !== String(group.ownerId))
   groupForm.editing = true
+  nextTick(() => memberSearchInput.value?.focus())
 }
 async function saveGroup() {
   if (busy.value || searchBusy.value) return
@@ -216,12 +218,14 @@ onMounted(async () => {
           <div class="record-share-section__header"><h3 id="saved-share-groups-title">저장된 공유 그룹</h3><span class="record-share-state">{{ groups.length }}개</span></div>
           <p v-if="!groups.length" class="panel__empty">아직 그룹이 없습니다. 새 그룹 이름을 입력하고 검색 결과에서 멤버를 추가한 뒤 저장해 주세요.</p>
           <div class="record-share-list">
-            <article v-for="group in groups" :key="group.id" class="record-share-group-card" :aria-label="`${group.name} 공유 그룹`">
+            <article v-for="group in groups" :key="group.id" class="record-share-group-card" :data-editing="groupForm.editing && String(groupForm.id) === String(group.id) ? 'true' : null" :aria-label="`${group.name} 공유 그룹`">
               <div class="record-share-section__header"><h4>{{ group.name }}</h4><span class="record-share-state" :class="{ 'is-owner': ownsGroup(group) }">{{ ownsGroup(group) ? '내가 관리' : '참여 중' }}</span></div>
-              <p class="record-share-hint">총 {{ group.members.length }}명 · {{ ownsGroup(group) ? '멤버 수정 가능' : '멤버 수정은 그룹 관리자만 가능' }}</p>
-              <ul class="record-share-group-members">
-                <li v-for="member in group.members" :key="member.userId"><div><strong>{{ member.displayName }}{{ member.self ? ' (나)' : '' }}</strong><small>{{ member.loginId }}</small></div><span class="record-share-state">{{ String(member.userId) === String(group.ownerId) ? '관리자' : '멤버' }}</span></li>
-              </ul>
+              <details class="record-share-group-card__members" :open="group.members.length <= 3">
+                <summary>멤버 {{ group.members.length }}명</summary>
+                <ul class="record-share-group-members">
+                  <li v-for="member in group.members" :key="member.userId"><div><strong>{{ member.displayName }}{{ member.self ? ' (나)' : '' }}</strong><small>{{ member.loginId }}</small></div><span class="record-share-state">{{ String(member.userId) === String(group.ownerId) ? '관리자' : '멤버' }}</span></li>
+                </ul>
+              </details>
               <div v-if="ownsGroup(group)" class="record-share-card__actions"><button class="button button--ghost" :disabled="busy" @click="editGroup(group)">멤버 수정</button><button class="button button--danger" :disabled="busy" @click="removeGroup(group)">그룹 삭제</button></div>
             </article>
           </div>
@@ -231,7 +235,7 @@ onMounted(async () => {
           <label class="field"><span>{{ groupForm.editing ? '수정 중인 그룹 이름' : '새 그룹 이름' }}</span><input v-model="groupForm.name" required maxlength="80" :readonly="groupForm.editing" :disabled="busy" placeholder="예: 가족, 친구, 여행 모임" /></label>
           <section class="record-share-group-step" aria-labelledby="find-share-member-title">
             <h4 id="find-share-member-title">1. 멤버 찾기</h4>
-            <div class="record-share-toolbar"><label class="field"><span>사용자 찾기</span><input v-model="groupForm.query" maxlength="80" :disabled="busy" placeholder="아이디 또는 이름 · 2글자 이상" @keydown.enter.prevent="searchMembers" /></label><button class="button button--ghost" type="button" :disabled="busy || searchBusy || groupForm.query.trim().length < 2" @click="searchMembers">{{ searchBusy ? '검색 중…' : '검색' }}</button></div>
+            <div class="record-share-toolbar"><label class="field"><span>사용자 찾기</span><input ref="memberSearchInput" v-model="groupForm.query" maxlength="80" :disabled="busy" placeholder="아이디 또는 이름 · 2글자 이상" @keydown.enter.prevent="searchMembers" /></label><button class="button button--ghost" type="button" :disabled="busy || searchBusy || groupForm.query.trim().length < 2" @click="searchMembers">{{ searchBusy ? '검색 중…' : '검색' }}</button></div>
             <div class="record-share-section__header"><h4>검색 결과</h4><small v-if="searchCompleted">{{ searchResults.length }}명</small></div>
             <p v-if="!searchCompleted && !searchBusy" class="record-share-hint">검색 결과의 ‘추가’ 버튼을 눌러 아래 멤버 목록에 넣어 주세요.</p>
             <p v-if="searchCompleted && !searchResults.length" class="panel__empty">일치하는 사용자가 없습니다. 아이디 또는 이름을 확인해 주세요.</p>

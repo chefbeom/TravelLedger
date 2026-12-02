@@ -62,6 +62,7 @@ function onClick(event, day) {
           :data-date="day.date" :data-weekday="day.weekday" :aria-pressed="day.date === selectedDate" :aria-current="day.date === todayIso ? 'date' : undefined" :aria-label="ariaLabel(day)" @click="onClick($event, day)">
           <span class="integrated-calendar__cell-date">
             <strong class="integrated-calendar__cell-number">{{ Number(day.date.slice(-2)) }}</strong>
+            <span v-if="day.date.endsWith('-01')" class="integrated-calendar__month-label">{{ Number(day.date.slice(5, 7)) }}월</span>
             <span v-if="day.date === todayIso && !mini" class="integrated-calendar__today-badge">오늘</span>
           </span>
           <span class="integrated-calendar__cell-lanes" aria-hidden="true" />
@@ -101,11 +102,13 @@ function onClick(event, day) {
 .integrated-calendar__bar[data-shared='true'] { outline: 1px dashed var(--ic-layer); outline-offset: -1px; }
 .integrated-calendar__bar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.integrated-calendar .integrated-calendar__cell { display: flex; flex-direction: column; align-items: stretch; gap: .125rem; box-sizing: border-box; min-width: 0; min-height: 6.5rem; padding: 0 .25rem .25rem; overflow: hidden; text-align: left; cursor: pointer; background-color: var(--ic-surface) !important; border: 1px solid var(--ic-line) !important; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; box-shadow: none !important; }
-.integrated-calendar .integrated-calendar__cell--other { background-color: var(--ic-surface-muted) !important; color: var(--ic-text-soft) !important; -webkit-text-fill-color: var(--ic-text-soft) !important; }
-.integrated-calendar .integrated-calendar__cell--selected { background-color: var(--ic-accent-soft) !important; border-color: var(--ic-accent) !important; box-shadow: inset 0 0 0 1px var(--ic-accent) !important; }
+.integrated-calendar .integrated-calendar__cell { display: flex; flex-direction: column; align-items: stretch; gap: .125rem; box-sizing: border-box; min-width: 0; min-height: 6.5rem; padding: 0 .25rem .25rem; overflow: hidden; text-align: left; cursor: pointer; border: 1px solid var(--ic-line) !important; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; box-shadow: none !important; }
+html body .app-shell .integrated-calendar button.integrated-calendar__cell[data-date] { background: var(--ic-cell-fill, var(--ic-surface)) !important; }
+.integrated-calendar .integrated-calendar__cell--other { --ic-cell-fill: var(--ic-month-adjacent); color: var(--ic-text-soft) !important; -webkit-text-fill-color: var(--ic-text-soft) !important; }
+.integrated-calendar .integrated-calendar__cell--selected { --ic-cell-fill: var(--ic-accent-soft); border-color: var(--ic-accent) !important; box-shadow: inset 0 0 0 1px var(--ic-accent) !important; }
 @media (hover: hover) { .integrated-calendar .integrated-calendar__cell:hover { border-color: var(--ic-accent) !important; } }
 .integrated-calendar__cell-date { display: flex; align-items: center; gap: .25rem; height: calc(var(--ic-date-row-h) - 1px); flex: none; }
+.integrated-calendar__month-label { font-size: .6875rem; font-weight: 700; white-space: nowrap; }
 .integrated-calendar .integrated-calendar__cell-number { box-sizing: border-box; min-width: 1.5rem; padding: 0 .25rem; border: 2px solid transparent; text-align: center; font-size: .9375rem; line-height: 1.25rem; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; }
 .integrated-calendar .integrated-calendar__cell[data-weekday='0'] .integrated-calendar__cell-number { color: var(--ic-sunday) !important; -webkit-text-fill-color: var(--ic-sunday) !important; }
 .integrated-calendar .integrated-calendar__cell[data-weekday='6'] .integrated-calendar__cell-number { color: var(--ic-saturday) !important; -webkit-text-fill-color: var(--ic-saturday) !important; }
@@ -135,6 +138,7 @@ function onClick(event, day) {
   .integrated-calendar__bar[data-shared='true'] { outline: 0; background: repeating-linear-gradient(135deg, var(--ic-layer) 0 3px, transparent 3px 6px); }
   .integrated-calendar .integrated-calendar__cell-money { font-size: .6875rem; line-height: 1.1; }
   .integrated-calendar__cell-counts { gap: .125rem; }
+  .integrated-calendar__cell-date:has(.integrated-calendar__month-label) .integrated-calendar__today-badge { display: none; }
   .integrated-calendar__count-box { width: .375rem; height: .375rem; }
   .integrated-calendar__more { font-size: .6875rem; }
 }

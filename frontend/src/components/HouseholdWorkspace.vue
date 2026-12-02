@@ -5836,7 +5836,7 @@ async function activatePayment(paymentId) {
 </script>
 
 <template>
-  <div class="workspace-stack">
+  <div class="workspace-stack household-workspace">
     <RecordShareDialog v-if="entryToShare" kind="LEDGER" :source="entryToShare" @close="entryToShare = null" @shared="entryToShare = null; setFeedback('가계부 공유 요청을 보냈습니다.')" />
     <LedgerAdjustmentDialog v-if="adjustmentDialog.entry" :entry="adjustmentDialog.entry" :mode="adjustmentDialog.mode"
       :categories="categories" :payment-methods="paymentMethods" :busy="adjustmentDialog.busy" :error="adjustmentDialog.error"
@@ -5870,7 +5870,7 @@ async function activatePayment(paymentId) {
         </div>
       </div>
 
-      <div class="scope-toggle scope-toggle--wrap">
+      <div class="scope-toggle scope-toggle--wrap household-primary-tabs">
         <button class="button" :class="{ 'button--primary': householdTab === 'dashboard' }" @click="setHouseholdTab('dashboard')">대시보드</button>
         <button class="button" :class="{ 'button--primary': householdTab === 'calendar' }" @click="setHouseholdTab('calendar')">달력 가계부</button>
         <button class="button" :class="{ 'button--primary': householdTab === 'recurring-ledger' }" @click="setHouseholdTab('recurring-ledger')">정기결제</button>
@@ -6304,18 +6304,6 @@ async function activatePayment(paymentId) {
           </button>
         </div>
       </section>
-    </div>
-
-    <div class="household-floating-tools" aria-label="빠른 이동">
-      <button class="household-floating-tools__button" type="button" title="위로 이동" @click="scrollHouseholdToTop">
-        위
-      </button>
-      <button class="household-floating-tools__button" type="button" title="아래로 이동" @click="scrollHouseholdToBottom">
-        아래
-      </button>
-      <button class="household-floating-tools__button household-floating-tools__button--accent" type="button" title="변경 이력 열기" @click="openLedgerChangeHistoryModal">
-        이력
-      </button>
     </div>
 
     <div v-if="ledgerChangeHistory.isOpen" class="travel-modal ledger-history-modal" @keydown.esc="closeLedgerChangeHistoryModal">

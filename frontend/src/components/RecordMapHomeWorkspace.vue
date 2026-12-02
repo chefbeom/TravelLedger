@@ -14,6 +14,9 @@ import { HOME_DEFAULTS, HOME_SCOPE, normalizeHomePreferences, toCanvasLayers, fr
 const props = defineProps({ currentUser: { type: Object, default: null }, pendingShares: { type: Number, default: 0 }, picking: Boolean, dockOpen: Boolean })
 const emit = defineEmits(['open-places', 'open-travel', 'open-shares', 'add-place', 'add-photo', 'add-route', 'start-pick', 'cancel-pick', 'pick-location', 'travel-action', 'advanced-playback'])
 const preferences = ref({ ...HOME_DEFAULTS })
+const viewPreset = ref('all')
+const viewPresets = ['all', 'routes', 'cluster', 'pin', 'places']
+const showPlaces = computed(() => viewPreset.value === 'places' || (viewPreset.value !== 'routes' && preferences.value.myPlaces))
 const places = ref(null), trips = ref(null), sharedTrips = ref([]), sharedLimited = ref(false)
 const travelPlans = ref([])
 const personalOpen = ref(false), hydrated = ref({ places: [], visits: [] })
@@ -34,6 +37,7 @@ let overviewPlaces = null
 const independentRoutes = ref([]), routeEditing = ref(false), editingRoute = ref(null), routeSaving = ref(false), routeError = ref(''), routeDirty = ref(false)
 const errors = ref({}), loading = ref(false), saving = ref(false)
 const fitKey = ref(0), displayMode = ref('cluster'), addOpen = ref(false)
+const effectiveDisplayMode = computed(() => ['pin', 'cluster'].includes(viewPreset.value) ? viewPreset.value : displayMode.value)
 const selectedMarkerId = ref(null), selectedPhotoId = ref(null), selectedClusterId = ref(null)
 const selection = ref(null), mapElement = ref(null), mapHeight = ref(360)
 const photoInput = ref(null)
@@ -129,16 +133,35 @@ const tripOptions = computed(() => {
   const list = [...(trips.value?.markers || []), ...(trips.value?.photoPins || []), ...(trips.value?.photoClusters || []), ...(trips.value?.routes || [])]
   return [...new Map([...list.filter(row => row.planId != null).map(row => [String(row.planId), { id: String(row.planId), name: row.planName || `여행 ${row.planId}` }]), ...travelPlans.value.map(row => [String(row.id), { id: String(row.id), name: row.name || `여행 ${row.id}` }])]).values()]
 })
-const data = computed(() => {
+const placeMap = computed(() => {
+  if (!showPlaces.value) return buildHomeMapLayers(null, null, {})
   const filter = personalFilter.value
+  const configuredPlaces = filter && new Set(filter.PLACE)
   const placeRows = [...new Map([...(places.value?.places || []), ...(filter ? hydrated.value.places : [])].map(row => [String(row.id), row])).values()]
   const visits = [...new Map([...(places.value?.visits || []), ...(filter ? hydrated.value.visits : [])].map(row => [String(row.id), row])).values()]
-  const filteredPlaces = { ...places.value, places: placeRows.filter(row => (!selectedCollection.value || (row.collectionIds || []).some(id => String(id) === selectedCollection.value)) && (!filter || filter.PLACE.includes(String(row.id)))), visits }
-  const filteredTrips = Object.fromEntries(['markers', 'photoPins', 'photoClusters', 'routes'].map(key => [key, (trips.value?.[key] || []).filter(row => (!selectedTrip.value || String(row.planId) === selectedTrip.value) && (!filter || filter.TRAVEL_PLAN.includes(String(row.planId))))]))
-  const filteredShared = filter ? [] : selectedSharedTrip.value ? sharedTrips.value.filter(row => String(row.shareId) === selectedSharedTrip.value) : sharedTrips.value
-  const result = buildHomeMapLayers(filteredPlaces, filteredTrips, preferences.value, { items: filteredShared })
-  if (preferences.value.myPlaces) result.routes.push(...independentRoutes.value.filter(route => !filter || filter.INDEPENDENT_ROUTE.includes(String(route.id))).map(route => ({ ...route, sourceId: route.id, id: `independent:${route.id}`, sourceLayer: 'independent', lineColorHex: route.lineColor })))
-  return result
+  const filteredPlaces = { ...places.value, places: placeRows.filter(row => (!selectedCollection.value || (row.collectionIds || []).some(id => String(id) === selectedCollection.value)) && (!configuredPlaces || configuredPlaces.has(String(row.id)))), visits }
+  return buildHomeMapLayers(filteredPlaces, null, { myPlaces: true })
+})
+// Viewport changes replace places, not all trip photo projections and routes.
+// Depend on the configured map, not the current viewport's place catalogue.
+const tripMap = computed(() => {
+  const owned = selectedPersonalMap.value && new Set(travelPlans.value.map(plan => String(plan.id)))
+  const ids = selectedPersonalMap.value && new Set((selectedPersonalMap.value.layers || []).filter(layer => layer.type === 'TRAVEL_PLAN' && layer.visible !== false && owned.has(String(layer.sourceId))).map(layer => String(layer.sourceId)))
+  const filtered = Object.fromEntries(['markers', 'photoPins', 'photoClusters', 'routes'].map(key => [key, (trips.value?.[key] || []).filter(row => (!selectedTrip.value || String(row.planId) === selectedTrip.value) && (!ids || ids.has(String(row.planId))))]))
+  return buildHomeMapLayers(null, filtered, { myTrips: preferences.value.myTrips })
+})
+const sharedMap = computed(() => buildHomeMapLayers(null, null, { sharedTrips: preferences.value.sharedTrips && !selectedPersonalMap.value }, { items: selectedSharedTrip.value ? sharedTrips.value.filter(row => String(row.shareId) === selectedSharedTrip.value) : sharedTrips.value }))
+const showRoutes = computed(() => ['all', 'routes'].includes(viewPreset.value))
+const visibleRoutes = computed(() => {
+  if (!showRoutes.value) return []
+  const ids = selectedPersonalMap.value && new Set((selectedPersonalMap.value.layers || []).filter(layer => layer.type === 'INDEPENDENT_ROUTE' && layer.visible !== false).map(layer => String(layer.sourceId)))
+  const independent = preferences.value.myPlaces ? independentRoutes.value.filter(route => !ids || ids.has(String(route.id))).map(route => ({ ...route, sourceId: route.id, id: `independent:${route.id}`, sourceLayer: 'independent', lineColorHex: route.lineColor })) : []
+  return [...tripMap.value.routes, ...sharedMap.value.routes, ...independent]
+})
+const data = computed(() => {
+  if (viewPreset.value === 'routes') return { markers: [], photoPins: [], photoClusters: [], routes: visibleRoutes.value }
+  if (viewPreset.value === 'places') return { ...placeMap.value, routes: visibleRoutes.value }
+  return Object.assign(Object.fromEntries(['markers', 'photoPins', 'photoClusters'].map(key => [key, [...placeMap.value[key], ...tripMap.value[key], ...sharedMap.value[key]]])), { routes: visibleRoutes.value })
 })
 const errorText = computed(() => Object.values(errors.value).filter(Boolean).join(' '))
 function clearSelection() { selectedMarkerId.value = null; selectedPhotoId.value = null; selectedClusterId.value = null; selection.value = null }
@@ -166,10 +189,19 @@ function resizeMap() {
   mapHeight.value = Math.max(200, Math.floor(window.innerHeight - documentTop - 8))
 }
 function setLayers(value) { preferenceRevision++; preferences.value = fromCanvasLayers(value); clearSelection() }
+function setViewPreset(value) {
+  if (!viewPresets.includes(value)) return
+  preferenceRevision++; viewPreset.value = value
+  closeViewer(); clearSelection()
+}
+function setDisplayMode(value) {
+  preferenceRevision++; displayMode.value = value
+  if (viewPreset.value === 'pin' || viewPreset.value === 'cluster') viewPreset.value = value
+}
 async function fitCurrentView() {
   // The viewport query can replace the place layer with a local subset. Fit
   // from the overview again so a far-away place can be found from a zoomed map.
-  if (preferences.value.myPlaces && overviewPlaces) {
+  if (showPlaces.value && overviewPlaces) {
     viewportSequence++
     clearTimeout(viewportTimer)
     places.value = overviewPlaces
@@ -182,6 +214,7 @@ async function showOwnedOverview() {
   preferenceRevision++
   personal.select(null)
   preferences.value = { ...HOME_DEFAULTS }
+  viewPreset.value = 'all'
   selectedCollection.value = ''; selectedTrip.value = ''; selectedSharedTrip.value = ''
   clearSelection()
   await fitCurrentView()
@@ -196,6 +229,8 @@ async function restoreSavedView() {
   selectedTrip.value = tripOptions.value.some(row => row.id === view.selectedTrip) ? view.selectedTrip : ''
   selectedSharedTrip.value = typeof view.selectedSharedTrip === 'string' ? view.selectedSharedTrip : ''
   if (['cluster', 'pin'].includes(view.displayMode)) displayMode.value = view.displayMode
+  if (viewPresets.includes(view.viewPreset)) setViewPreset(view.viewPreset)
+  else viewPreset.value = 'all'
   clearSelection()
   await fitCurrentView()
 }
@@ -243,6 +278,7 @@ function selectPhotos(event) {
 }
 
 async function initialize(user) {
+  viewPreset.value = 'all'
   personal.resetSession(); hydrationSequence++; hydrated.value = { places: [], visits: [] }; personalOpen.value = false; photoCreateTarget = null
   closeViewer(); uploadTarget = null; overviewPlaces = null
   const session = ++epoch; refreshSequence++; travelPlans.value = []
@@ -317,7 +353,7 @@ async function refresh() {
 function scheduleViewport() {
   const seq = ++viewportSequence
   clearTimeout(viewportTimer)
-  if (!viewport.value || !preferences.value.myPlaces || loading.value) return
+  if (!viewport.value || !showPlaces.value || loading.value) return
   const bounds = { ...viewport.value }, session = epoch
   viewportTimer = setTimeout(async () => {
     const placesById = new Map(), visitsById = new Map()
@@ -401,12 +437,12 @@ watch(() => preferences.value.sharedTrips, refreshShared)
 watch(() => [preferences.value.myPlaces, preferences.value.myTrips, preferences.value.sharedTrips], () => {
   if (viewerPhoto.value && !preferences.value[viewerPhoto.value.sourceLayer]) closeViewer()
 })
-watch([viewport, () => preferences.value.myPlaces], scheduleViewport)
+watch([viewport, showPlaces], scheduleViewport)
 
 async function saveDefaults() {
   if (!validUser(props.currentUser) || saving.value) return
   preferenceRevision++
-  const session = epoch, payload = { ...normalizeHomePreferences(preferences.value), displayMode: displayMode.value,
+  const session = epoch, payload = { ...normalizeHomePreferences(preferences.value), displayMode: displayMode.value, viewPreset: viewPreset.value,
     selectedCollection: selectedCollection.value, selectedTrip: selectedTrip.value, selectedSharedTrip: selectedSharedTrip.value }
   saving.value = true; setError('save', '')
   try {
@@ -430,7 +466,7 @@ onBeforeUnmount(() => { epoch++; viewerRequest++; sharedSequence++; viewportSequ
       <button type="button" @click="emit('open-shares')">공유받은 여행<span v-if="pendingShares" class="record-share-badge" :aria-label="`승인 대기 ${pendingShares}건`">{{ pendingShares }}</span></button>
     </nav>
     <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-controls">
-    <div class="record-map-home__personal-button"><button type="button" :disabled="dockOpen || routeEditing" @click="personalOpen = !personalOpen">내 지도 관리</button></div>
+    <div class="record-map-home__personal-button"><button type="button" data-map-overlay :disabled="dockOpen || routeEditing" @click="personalOpen = !personalOpen">내 지도 관리</button></div>
     <div v-if="addOpen" class="record-map-home__add" aria-label="추가 메뉴">
       <button type="button" @click="addOpen = false; emit('add-place')">장소 추가</button>
       <button type="button" @click="addOpen = false; emit('start-pick')">지도에서 장소 선택</button>
@@ -485,16 +521,21 @@ onBeforeUnmount(() => { epoch++; viewerRequest++; sharedSequence++; viewportSequ
     <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-dialog"><slot name="workspace-panel" /></Teleport>
     <div v-if="currentUser && validUser(currentUser)" ref="mapElement" class="record-map-home__map" :style="{ height: `${mapHeight}px` }">
       <UnifiedRecordMapCanvas :key="currentUser.id" ref="mapCanvas" v-bind="data" :layers="canvasLayers" :loading="loading" :error="errorText"
-        :saving-defaults="saving" :display-mode="displayMode" :fit-request-key="fitKey"
+        :saving-defaults="saving" :display-mode="effectiveDisplayMode" :fit-request-key="fitKey"
         :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId" :selected-cluster-id="selectedClusterId"
         :enable-pick-location="picking" @pick-location="emit('pick-location', $event)"
         @update:layers="setLayers" @save-defaults="saveDefaults" @add="addOpen = !addOpen" @fit-all="fitCurrentView"
-        @update:display-mode="preferenceRevision++; displayMode = $event" @clear-selection="clearSelection"
+        @update:display-mode="setDisplayMode" @clear-selection="clearSelection"
         @select-marker="selectItem('marker', $event)" @select-photo-pin="selectItem('photo', $event)"
         @select-cluster="selectItem('cluster', $event)" @select-route="selectItem('route', $event)"
         @preview-cluster="openPhotoPreview"
         @fullscreen-change="mapFullscreen = $event"
         @viewport-change="viewport = normalizeHomeViewport($event)">
+        <template #quick-view>
+          <select class="unified-map__quick-view" aria-label="지도 빠른 보기" :value="viewPreset" :disabled="loading" @change="setViewPreset($event.target.value)">
+            <option value="all">모두 보기</option><option value="routes">경로만</option><option value="pin">핀만</option><option value="cluster">사진 클러스터</option><option value="places">내 장소만</option>
+          </select>
+        </template>
         <template #filters>
           <button type="button" @click="showOwnedOverview">내 기록 전체</button>
           <button v-if="savedView" type="button" @click="restoreSavedView">저장한 보기 적용</button>

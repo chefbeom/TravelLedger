@@ -99,7 +99,8 @@ function onFullscreenChange(value) {
       </template>
       <template #workspace-overlays>
         <div class="unified-map__overlays">
-          <div class="unified-map__tools">
+          <div class="unified-map__tools" data-map-overlay>
+            <slot name="quick-view" />
             <details class="unified-map__menu" @toggle="closeOtherMenus">
               <summary>레이어 및 설정</summary>
               <div class="unified-map__menu-content">
@@ -159,6 +160,7 @@ function onFullscreenChange(value) {
 .unified-map button, .unified-map summary { padding: 8px 10px; }
 .unified-map__zoom button { min-width: 44px; font-size: 1.25rem; }
 .unified-map__tools > button, .unified-map__menu, .unified-map__message { pointer-events: auto; }
+.unified-map__tools :deep(.unified-map__quick-view) { flex: 0 0 auto; max-width: 100%; min-height: 44px; padding: 4px 6px; color: var(--text); background: var(--panel-bg); border: 1px solid var(--line); pointer-events: auto; }
 .unified-map__menu { position: static; }
 .unified-map summary { display: flex; align-items: center; list-style: none; }
 .unified-map summary::-webkit-details-marker { display: none; }

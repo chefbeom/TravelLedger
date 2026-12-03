@@ -30,8 +30,10 @@ html:not([data-layout-mode='mobile']) body .app-shell.app-shell .household-calen
   width: 100%;
   min-width: 0;
 }
-/* The dock is in flow on this page. Its animated sprite must not make the page wider. */
-html body .app-shell:has(.household-calendar-workspace) .pet-companion { overflow-x: clip; }
+/* A little breathing room after the last palette. The pet is a viewport overlay. */
+html body .app-shell .main-shell--standalone:has(.household-calendar-workspace) {
+  padding-bottom: 8px !important;
+}
 /* The ledger keeps the shared page width. Its view, preview and guides use one grid. */
 html body .app-shell.app-shell .calendar-dashboard-grid { position: relative; display: grid; grid-template-columns: repeat(var(--calendar-layout-grid-columns), minmax(0, 1fr)); grid-auto-rows: var(--calendar-layout-cell-height); gap: 0; align-items: stretch; min-width: 0; }
 html body .app-shell.app-shell .calendar-dashboard-grid > .household-calendar-layout-guide {

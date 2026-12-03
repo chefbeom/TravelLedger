@@ -9,17 +9,17 @@ const props = defineProps({
   periodMode: { type: String, default: 'month' },
   amountMode: { type: String, default: 'net' },
   density: { type: String, default: 'default' },
+  dayDepthEnabled: { type: Boolean, default: true },
+  showTotals: { type: Boolean, default: true },
   selectedDate: { type: String, required: true },
   today: { type: String, required: true },
   editing: Boolean,
-  quickEntryAvailable: Boolean,
 })
-const emit = defineEmits(['select-day', 'open-day', 'quick-entry'])
+const emit = defineEmits(['select-day', 'open-day'])
 const grid = ref(null)
 const monthView = computed(() => props.periodMode === 'month')
 const view = computed(() => buildLedgerCalendarView(props.weeks, props.amountMode, monthView.value))
-const selected = computed(() => view.value.byDate.get(props.selectedDate))
-const focusDate = computed(() => selected.value?.date || view.value.dates[0])
+const focusDate = computed(() => view.value.byDate.has(props.selectedDate) ? props.selectedDate : view.value.dates[0])
 const heading = computed(() => {
   const dates = view.value.dates
   return monthView.value || !dates.length
@@ -87,14 +87,14 @@ onBeforeUnmount(stopPress)
 </script>
 
 <template>
-  <section class="panel household-calendar-panel ledger-calendar" :data-period="monthView ? 'month' : 'week'" :data-density="density" aria-labelledby="ledger-calendar-heading">
+  <section class="panel household-calendar-panel ledger-calendar" :data-period="monthView ? 'month' : 'week'" :data-density="density" :data-day-depth="dayDepthEnabled" aria-labelledby="ledger-calendar-heading">
     <header class="ledger-calendar__header">
       <div class="ledger-calendar__heading">
         <span class="ledger-calendar__eyebrow">{{ monthView ? '월간 가계부' : '주간 가계부' }}</span>
         <h2 id="ledger-calendar-heading">{{ heading }}</h2>
         <div v-if="editing" class="household-calendar-panel-dragbar ledger-calendar__dragbar" aria-hidden="true">달력 영역 이동</div>
       </div>
-      <dl class="ledger-calendar__totals" :aria-label="monthView ? '월간 합계' : '주간 합계'">
+      <dl v-if="showTotals" class="ledger-calendar__totals" :aria-label="monthView ? '월간 합계' : '주간 합계'">
         <div v-for="item in totals" :key="item.kind" class="ledger-calendar__total" :data-kind="item.kind" :data-negative="item.value < 0">
           <dt>{{ item.label }}</dt>
           <dd :aria-label="`${item.full}원`" :title="`${item.full}원`" :data-long="Math.abs(item.value) >= 1e9">
@@ -104,28 +104,6 @@ onBeforeUnmount(stopPress)
         </div>
       </dl>
     </header>
-
-    <div class="ledger-calendar__selection">
-      <div class="ledger-calendar__selected-day" aria-live="polite">
-        <div class="ledger-calendar__selected-label">
-          <strong>{{ describeCalendarDate(selectedDate) }}</strong>
-          <span v-if="selected" class="ledger-calendar__count">{{ selected.count ? `거래 ${selected.count}건` : '거래 없음' }}</span>
-        </div>
-        <div v-if="selected && (selected.expense !== 0 || selected.income !== 0)" class="ledger-calendar__selected-amounts">
-          <span v-if="selected.expense !== 0">지출 <b data-kind="expense">{{ calendarMoney(selected.expense) }}원</b></span>
-          <span v-if="selected.income !== 0">수입 <b data-kind="income">{{ calendarMoney(selected.income) }}원</b></span>
-        </div>
-      </div>
-      <div class="ledger-calendar__selection-actions">
-        <button type="button" class="button button--secondary ledger-calendar__open-day" @click="emit('open-day', { date: selectedDate })">
-          내역 보기
-        </button>
-        <button v-if="quickEntryAvailable" type="button" class="button button--primary ledger-calendar__new-entry" @click="emit('quick-entry')">
-          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-          거래 입력
-        </button>
-      </div>
-    </div>
 
     <div ref="grid" class="ledger-calendar__viewport" role="group" aria-label="날짜 선택">
       <div class="ledger-calendar__weekdays" aria-hidden="true">

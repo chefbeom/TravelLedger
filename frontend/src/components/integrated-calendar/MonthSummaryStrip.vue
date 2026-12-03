@@ -37,7 +37,7 @@ const TIP = '현재 표시 자료와 필터 기준입니다. 이웃 달 날짜�
       <span v-if="includeShared && layers.travel" class="integrated-calendar__kpi" :class="{ 'integrated-calendar__kpi--minor': !sharedLoading && !sharedFailed }"><span class="integrated-calendar__kpi-label">공유 여행</span> <strong class="integrated-calendar__kpi-value">{{ sharedLoading ? '조회 중' : sharedFailed ? '일부 조회 실패' : `${summary.sharedCount}개` }}</strong><span class="integrated-calendar__kpi-note"> · 합계 제외</span></span>
     </div>
     <div class="integrated-calendar__summary-tools">
-      <button type="button" class="integrated-calendar__icon-button" aria-label="금액 숨기기" :aria-pressed="hideAmounts" @click="emit('toggle-hide')"><CalendarIcon :name="hideAmounts ? 'eye-off' : 'eye'" :size="18" /></button>
+      <button type="button" class="integrated-calendar__control integrated-calendar__icon-button" aria-label="금액 숨기기" :aria-pressed="hideAmounts" @click="emit('toggle-hide')"><CalendarIcon :name="hideAmounts ? 'eye-off' : 'eye'" :size="18" /></button>
       <InfoTip :text="TIP" />
     </div>
     <details v-if="hasInsight()" class="integrated-calendar__insights">
@@ -52,17 +52,17 @@ const TIP = '현재 표시 자료와 필터 기준입니다. 이웃 달 날짜�
 </template>
 
 <style scoped>
-.integrated-calendar__summary { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .25rem .75rem; border: 1px solid var(--ic-line); background: var(--ic-panel); min-width: 0; }
+.integrated-calendar__summary { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .25rem .75rem; border: 1px solid var(--ic-grid-line); border-radius: .75rem !important; background: var(--ic-panel); min-width: 0; }
 .integrated-calendar__kpis { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; min-width: 0; padding: .25rem 0; }
 .integrated-calendar__kpi { white-space: nowrap; flex: none; }
 .integrated-calendar .integrated-calendar__kpi-label { color: var(--ic-text-soft); font-size: .875rem; }
 .integrated-calendar .integrated-calendar__kpi-note { color: var(--ic-text-soft); font-size: .8125rem; }
-.integrated-calendar .integrated-calendar__kpi-value { font-size: 1rem; }
-.integrated-calendar .integrated-calendar__kpi-value--income { color: var(--ic-income); }
-.integrated-calendar .integrated-calendar__kpi-value--expense { color: var(--ic-expense); }
+.integrated-calendar .integrated-calendar__kpi-value { font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.integrated-calendar .integrated-calendar__kpi-value--income { color: var(--ic-income) !important; -webkit-text-fill-color: currentColor !important; }
+.integrated-calendar .integrated-calendar__kpi-value--expense { color: var(--ic-expense) !important; -webkit-text-fill-color: currentColor !important; }
 .integrated-calendar__summary-tools { display: flex; align-items: center; gap: 1rem; padding-right: .875rem; }
-.integrated-calendar .integrated-calendar__icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
-.integrated-calendar .integrated-calendar__icon-button[aria-pressed='true'] { background: var(--ic-accent-soft) !important; border-color: var(--ic-accent) !important; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__summary-tools .integrated-calendar__icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: 0; background: var(--ic-surface) !important; border: 1px solid var(--ic-line) !important; border-radius: .625rem !important; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__summary-tools .integrated-calendar__icon-button[aria-pressed='true'] { background: var(--ic-accent-soft) !important; border-color: var(--ic-accent) !important; }
 .integrated-calendar__insights { position: relative; flex: 0 0 auto; }
 .integrated-calendar__insights summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; font-size: .875rem; color: var(--ic-text-soft); }
 .integrated-calendar .integrated-calendar__insights ul { position: absolute; z-index: 4; right: 0; top: 100%; width: max-content; max-width: min(26rem, 80vw); margin: 0; padding: .625rem .75rem .625rem 1.75rem; border: 1px solid var(--ic-line); background: var(--ic-surface); box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .18); display: grid; gap: .25rem; font-size: .875rem; }

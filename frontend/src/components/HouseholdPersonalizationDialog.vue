@@ -95,6 +95,10 @@ function switchTab(event, index) {
                 <label class="personalization-field"><span>달력 크기</span><select :value="preferences.scalePreset" @change="preference('scalePreset', $event.target.value)"><option value="fit">내 화면에 맞추기</option><option value="default">지금처럼 보기</option></select></label>
                 <label class="personalization-field"><span>거래 시트 표시 방식</span><select :value="preferences.transactionSheetViewMode" @change="preference('transactionSheetViewMode', $event.target.value)"><option value="modal">모달창으로 보기</option><option value="inline">페이지에 함께 보기</option></select></label>
               </div>
+              <div class="personalization-switch-list">
+                <label><span><strong>날짜 칸 입체감</strong><small>날짜 칸에 은은한 테두리 음영을 더합니다.</small></span><input role="switch" type="checkbox" aria-label="날짜 칸 입체감" :checked="preferences.calendarDayDepthEnabled" @change="preference('calendarDayDepthEnabled', $event.target.checked)"></label>
+                <label><span><strong>합계 표시</strong><small>달력 상단의 월간·주간 수입, 지출, 수지를 표시합니다.</small></span><input role="switch" type="checkbox" aria-label="합계 표시" :checked="preferences.calendarTotalsVisible" @change="preference('calendarTotalsVisible', $event.target.checked)"></label>
+              </div>
             </template>
             <template v-else-if="section === 'widgets'">
               <div class="personalization-section-title"><div><h3>집계 위젯</h3><p class="personalization-description">선택한 위젯 하나만 편집합니다. 최대 6개 구성은 유지됩니다.</p></div><button class="button button--secondary" :disabled="!widgets.some(item => item.kind === 'NONE')" @click="emit('add-widget')">위젯 추가</button></div>

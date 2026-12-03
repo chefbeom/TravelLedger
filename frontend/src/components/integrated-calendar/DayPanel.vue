@@ -46,13 +46,15 @@ function tileLabel(item) {
     <header class="integrated-calendar__panel-head">
       <div class="integrated-calendar__panel-title">
         <button type="button" class="integrated-calendar__icon-button" aria-label="이전 날" @click="emit('prev-day')"><CalendarIcon name="chevron-left" :size="18" /></button>
-        <h2 id="integrated-calendar-day-title" tabindex="-1">{{ heading }}</h2>
-        <span v-if="date === todayIso" class="integrated-calendar__today-label">오늘</span>
+        <div class="integrated-calendar__panel-date">
+          <span class="integrated-calendar__panel-caption">{{ date === todayIso ? '오늘' : '선택한 날짜' }}</span>
+          <h2 id="integrated-calendar-day-title" tabindex="-1">{{ heading }}</h2>
+        </div>
         <button type="button" class="integrated-calendar__icon-button" aria-label="다음 날" @click="emit('next-day')"><CalendarIcon name="chevron-right" :size="18" /></button>
       </div>
       <p v-if="totalsText" class="integrated-calendar__panel-totals">{{ totalsText }}</p>
       <div class="integrated-calendar__panel-actions">
-        <button type="button" class="integrated-calendar__add" @click="emit('add-event')"><CalendarIcon name="plus" :size="16" />일정 추가</button>
+        <button type="button" class="integrated-calendar__control integrated-calendar__add" @click="emit('add-event')"><CalendarIcon name="plus" :size="16" />일정 추가</button>
         <button v-if="dense" type="button" class="integrated-calendar__density" @click="showDetailed = !showDetailed">{{ tiles ? '상세 목록' : '요약 타일' }}</button>
         <button v-if="mode === 'sheet'" type="button" class="integrated-calendar__close" @click="emit('close')">닫기</button>
       </div>
@@ -79,7 +81,10 @@ function tileLabel(item) {
       </template>
     </ol>
     <p v-if="pendingSources.length && !showSkeleton" role="status" class="integrated-calendar__panel-note">나머지 자료를 불러오는 중…</p>
-    <p v-if="showEmpty" class="integrated-calendar__panel-empty">{{ noLayers ? '표시할 자료를 하나 이상 켜 주세요.' : '이 날짜에 표시할 항목이 없습니다.' }}</p>
+    <p v-if="showEmpty" class="integrated-calendar__panel-empty">
+      <CalendarIcon name="events" :size="20" />
+      <span>{{ noLayers ? '표시할 자료를 하나 이상 켜 주세요.' : '이 날짜에 표시할 항목이 없습니다.' }}</span>
+    </p>
     </div>
   </div>
 </template>
@@ -88,23 +93,29 @@ function tileLabel(item) {
 .integrated-calendar__panel { display: grid; gap: .75rem; align-content: start; min-width: 0; }
 .integrated-calendar__panel--panel { height: 100%; min-height: 0; align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
 .integrated-calendar__panel--panel .integrated-calendar__timeline-area { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.integrated-calendar__handle { justify-self: center; width: 2.5rem; height: .25rem; background: var(--ic-line); }
-.integrated-calendar__panel-head { display: grid; gap: .5rem; }
-.integrated-calendar__panel-title { display: flex; align-items: center; gap: .25rem; min-width: 0; }
-.integrated-calendar .integrated-calendar__panel-title h2 { margin: 0; flex: 0 1 auto; font-size: 1.125rem; line-height: 1.3; }
+.integrated-calendar__handle { justify-self: center; width: 2.5rem; height: .25rem; border-radius: 999px; background: var(--ic-line); }
+.integrated-calendar__panel-head { display: grid; gap: .625rem; padding-bottom: .625rem; border-bottom: 1px solid var(--ic-grid-line); }
+.integrated-calendar__panel-title { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .375rem; min-width: 0; }
+.integrated-calendar__panel-date { display: grid; justify-items: center; gap: .1875rem; min-width: 0; text-align: center; }
+.integrated-calendar .integrated-calendar__panel-caption { color: var(--ic-accent) !important; -webkit-text-fill-color: currentColor !important; font-size: .6875rem; font-weight: 750; }
+.integrated-calendar .integrated-calendar__panel-title h2 { margin: 0; font-size: clamp(.9375rem, 1.4vw, 1.1875rem); line-height: 1.3; overflow-wrap: anywhere; }
 .integrated-calendar__panel-title h2:focus { outline: none; }
 .integrated-calendar__panel-title h2:focus-visible { outline: 3px solid var(--focus-ring, currentColor); outline-offset: 2px; }
-.integrated-calendar .integrated-calendar__today-label { padding: 0 .375rem; background: var(--ic-today); color: var(--ic-accent-contrast) !important; -webkit-text-fill-color: var(--ic-accent-contrast) !important; font-size: .75rem; font-weight: 700; line-height: 1.4; }
 .integrated-calendar .integrated-calendar__panel-title .integrated-calendar__icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
-.integrated-calendar .integrated-calendar__panel-title .integrated-calendar__icon-button:first-child { margin-left: -.25rem; }
-.integrated-calendar .integrated-calendar__panel-totals { margin: 0; font-weight: 700; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__panel-title .integrated-calendar__icon-button { border-radius: .625rem !important; }
+.integrated-calendar .integrated-calendar__panel-totals { margin: 0; text-align: center; font-size: .875rem; font-weight: 700; }
 .integrated-calendar__panel-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .integrated-calendar .integrated-calendar__add, .integrated-calendar .integrated-calendar__close, .integrated-calendar .integrated-calendar__density { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.75rem; padding: .25rem .625rem; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__panel-actions button { border-radius: .625rem !important; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__add {
+  background: var(--ic-accent) !important; border-color: var(--ic-accent) !important;
+  color: var(--ic-accent-contrast) !important; -webkit-text-fill-color: currentColor !important; font-weight: 750;
+}
 .integrated-calendar__timeline { display: grid; gap: .375rem; margin: 0; padding: 0; list-style: none; }
 .integrated-calendar__timeline--tiles { grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr)); gap: .3rem; }
 .integrated-calendar__timeline--tiles .integrated-calendar__timeline-group { grid-column: 1 / -1; }
 .integrated-calendar__tile { min-width: 0; }
-.integrated-calendar .integrated-calendar__tile > button { display: grid; place-content: center; justify-items: center; gap: 2px; width: 100%; min-width: 0; height: 3.15rem; min-height: 0; padding: .1rem .2rem; overflow: hidden; text-align: center; background: var(--ic-surface) !important; border: 1px solid var(--ic-line) !important; }
+.integrated-calendar .integrated-calendar__tile > button { display: grid; place-content: center; justify-items: center; gap: 2px; width: 100%; min-width: 0; height: 3.15rem; min-height: 0; padding: .1rem .2rem; overflow: hidden; text-align: center; background: var(--ic-surface) !important; border: 1px solid var(--ic-line) !important; border-radius: .5rem !important; }
 .integrated-calendar .integrated-calendar__tile > button:is(:hover,:focus-visible) { border-color: var(--ic-accent) !important; }
 .integrated-calendar__tile img { width: 2.75rem; height: 2.75rem; object-fit: cover; }
 .integrated-calendar__tile-label { max-width: 100%; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .7rem; }
@@ -115,4 +126,5 @@ function tileLabel(item) {
 .integrated-calendar .integrated-calendar__timeline-group { margin-top: .375rem; color: var(--ic-text-soft); font-size: .8125rem; font-weight: 700; }
 .integrated-calendar__skeleton-row { height: 3.25rem; background: var(--ic-surface-muted); }
 .integrated-calendar .integrated-calendar__panel-note, .integrated-calendar .integrated-calendar__panel-empty { margin: 0; color: var(--ic-text-soft); }
+.integrated-calendar__panel-empty { display: grid; justify-items: center; gap: .5rem; padding: 1rem .375rem; border-radius: .625rem !important; background: var(--ic-surface-muted); text-align: center; font-size: .875rem; }
 </style>

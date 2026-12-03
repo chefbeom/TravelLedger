@@ -53,6 +53,8 @@ const DEFAULT_CALENDAR_VIEW_PREFERENCES = Object.freeze({
   shareAfterSaveEnabled: false,
   quickEntryPanelEnabled: true,
   defaultWeekMode: 'month',
+  calendarDayDepthEnabled: true,
+  calendarTotalsVisible: true,
 })
 const CALENDAR_LAYOUT_GRID_MARGIN = 4
 const CALENDAR_LAYOUT_GRID_GAP = CALENDAR_LAYOUT_GRID_MARGIN * 2
@@ -362,6 +364,8 @@ const transactionSheetViewMode = ref(DEFAULT_CALENDAR_VIEW_PREFERENCES.transacti
 const isTransactionSheetModalOpen = ref(false)
 const isShareAfterSaveEnabled = ref(DEFAULT_CALENDAR_VIEW_PREFERENCES.shareAfterSaveEnabled)
 const calendarScalePreset = ref(DEFAULT_CALENDAR_VIEW_PREFERENCES.scalePreset)
+const calendarDayDepthEnabled = ref(DEFAULT_CALENDAR_VIEW_PREFERENCES.calendarDayDepthEnabled)
+const calendarTotalsVisible = ref(DEFAULT_CALENDAR_VIEW_PREFERENCES.calendarTotalsVisible)
 const calendarWeekMode = ref('month')
 const calendarPreviousWeekOffset = ref(1)
 const calendarHighlightMode = ref(DEFAULT_CALENDAR_HIGHLIGHT_MODE)
@@ -1636,8 +1640,8 @@ function currentPersonalization() {
   return { preferences: calendarViewPreferencePayload(), layout: clone(calendarPanelLayout.value), widgets: aggregateWidgetPayload.value }
 }
 
-function applyPersonalizationSettings(settings) {
-  applyCalendarViewPreferences(normalizeCalendarViewPreferences(settings.preferences) || defaultCalendarViewPreferences())
+function applyPersonalizationSettings(settings, options) {
+  applyCalendarViewPreferences(normalizeCalendarViewPreferences(settings.preferences) || defaultCalendarViewPreferences(), options)
   calendarPanelLayout.value = normalizeCalendarPanelLayout(settings.layout)
   aggregateWidgetDraftConfigs.value = normalizeAggregateWidgetSettings(settings.widgets, props.paymentMethods)
   refreshCalendarMeasurements()
@@ -1737,7 +1741,7 @@ async function savePersonalization() {
   try {
     const saved = await saveHouseholdPersonalization({ revision: personalizationRevision.value, ...currentPersonalization() })
     if (!saved?.revision || !Array.isArray(saved.widgets) || !Array.isArray(saved.layout) || !saved.preferences) throw new Error('저장 응답을 확인하지 못했습니다. 최신 설정을 다시 확인해 주세요. 초안은 유지됩니다.')
-    applyPersonalizationSettings(saved)
+    applyPersonalizationSettings(saved, { preserveActiveFilters: true })
     // Cache only a confirmed server commit. Cache failures must not turn a successful save into a retry.
     try { persistCalendarViewPreferencesLocal(true); persistCalendarPanelLayoutLocal(Date.now(), true) } catch { /* Server is authoritative. */ }
     emit('personalization-saved', saved.widgets)
@@ -1774,7 +1778,10 @@ function handlePersonalizationNavigation(event) {
 
 function updatePersonalizationPreference({ key, value }) {
   if (personalizationSaving.value) return
-  applyCalendarViewPreferences(normalizeCalendarViewPreferences({ ...calendarViewPreferencePayload(), [key]: value }))
+  applyCalendarViewPreferences(
+    normalizeCalendarViewPreferences({ ...calendarViewPreferencePayload(), [key]: value }),
+    { preserveActiveFilters: true },
+  )
 }
 
 function updatePersonalizationWidget({ index, field, value }) {
@@ -2157,6 +2164,8 @@ function calendarViewPreferencePayload() {
     shareAfterSaveEnabled: isShareAfterSaveEnabled.value,
     quickEntryPanelEnabled: isQuickEntryPanelEnabled.value,
     defaultWeekMode: calendarDefaultWeekMode.value,
+    calendarDayDepthEnabled: calendarDayDepthEnabled.value,
+    calendarTotalsVisible: calendarTotalsVisible.value,
   }
 }
 
@@ -2186,21 +2195,26 @@ function normalizeCalendarViewPreferences(payload) {
     shareAfterSaveEnabled: payload.shareAfterSaveEnabled === true,
     quickEntryPanelEnabled: payload.quickEntryPanelEnabled !== false,
     defaultWeekMode: calendarWeekModes.some(item => item.key === payload.defaultWeekMode) ? payload.defaultWeekMode : 'month',
+    calendarDayDepthEnabled: payload.calendarDayDepthEnabled !== false,
+    calendarTotalsVisible: payload.calendarTotalsVisible !== false,
   }
 }
 
 
 
-function applyCalendarViewPreferences(preferences) {
+function applyCalendarViewPreferences(preferences, { preserveActiveFilters = false } = {}) {
   if (!preferences) {
     return
   }
 
   calendarScalePreset.value = preferences.scalePreset
-  calendarHighlightMode.value = preferences.highlightMode
+  const defaultWeekMode = preferences.defaultWeekMode || 'month'
+  if (!preserveActiveFilters || calendarDefaultHighlightMode.value !== preferences.highlightMode) calendarHighlightMode.value = preferences.highlightMode
+  if (!preserveActiveFilters || calendarDefaultWeekMode.value !== defaultWeekMode) calendarWeekMode.value = defaultWeekMode
   calendarDefaultHighlightMode.value = preferences.highlightMode
-  calendarDefaultWeekMode.value = preferences.defaultWeekMode || 'month'
-  calendarWeekMode.value = calendarDefaultWeekMode.value
+  calendarDefaultWeekMode.value = defaultWeekMode
+  calendarDayDepthEnabled.value = preferences.calendarDayDepthEnabled
+  calendarTotalsVisible.value = preferences.calendarTotalsVisible
   isAggregatePanelEnabled.value = preferences.aggregatePanelEnabled
   isReceiptOcrPanelEnabled.value = preferences.receiptOcrPanelEnabled
   transactionSheetViewMode.value = preferences.transactionSheetViewMode
@@ -4313,13 +4327,13 @@ defineExpose({
                   :period-mode="calendarWeekMode"
                   :amount-mode="calendarHighlightMode"
                   :density="calendarScalePreset"
+                  :day-depth-enabled="calendarDayDepthEnabled"
+                  :show-totals="calendarTotalsVisible"
                   :selected-date="selectedDate"
                   :today="todayIso"
                   :editing="isLayoutEditMode"
-                  :quick-entry-available="isQuickEntryPanelEnabled && !isEditingEntry"
                   @select-day="selectCalendarDay"
                   @open-day="handleSelectDayAndScroll"
-                  @quick-entry="scrollToEntryEditor"
                 />
               </template>
 

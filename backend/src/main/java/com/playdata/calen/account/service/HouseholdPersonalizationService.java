@@ -28,6 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class HouseholdPersonalizationService {
+    private static final Set<String> CALENDAR_APPEARANCE_FLAGS = Set.of("calendarDayDepthEnabled", "calendarTotalsVisible");
+    private static final Set<String> COMPATIBLE_CALENDAR_VIEW_KEYS =
+            Set.of("quickEntryPanelEnabled", "defaultWeekMode", "calendarDayDepthEnabled", "calendarTotalsVisible");
+
     private final AppUserRepository users;
     private final HouseholdAggregatePreferenceService aggregates;
     private final UserLayoutSettingService layouts;
@@ -78,12 +82,14 @@ public class HouseholdPersonalizationService {
                 throw new BadRequestException("위젯 크기와 금액 범위를 확인해 주세요.");
         }
         lockOwner(ownerId);
-        if (!get(ownerId).revision().equals(request.revision())) throw new PreferenceConflictException();
+        var current = get(ownerId);
+        if (!current.revision().equals(request.revision())) throw new PreferenceConflictException();
+        ObjectNode preferences = preserveCalendarViewOptions(current.preferences(), (ObjectNode) request.preferences());
         aggregates.savePreferences(ownerId, new HouseholdAggregatePreferencesRequest(request.widgets()));
         JsonNode layout = preserveCalendarQuery(ownerId, request.layout());
         validateLayout(layout);
         layouts.saveLayoutSetting(ownerId, "household-calendar", new UserLayoutSettingRequest(4, layout));
-        layouts.saveLayoutSetting(ownerId, "household-calendar-view", new UserLayoutSettingRequest(3, request.preferences()));
+        layouts.saveLayoutSetting(ownerId, "household-calendar-view", new UserLayoutSettingRequest(3, preferences));
         return get(ownerId);
     }
 
@@ -102,13 +108,9 @@ public class HouseholdPersonalizationService {
             request = new UserLayoutSettingRequest(request.version(), merged);
         }
         if ("household-calendar-view".equals(scope) && request != null && request.payload() instanceof ObjectNode incoming) {
+            validateCalendarAppearance(incoming);
             JsonNode current = layouts.getLayoutSetting(ownerId, scope).payload();
-            ObjectNode merged = incoming.deepCopy();
-            // A legacy full-document PUT cannot know the new editor's optional preferences.
-            if (current != null) for (String key : Set.of("quickEntryPanelEnabled", "defaultWeekMode")) {
-                if (!merged.has(key) && current.has(key)) merged.set(key, current.get(key));
-            }
-            request = new UserLayoutSettingRequest(request.version(), merged);
+            request = new UserLayoutSettingRequest(request.version(), preserveCalendarViewOptions(current, incoming));
         }
         if ("main-dashboard".equals(scope) && request != null && request.payload() instanceof ObjectNode incoming) {
             JsonNode current = layouts.getLayoutSetting(ownerId, scope).payload();
@@ -140,6 +142,15 @@ public class HouseholdPersonalizationService {
 
     private void lockOwner(Long ownerId) {
         users.findActiveForPreferenceUpdate(ownerId).orElseThrow(() -> new NotFoundException("사용자 계정을 찾을 수 없습니다."));
+    }
+
+    private ObjectNode preserveCalendarViewOptions(JsonNode current, ObjectNode incoming) {
+        ObjectNode merged = incoming.deepCopy();
+        // Older full-document clients omit keys they do not know about.
+        if (current != null) for (String key : COMPATIBLE_CALENDAR_VIEW_KEYS) {
+            if (!merged.has(key) && current.has(key)) merged.set(key, current.get(key));
+        }
+        return merged;
     }
 
     private JsonNode preserveCalendarQuery(Long ownerId, JsonNode incoming) {
@@ -233,5 +244,12 @@ public class HouseholdPersonalizationService {
             throw new BadRequestException("달력 표시 설정값을 확인해 주세요.");
         for (String key : Set.of("aggregatePanelEnabled", "receiptOcrPanelEnabled", "quickEntryPanelEnabled", "shareAfterSaveEnabled"))
             if (!preferences.path(key).isBoolean()) throw new BadRequestException("표시 여부는 켜짐/꺼짐으로 선택해 주세요.");
+        validateCalendarAppearance(preferences);
+    }
+
+    private void validateCalendarAppearance(JsonNode preferences) {
+        for (String key : CALENDAR_APPEARANCE_FLAGS)
+            if (preferences.has(key) && !preferences.path(key).isBoolean())
+                throw new BadRequestException("표시 여부는 켜짐/꺼짐으로 선택해 주세요.");
     }
 }

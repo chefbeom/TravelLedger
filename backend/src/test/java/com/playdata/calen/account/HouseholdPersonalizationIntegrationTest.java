@@ -163,10 +163,11 @@ class HouseholdPersonalizationIntegrationTest {
 
     @Test void legacyViewWritesPreserveNewDefaultsAndInvalidateTheModernRevision() throws Exception {
         ObjectNode draft = draft(owner);
-        ((ObjectNode) draft.path("preferences")).put("quickEntryPanelEnabled", false).put("defaultWeekMode", "current");
+        ((ObjectNode) draft.path("preferences")).put("quickEntryPanelEnabled", false).put("defaultWeekMode", "current")
+                .put("calendarDayDepthEnabled", false).put("calendarTotalsVisible", false);
         JsonNode committed = write(owner, draft, 200);
         ObjectNode legacy = ((ObjectNode) committed.path("preferences")).deepCopy();
-        legacy.remove(List.of("quickEntryPanelEnabled", "defaultWeekMode"));
+        legacy.remove(List.of("quickEntryPanelEnabled", "defaultWeekMode", "calendarDayDepthEnabled", "calendarTotalsVisible"));
         legacy.put("highlightMode", "income");
         ObjectNode request = mapper.createObjectNode().put("version", 2);
         request.set("payload", legacy);
@@ -177,8 +178,39 @@ class HouseholdPersonalizationIntegrationTest {
         assertThat(current.at("/preferences/quickEntryPanelEnabled").asBoolean()).isFalse();
         assertThat(current.at("/preferences/defaultWeekMode").asText()).isEqualTo("current");
         assertThat(current.at("/preferences/highlightMode").asText()).isEqualTo("income");
+        assertThat(current.at("/preferences/calendarDayDepthEnabled").asBoolean(true)).isFalse();
+        assertThat(current.at("/preferences/calendarTotalsVisible").asBoolean(true)).isFalse();
         ObjectNode stale = (ObjectNode) committed;
         write(owner, stale, 409);
+    }
+
+    @Test void calendarAppearanceAcceptsBooleansAndSurvivesOlderEditorWrites() throws Exception {
+        ObjectNode draft = draft(owner);
+        ((ObjectNode) draft.path("preferences")).put("calendarDayDepthEnabled", false).put("calendarTotalsVisible", false);
+        write(owner, draft, 200);
+        JsonNode current = read(owner);
+        assertThat(current.at("/preferences/calendarDayDepthEnabled").asBoolean(true)).isFalse();
+        assertThat(current.at("/preferences/calendarTotalsVisible").asBoolean(true)).isFalse();
+
+        ObjectNode olderEditor = draft(owner);
+        ((ObjectNode) olderEditor.path("preferences")).put("highlightMode", "income");
+        JsonNode preserved = write(owner, olderEditor, 200);
+        assertThat(preserved.at("/preferences/calendarDayDepthEnabled").asBoolean(true)).isFalse();
+        assertThat(preserved.at("/preferences/calendarTotalsVisible").asBoolean(true)).isFalse();
+
+        ObjectNode invalid = draft(owner);
+        ((ObjectNode) invalid.path("preferences")).put("calendarDayDepthEnabled", "false");
+        write(owner, invalid, 400);
+        ((ObjectNode) invalid.path("preferences")).remove("calendarDayDepthEnabled");
+        ((ObjectNode) invalid.path("preferences")).put("calendarTotalsVisible", 1);
+        write(owner, invalid, 400);
+        assertThat(read(owner)).isEqualTo(preserved);
+
+        ObjectNode enabled = draft(owner);
+        ((ObjectNode) enabled.path("preferences")).put("calendarDayDepthEnabled", true).put("calendarTotalsVisible", true);
+        JsonNode saved = write(owner, enabled, 200);
+        assertThat(saved.at("/preferences/calendarDayDepthEnabled").asBoolean()).isTrue();
+        assertThat(saved.at("/preferences/calendarTotalsVisible").asBoolean()).isTrue();
     }
 
     @Test void settingsAreScopedToAuthenticatedOwner() throws Exception {

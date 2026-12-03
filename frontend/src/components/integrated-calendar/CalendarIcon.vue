@@ -18,6 +18,7 @@ const SHAPES = {
   'chevron-down': '<path d="M6 9l6 6 6-6"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   filter: '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+  depth: '<path d="m12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   'eye-off': '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',

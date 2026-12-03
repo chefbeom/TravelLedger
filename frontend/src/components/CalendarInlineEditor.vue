@@ -80,6 +80,8 @@ onBeforeUnmount(() => { window.removeEventListener('resize', place); window.remo
             <label><span>표시 기준</span><select :value="preferences.highlightMode" @change="preference('highlightMode', $event.target.value)"><option value="net">수입-지출</option><option value="expense">지출</option><option value="income">수입</option></select></label>
             <label><span>달력 표시 크기</span><select :value="preferences.scalePreset" @change="preference('scalePreset', $event.target.value)"><option value="fit">내 화면에 맞추기</option><option value="default">기본 크기</option></select></label>
             <label><span>거래 시트 보기</span><select :value="preferences.transactionSheetViewMode" @change="preference('transactionSheetViewMode', $event.target.value)"><option value="modal">클릭하여 모달로 보기</option><option value="inline">팔레트로 함께 보기</option></select></label>
+            <label class="calendar-inline-editor__check"><input role="switch" type="checkbox" :checked="preferences.calendarDayDepthEnabled" @change="preference('calendarDayDepthEnabled', $event.target.checked)">날짜 칸 입체감</label>
+            <label class="calendar-inline-editor__check"><input role="switch" type="checkbox" :checked="preferences.calendarTotalsVisible" @change="preference('calendarTotalsVisible', $event.target.checked)">합계 표시</label>
           </template>
           <template v-if="panel.id === 'quick-entry'">
             <label class="calendar-inline-editor__check"><input type="checkbox" :checked="preferences.receiptOcrPanelEnabled" @change="preference('receiptOcrPanelEnabled', $event.target.checked)">이미지 자동입력 표시</label>

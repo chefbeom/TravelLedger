@@ -40,6 +40,7 @@ export function layoutWeekBars(weekDates, spans, maxLanes) {
         key: item.span.key, layer: item.span.layer, title: item.span.title, shared: Boolean(item.span.shared), lane,
         startCol: item.startCol, span: item.endCol - item.startCol + 1,
         continuesBefore: item.continuesBefore, continuesAfter: item.continuesAfter,
+        ...(!item.continuesBefore && item.span.startTime ? { startTime: item.span.startTime } : {}),
       })
     } else {
       for (let col = item.startCol; col <= item.endCol; col += 1) hiddenByCol[col] += 1

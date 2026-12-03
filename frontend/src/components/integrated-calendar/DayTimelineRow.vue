@@ -26,7 +26,7 @@ const clock = value => value ? `${String(value).slice(0, 5)} · ` : ''
 <template>
   <li class="integrated-calendar__entry" :data-layer="item.layer" :data-shared="item.shared ? 'true' : 'false'" :data-key="item.key">
     <div class="integrated-calendar__entry-row">
-      <button type="button" class="integrated-calendar__entry-main" :aria-label="`${item.primary.label}: ${item.title}`" :aria-busy="busy" :disabled="busy" @click="emit('open', item.primary.action)">
+      <button type="button" class="integrated-calendar__control integrated-calendar__entry-main" :aria-label="`${item.primary.label}: ${item.title}`" :aria-busy="busy" :disabled="busy" @click="emit('open', item.primary.action)">
         <span class="integrated-calendar__entry-time">{{ item.timeLabel }}</span>
         <span class="integrated-calendar__entry-stripe" aria-hidden="true"><CalendarIcon :name="item.shared ? 'shared' : ICON[item.layer]" :size="14" /></span>
         <span class="integrated-calendar__entry-body">
@@ -51,12 +51,12 @@ const clock = value => value ? `${String(value).slice(0, 5)} · ` : ''
 </template>
 
 <style scoped>
-.integrated-calendar__entry { position: relative; display: grid; gap: .25rem; padding: 0; list-style: none; border: 1px solid var(--ic-line); border-left: 3px solid var(--ic-layer, var(--ic-line)); background: var(--ic-surface); overflow-wrap: anywhere; }
+.integrated-calendar__entry { position: relative; display: grid; gap: .25rem; padding: 0; list-style: none; border: 1px solid var(--ic-line); border-left: 3px solid var(--ic-layer, var(--ic-line)); border-radius: .5rem !important; background: var(--ic-surface); overflow-wrap: anywhere; }
 .integrated-calendar__entry[data-shared='true'] { border-style: dashed; border-left-style: solid; }
 .integrated-calendar__entry-row { display: flex; align-items: stretch; min-width: 0; padding-right: .25rem; }
-.integrated-calendar .integrated-calendar__entry-main { flex: 1 1 auto; display: grid; grid-template-columns: 4.75rem auto minmax(0, 1fr) auto; align-items: start; gap: .5rem; min-width: 0; min-height: 2.75rem; padding: .5rem .5rem .5rem .625rem; border-width: 0 !important; background: transparent !important; box-shadow: none !important; text-align: left; font: inherit; cursor: pointer; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__entry-main { flex: 1 1 auto; display: grid; grid-template-columns: 4.75rem auto minmax(0, 1fr) auto; align-items: start; gap: .5rem; min-width: 0; min-height: 2.75rem; padding: .5rem .5rem .5rem .625rem; border-width: 0 !important; border-radius: .375rem !important; background: transparent !important; box-shadow: none !important; text-align: left; font: inherit; cursor: pointer; }
 .integrated-calendar .integrated-calendar__entry-main > span, .integrated-calendar .integrated-calendar__entry-main span span { -webkit-text-fill-color: currentColor; }
-.integrated-calendar .integrated-calendar__entry-main:hover, .integrated-calendar .integrated-calendar__entry-main:focus-visible { background: var(--ic-accent-soft) !important; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__entry-main:is(:hover, :focus-visible) { background: var(--ic-accent-soft) !important; }
 .integrated-calendar__entry-time { white-space: nowrap; word-break: keep-all; color: var(--ic-text-soft); font-size: .8125rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .integrated-calendar__entry-stripe { display: inline-flex; padding-top: .125rem; color: var(--ic-layer, var(--ic-text-soft)); }
 .integrated-calendar__entry-body { display: grid; gap: .125rem; min-width: 0; }
@@ -77,7 +77,7 @@ const clock = value => value ? `${String(value).slice(0, 5)} · ` : ''
 .integrated-calendar__entry-more summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; }
 .integrated-calendar__entry-part { padding: .125rem 0; }
 @media (max-width: 35rem) {
-  .integrated-calendar .integrated-calendar__entry-main { grid-template-columns: 4.5rem auto minmax(0, 1fr); }
+  html body .app-shell.app-shell .integrated-calendar .integrated-calendar__entry-main { grid-template-columns: 4.5rem auto minmax(0, 1fr); }
   .integrated-calendar .integrated-calendar__entry-amount { grid-column: 3; }
   .integrated-calendar__entry-thumb, .integrated-calendar__entry-more { margin-left: 5.75rem; }
 }

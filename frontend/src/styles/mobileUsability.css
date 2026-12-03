@@ -27,9 +27,6 @@ html body .household-sheet-panel.household-sheet-panel .sheet-table__actions-inn
 .household-mobile-calendar-actions { display: none; }
 html body .app-shell:not(.app-shell--login) > .theme-switcher { position: static; margin-inline: auto; padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); }
 html body .app-shell:not(.app-shell--login) > .theme-switcher .theme-switcher__actions { justify-content: flex-end; flex-wrap: wrap; }
-html body .app-shell:has(:is(.record-map-hub, .integrated-calendar, .household-workspace)) .pet-companion__dock {
-  position: relative !important; inset: auto !important; margin: .5rem 0 .5rem auto; transform: none !important; z-index: auto;
-}
 html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 6px; }
 html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs > :is(.button, .household-data-actions) { min-width: 0; width: 100%; }
 html[data-layout-mode='mobile'] body .app-shell .household-primary-tabs > .household-data-actions > .button { width: 100%; }
@@ -150,7 +147,6 @@ html body .app-shell .travel-map .travel-map__toolbar :is(strong, small, output,
   html body .app-shell .household-floating-tools { display: none; }
   .household-inline-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .household-inline-tools .button { flex: 1; min-height: 40px; padding: 6px; font-size: 13px; }
-  html body .app-shell .pet-companion__dock { position: relative !important; top: auto !important; left: auto !important; right: auto !important; bottom: auto !important; margin: 12px auto; transform: none !important; }
   html body .app-shell .entry-date-field__today { min-width: 44px; min-height: 40px; padding: 6px; }
   .entry-date-control { grid-template-columns: 40px minmax(0, 1fr) 40px; }
   html body .app-shell .entry-date-control__step { width: 40px; min-height: 44px; }

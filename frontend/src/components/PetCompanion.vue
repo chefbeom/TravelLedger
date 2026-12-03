@@ -4,9 +4,9 @@ import yunaSpriteUrl from '../assets/pets/yuna-spritesheet.webp'
 import yunaWalkRightStripUrl from '../assets/pets/yuna-walk-right-strip.png'
 import momoImageUrl from '../assets/pets/momo-cat.webp'
 import bomiImageUrl from '../assets/pets/bomi-dog.webp'
+import { clampPetPosition, nextPetWalk, petPopoverStyle, petViewportBounds, resolvePetPosition } from '../lib/petViewport'
 
 const PET_STORAGE_KEY = 'calen-pet-companion:v1'
-const PET_MARGIN = 12
 const PET_SIZES = [100, 150, 200, 250, 300]
 const YUNA_WALK_FRAME_RATE = 12
 const PET_DIALOGUES = {
@@ -108,8 +108,17 @@ function fallbackPetId() {
   return PETS.find((pet) => isPetAvailable(pet.id))?.id || 'momo'
 }
 
-function clampPosition(value, min, max) {
-  return Math.max(min, Math.min(max, Number(value) || min))
+function readViewport() {
+  const visual = window.visualViewport
+  const top = visual?.offsetTop ?? 0
+  const nav = document.querySelector('.main-shell--standalone > .topbar')?.getBoundingClientRect()
+  return {
+    left: visual?.offsetLeft ?? 0,
+    top,
+    width: visual?.width || document.documentElement.clientWidth || window.innerWidth,
+    height: visual?.height || window.innerHeight,
+    topInset: nav ? Math.max(0, nav.bottom - top) : 0,
+  }
 }
 
 function createDefaultSettings() {
@@ -161,6 +170,7 @@ const yunaWalkFrame = ref(0)
 const speechText = ref('')
 const speechVisible = ref(false)
 const petElement = ref(null)
+const viewport = ref(readViewport())
 const dragState = reactive({
   pointerId: null,
   startX: 0,
@@ -175,7 +185,8 @@ let speechTimer = null
 let walkTimer = null
 let idleTalkTimer = null
 let yunaWalkFrameTimer = null
-let walkResetTimer = null
+let viewportFrame = 0
+let ignoreClickUntil = 0
 
 const availablePets = computed(() => PETS.filter((pet) => isPetAvailable(pet.id)))
 const currentPet = computed(() => (
@@ -228,30 +239,20 @@ const animalMotionStyle = computed(() => ({
   '--pet-facing-scale': petFacing.value === 'left' ? '-1' : '1',
 }))
 
-const petPositionStyle = computed(() => {
-  const x = Number(settings.position.x)
-  const y = Number(settings.position.y)
-  const size = PET_SIZES.includes(Number(settings.size)) ? Number(settings.size) : 100
-  const scale = { '--pet-size': `${size}px` }
+const petBounds = computed(() => petViewportBounds(viewport.value, settings.size))
+const petPosition = computed(() => resolvePetPosition(settings.position, petBounds.value))
+const petPositionStyle = computed(() => ({
+  '--pet-size': `${petBounds.value.size}px`,
+  '--pet-height': `${petBounds.value.height}px`,
+  left: `${petPosition.value.x}px`,
+  top: `${petPosition.value.y}px`,
+}))
+const speechStyle = computed(() => petPopoverStyle(petPosition.value, petBounds.value, 255))
+const quickActionsStyle = computed(() => petPopoverStyle(petPosition.value, petBounds.value, 148))
 
-  if (!Number.isFinite(x) || !Number.isFinite(y)) {
-    return scale
-  }
-
-  return {
-    ...scale,
-    left: `${x}px`,
-    top: `${y}px`,
-    right: 'auto',
-    bottom: 'auto',
-  }
-})
 function persistSettings() {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  window.localStorage.setItem(PET_STORAGE_KEY, JSON.stringify(settings))
+  try { window.localStorage.setItem(PET_STORAGE_KEY, JSON.stringify(settings)) }
+  catch { /* Movement still works if device storage is unavailable. */ }
 }
 
 function clearTimers() {
@@ -331,16 +332,19 @@ function announceAnalysisComplete(payload = {}) {
   react('alert', message, 5200)
   speakAloud(message)
 }
-function handleAvatarClick() {
-  if (dragState.moved) {
-    dragState.moved = false
-    return
-  }
-
+function toggleAvatarMenu() {
   isQuickOpen.value = !isQuickOpen.value
   if (isQuickOpen.value) {
     react('happy', getPetDialogue('interact', currentPet.value.greeting), 3000)
   }
+}
+
+function handleAvatarClick(event) {
+  if ((event.pointerType === 'touch' || event.detail !== 0) && (dragState.moved || performance.now() < ignoreClickUntil)) {
+    dragState.moved = false
+    return
+  }
+  toggleAvatarMenu()
 }
 
 function startPetInteraction() {
@@ -377,24 +381,19 @@ function resetPosition() {
 }
 
 function startDrag(event) {
-  if (event.button !== undefined && event.button !== 0) {
-    return
-  }
-
-  const element = petElement.value
-  if (!element) {
-    return
-  }
-
-  const rect = element.getBoundingClientRect()
+  if (dragState.pointerId !== null || event.isPrimary === false || event.button !== 0 || !petElement.value) return
+  const rect = petElement.value.getBoundingClientRect()
   dragState.pointerId = event.pointerId
   dragState.startX = event.clientX
   dragState.startY = event.clientY
-  dragState.originX = Number.isFinite(Number(settings.position.x)) ? Number(settings.position.x) : rect.left
-  dragState.originY = Number.isFinite(Number(settings.position.y)) ? Number(settings.position.y) : rect.top
+  dragState.originX = rect.left
+  dragState.originY = rect.top
   dragState.moved = false
-  react('pickup', getPetDialogue('pickup'), 1800)
-  element.setPointerCapture?.(event.pointerId)
+  // Touch already captures implicitly. Keep its target and handle the tap on release.
+  if (event.pointerType === 'mouse') {
+    ignoreClickUntil = 0
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+  }
 }
 
 function moveDrag(event) {
@@ -404,17 +403,13 @@ function moveDrag(event) {
 
   const deltaX = event.clientX - dragState.startX
   const deltaY = event.clientY - dragState.startY
-  if (Math.abs(deltaX) + Math.abs(deltaY) > 5) {
-    dragState.moved = true
-  }
   if (!dragState.moved) {
-    return
+    if (Math.hypot(deltaX, deltaY) <= 5) return
+    dragState.moved = true
+    isQuickOpen.value = false
+    react('pickup', getPetDialogue('pickup'), 1800)
   }
-
-  const width = petElement.value?.offsetWidth || Number(settings.size) || 100
-  const height = petElement.value?.offsetHeight || Math.round((Number(settings.size) || 100) * 1.14)
-  settings.position.x = clampPosition(dragState.originX + deltaX, PET_MARGIN, window.innerWidth - width - PET_MARGIN)
-  settings.position.y = clampPosition(dragState.originY + deltaY, PET_MARGIN, window.innerHeight - height - PET_MARGIN)
+  settings.position = clampPetPosition({ x: dragState.originX + deltaX, y: dragState.originY + deltaY }, petBounds.value)
 }
 
 function endDrag(event) {
@@ -422,32 +417,32 @@ function endDrag(event) {
     return
   }
 
-  petElement.value?.releasePointerCapture?.(event.pointerId)
   dragState.pointerId = null
-  persistSettings()
+  if (event.type === 'pointerup' && event.pointerType === 'touch') {
+    // Some touch sequences do not synthesize a click. If one follows, don't toggle twice.
+    ignoreClickUntil = performance.now() + 500
+    if (!dragState.moved) toggleAvatarMenu()
+  }
   if (dragState.moved) {
     react('drop', getPetDialogue('drop'), 2600)
   }
+  if (event.type !== 'pointerup') dragState.moved = false
 }
 
 function movePetAutonomously() {
-  if (!settings.enabled || !settings.autoWalk || isQuickOpen.value || isManagerOpen.value || dragState.pointerId !== null) {
+  if (!settings.enabled || !settings.autoWalk || isQuickOpen.value || isManagerOpen.value || dragState.pointerId !== null || document.hidden) {
     return
   }
 
-  const element = petElement.value
-  if (!element || typeof window === 'undefined') {
+  if (!petElement.value?.getClientRects().length) {
     return
   }
 
-  const rect = element.getBoundingClientRect()
-  const width = element.offsetWidth || Number(settings.size) || 100
-  const height = element.offsetHeight || Math.round((Number(settings.size) || 100) * 1.14)
-  const nextX = clampPosition(rect.left + (Math.random() - 0.5) * 190, PET_MARGIN, window.innerWidth - width - PET_MARGIN)
-  const nextY = clampPosition(rect.top + (Math.random() - 0.5) * 130, PET_MARGIN, window.innerHeight - height - PET_MARGIN)
-  petFacing.value = nextX < rect.left ? 'left' : 'right'
-  settings.position.x = nextX
-  settings.position.y = nextY
+  const origin = petPosition.value
+  const next = nextPetWalk(origin, petBounds.value)
+  if (next.x === origin.x && next.y === origin.y) return
+  petFacing.value = next.x < origin.x ? 'left' : 'right'
+  settings.position = next
 
   const line = getPetDialogue('line')
   react('walk', Math.random() < 0.35 ? line : '', 2200)
@@ -473,17 +468,19 @@ function resolveErrorCode(value) {
   const match = text.match(/(?:HTTP|status|code|오류\s*코드)?\s*\b([45]\d{2}|[A-Z][A-Z0-9_]{2,})\b/i)
   return match ? match[1].toUpperCase() : ''
 }
-function keepPetInViewport() {
-  if (typeof window === 'undefined' || !Number.isFinite(Number(settings.position.x)) || !Number.isFinite(Number(settings.position.y))) {
-    return
-  }
-
-  const size = PET_SIZES.includes(Number(settings.size)) ? Number(settings.size) : 100
-  settings.position.x = clampPosition(settings.position.x, PET_MARGIN, window.innerWidth - size - PET_MARGIN)
-  settings.position.y = clampPosition(settings.position.y, PET_MARGIN, window.innerHeight - size - 14 - PET_MARGIN)
+function updateViewport() {
+  // Shrinking the window or opening the keyboard must not overwrite the saved position.
+  const next = readViewport()
+  if (Object.keys(next).some(key => next[key] !== viewport.value[key])) viewport.value = next
 }
 
-watch(() => settings.size, keepPetInViewport)
+function scheduleViewportUpdate() {
+  if (viewportFrame) return
+  viewportFrame = window.requestAnimationFrame(() => {
+    viewportFrame = 0
+    updateViewport()
+  })
+}
 
 watch(
   [() => props.isAdmin, () => settings.selectedPetId],
@@ -520,6 +517,11 @@ watch(
   },
 )
 onMounted(() => {
+  updateViewport()
+  window.addEventListener('resize', scheduleViewportUpdate)
+  window.addEventListener('scroll', scheduleViewportUpdate, { passive: true })
+  window.visualViewport?.addEventListener('resize', scheduleViewportUpdate)
+  window.visualViewport?.addEventListener('scroll', scheduleViewportUpdate)
   yunaWalkFrameTimer = window.setInterval(() => {
     if (settings.enabled && isYunaWalking.value) {
       yunaWalkFrame.value = (yunaWalkFrame.value + 1) % 8
@@ -529,6 +531,11 @@ onMounted(() => {
   idleTalkTimer = window.setInterval(maybeTalkToUser, 30000)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', scheduleViewportUpdate)
+  window.removeEventListener('scroll', scheduleViewportUpdate)
+  window.visualViewport?.removeEventListener('resize', scheduleViewportUpdate)
+  window.visualViewport?.removeEventListener('scroll', scheduleViewportUpdate)
+  if (viewportFrame) window.cancelAnimationFrame(viewportFrame)
   clearTimers()
   if (walkTimer) {
     window.clearInterval(walkTimer)
@@ -541,10 +548,6 @@ onBeforeUnmount(() => {
   if (yunaWalkFrameTimer) {
     window.clearInterval(yunaWalkFrameTimer)
     yunaWalkFrameTimer = null
-  }
-  if (walkResetTimer) {
-    window.clearTimeout(walkResetTimer)
-    walkResetTimer = null
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel()
@@ -559,27 +562,24 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
     <div
       v-if="settings.enabled"
       ref="petElement"
-      :class="['pet-companion__dock', `pet-companion__dock--${reaction}`, { 'is-dragging': dragState.pointerId !== null, 'is-facing-left': petFacing === 'left' }]"
+      :class="['pet-companion__dock', `pet-companion__dock--${reaction}`, { 'is-dragging': dragState.pointerId !== null && dragState.moved, 'is-facing-left': petFacing === 'left' }]"
       :style="petPositionStyle"
-      @pointerdown="startDrag"
-      @pointermove="moveDrag"
-      @pointerup="endDrag"
-      @pointercancel="endDrag"
     >
-      <div v-if="speechVisible" class="pet-companion__speech" role="status" aria-live="polite">
+      <div v-if="settings.showSpeech && speechVisible && !isQuickOpen" class="pet-companion__speech" :style="speechStyle" role="status" aria-live="polite">
         {{ speechText }}
-      </div>
-
-      <div v-if="isQuickOpen" class="pet-companion__quick-actions">
-        <button type="button" @click="startPetInteraction">쓰다듬기</button>
-        <button type="button" @click="openManager">펫 관리</button>
-        <button type="button" @click="togglePetVisibility">숨기기</button>
       </div>
 
       <button
         class="pet-companion__avatar"
         :aria-label="`${currentPet.name} 펫 메뉴 열기`"
+        :aria-expanded="isQuickOpen"
+        :aria-controls="isQuickOpen ? 'pet-companion-actions' : undefined"
         type="button"
+        @pointerdown="startDrag"
+        @pointermove="moveDrag"
+        @pointerup="endDrag"
+        @pointercancel="endDrag"
+        @lostpointercapture="endDrag"
         @click="handleAvatarClick"
       >
         <span
@@ -591,6 +591,12 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
         <img v-else class="pet-companion__animal-sprite" :style="animalMotionStyle" :src="currentPet.asset" :alt="`${currentPet.name} 펫`" draggable="false" />
         <span class="pet-companion__name">{{ currentPet.name }}</span>
       </button>
+
+      <div v-if="isQuickOpen" id="pet-companion-actions" class="pet-companion__quick-actions" :style="quickActionsStyle">
+        <button type="button" @click="isQuickOpen = false; startPetInteraction()">쓰다듬기</button>
+        <button type="button" @click="openManager">펫 관리</button>
+        <button type="button" @click="togglePetVisibility">숨기기</button>
+      </div>
     </div>
 
     <div v-if="isManagerOpen" class="travel-modal pet-manager-modal" @keydown.esc="closeManager">
@@ -658,9 +664,13 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
   </div>
 </template>
 <style scoped>
-.pet-companion__dock { position: fixed; right: 18px; bottom: 18px; z-index: 1100; width: var(--pet-size, 100px); background: transparent !important; border: 0 !important; box-shadow: none !important; touch-action: none; user-select: none; }
-.pet-companion__dock.is-dragging { cursor: grabbing; }
-.pet-companion__avatar { position: relative; display: grid; width: var(--pet-size, 100px); height: calc(var(--pet-size, 100px) + 14px); padding: 0; appearance: none; -webkit-appearance: none; border: 0 !important; background: transparent !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important; cursor: grab; place-items: center; }
+.pet-companion { display: contents; }
+.pet-companion__dock { position: fixed; z-index: 850; width: var(--pet-size); background: transparent !important; border: 0 !important; box-shadow: none !important; user-select: none; }
+/* Free every drag handle while editing; the saved pet position is kept for view mode. */
+.app-shell:has(.calendar-dashboard--editing) .pet-companion__dock { display: none; }
+.pet-companion__dock.is-dragging .pet-companion__avatar { cursor: grabbing; }
+.pet-companion__avatar { position: relative; display: grid; width: var(--pet-size); height: var(--pet-height); padding: 0; appearance: none; -webkit-appearance: none; border: 0 !important; background: transparent !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important; cursor: grab; touch-action: none; place-items: center; }
+.pet-companion__avatar > * { pointer-events: none; }
 .pet-companion__avatar:hover, .pet-companion__avatar:active { border: 0 !important; background: transparent !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important; }
 .pet-companion__dock::before, .pet-companion__dock::after, .pet-companion__avatar::before, .pet-companion__avatar::after { content: none !important; display: none !important; }
 .pet-companion__avatar img, .pet-companion__sprite { display: block; width: var(--pet-size, 100px); height: var(--pet-size, 100px); border: 0 !important; background-color: transparent !important; box-shadow: none !important; object-fit: contain; filter: drop-shadow(0 5px 9px rgba(0,0,0,.3)); }
@@ -677,8 +687,8 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
 .pet-companion__dock--drop .pet-companion__avatar { animation: pet-drop .5s ease-in-out 2; }
 .pet-companion__dock--walk { transition: left .95s ease-in-out, top .95s ease-in-out; }
 .pet-companion__dock--walk .pet-companion__animal-sprite { animation: pet-animal-walk-24 .8s steps(24, end) infinite; }
-.pet-companion__speech { position: absolute; right: 0; bottom: calc(var(--pet-size, 100px) + 22px); width: min(255px, calc(100vw - 28px)); margin: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent, #21b891) 60%, transparent); border-radius: 12px; background: var(--panel, #162131); box-shadow: 0 11px 30px rgba(0,0,0,.25); color: var(--text, #f7fbff); font-size: 13px; line-height: 1.45; }
-.pet-companion__quick-actions { position: absolute; right: 0; bottom: calc(var(--pet-size, 100px) + 24px); display: grid; gap: 5px; width: 132px; padding: 7px; border: 1px solid var(--panel-border, #34455f); border-radius: 10px; background: var(--panel, #162131); box-shadow: 0 12px 30px rgba(0,0,0,.24); }
+.pet-companion__speech { position: absolute; z-index: 1; box-sizing: border-box; margin: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent, #21b891) 60%, transparent); border-radius: 12px; background: var(--panel, #162131); box-shadow: 0 11px 30px rgba(0,0,0,.25); color: var(--text, #f7fbff); font-size: 13px; line-height: 1.45; overflow: hidden; overflow-wrap: anywhere; pointer-events: none; }
+.pet-companion__quick-actions { position: absolute; z-index: 2; display: grid; gap: 5px; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid var(--panel-border, #34455f); border-radius: 10px; background: var(--panel, #162131); box-shadow: 0 12px 30px rgba(0,0,0,.24); }
 .pet-companion__quick-actions button, .pet-manager-modal button { min-height: 34px; border: 1px solid var(--field-border, var(--panel-border, #34455f)); border-radius: 7px; background: var(--field-bg, var(--panel, #162131)); color: var(--text, #f7fbff); font: inherit; font-weight: 750; cursor: pointer; }
 .pet-companion__quick-actions button:hover, .pet-manager-modal button:hover { border-color: var(--accent, #21b891); }
 .pet-manager-modal { z-index: 1360; }
@@ -708,7 +718,6 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
 @keyframes pet-animal-trick-24 { 0%,100% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(0) rotate(0deg) } 25% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(-22px) rotate(90deg) } 50% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(-31px) rotate(180deg) } 75% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(-22px) rotate(270deg) } }
 @keyframes pet-animal-alert-24 { 0%,100% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(0) } 20% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(-12px) } 40% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(0) } 60% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(-7px) } 80% { transform: scaleX(var(--pet-facing-scale, 1)) translateY(0) } }
 @media (max-width: 640px) {
-  .pet-companion__dock { right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); transform: scale(.9); transform-origin: bottom right; }
   .pet-manager-modal__dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
   .pet-manager-modal__body { grid-template-columns: 1fr; padding: 14px; }
   .pet-manager-modal__settings { grid-template-columns: 1fr; }
@@ -718,6 +727,6 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
   .pet-manager-card img, .pet-manager-card__sprite { width: 48px; height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pet-companion__dock, .pet-companion__dock * { animation: none !important; }
+  .pet-companion__dock, .pet-companion__dock * { animation: none !important; transition: none !important; }
 }
 </style>

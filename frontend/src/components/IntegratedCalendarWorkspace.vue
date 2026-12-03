@@ -15,8 +15,9 @@ import EventDialog from './integrated-calendar/EventDialog.vue'
 import ConfirmDialog from './integrated-calendar/ConfirmDialog.vue'
 import MonthGrid from './integrated-calendar/MonthGrid.vue'
 import CalendarSettingsDrawer from './integrated-calendar/CalendarSettingsDrawer.vue'
-import { deleteCalendarEvent, saveCalendarEvent } from '../lib/api.js'
+import { deleteCalendarEvent, fetchLayoutSetting, saveCalendarEvent, saveLayoutSetting } from '../lib/api.js'
 
+const VIEW_SETTINGS_SCOPE = 'integrated-calendar-view'
 const emit = defineEmits(['navigate', 'open-travel-source', 'open-place-source', 'open-ledger-source'])
 const now = new Date()
 const today = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`)
@@ -25,11 +26,34 @@ const grid = computed(() => calendarMonthGrid(year.value, month.value))
 const layers = reactive({ ledger: true, places: true, travel: true, routes: true, events: true })
 const filters = reactive({ entryType: '', categoryId: '', paymentMethodId: '', collectionId: '', planId: '' })
 const settingsOpen = ref(false)
+const dayDepthEnabled = ref(true), depthBusy = ref(true), depthError = ref('')
 const hideAmounts = ref(false), eventBusy = ref(false), eventError = ref('')
 const eventDialog = ref(null), confirmDelete = ref(null)
 const includeShared = ref(true)
 const sharedSource = ref(null) // { kind: 'travel', share: { type, shareId }, detail }
 const mapSource = ref(null) // { kind: 'map', grantId, focus }
+
+async function loadViewSettings() {
+  try {
+    const settings = await fetchLayoutSetting(VIEW_SETTINGS_SCOPE)
+    dayDepthEnabled.value = settings?.payload?.dayDepthEnabled !== false
+  } catch { /* The calendar can render with the default appearance offline. */ }
+  finally { depthBusy.value = false }
+}
+
+async function toggleDayDepth() {
+  if (depthBusy.value) return
+  const previous = dayDepthEnabled.value
+  dayDepthEnabled.value = !previous
+  depthError.value = ''
+  depthBusy.value = true
+  try {
+    await saveLayoutSetting(VIEW_SETTINGS_SCOPE, { dayDepthEnabled: dayDepthEnabled.value })
+  } catch {
+    dayDepthEnabled.value = previous
+    depthError.value = '입체감 설정을 저장하지 못했습니다. 다시 시도해 주세요.'
+  } finally { depthBusy.value = false }
+}
 
 const visible = source => isLayerVisible(layers, source)
 const currency = value => hideAmounts.value ? '금액 숨김' : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 0 }).format(Number(value) || 0)
@@ -187,7 +211,7 @@ function refreshWhenVisible() {
 onMounted(() => {
   window.addEventListener('focus', refreshWhenVisible)
   document.addEventListener('visibilitychange', refreshWhenVisible)
-  refreshAll(); loadFilterOptions()
+  refreshAll(); loadFilterOptions(); loadViewSettings()
 })
 onBeforeUnmount(() => {
   dispose()
@@ -197,8 +221,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="integrated-calendar" aria-label="통합 달력">
-    <CalendarToolbar :year="year" :month="month" :today-iso="today" :revalidating="monthBusy || dayBusy" :active-filter-count="activeFilterCount" :layers="layers" :include-shared="includeShared" @toggle-layer="toggleLayer" @toggle-shared="includeShared = !includeShared" @move="moveMonth" @pick-month="pickMonth" @today="goToday" @refresh="refreshAll" @open-settings="toggleSettings" />
+  <section class="integrated-calendar" :data-day-depth="dayDepthEnabled" aria-label="통합 달력">
+    <CalendarToolbar :year="year" :month="month" :today-iso="today" :revalidating="monthBusy || dayBusy" :active-filter-count="activeFilterCount" :layers="layers" :include-shared="includeShared"
+      :day-depth-enabled="dayDepthEnabled" :depth-busy="depthBusy" @toggle-depth="toggleDayDepth" @toggle-layer="toggleLayer" @toggle-shared="includeShared = !includeShared"
+      @move="moveMonth" @pick-month="pickMonth" @today="goToday" @refresh="refreshAll" @open-settings="toggleSettings" />
+    <p v-if="depthError" class="integrated-calendar__view-error" role="status">{{ depthError }}</p>
     <BaseDialog v-if="compact && sheetOpen" variant="sheet" class="integrated-calendar__sheet" labelledby="integrated-calendar-day-title" @close="sheetOpen = false">
       <div class="integrated-calendar__sheet-body">
         <DayPanel mode="sheet" :date="selectedDate" :today-iso="today" :timeline="timeline" :day-totals="dayTotals" :initial-loading="dayInitialLoading" :revalidating="dayRevalidating" :pending-sources="pendingDaySources" :hide-amounts="hideAmounts"
@@ -231,38 +258,46 @@ onBeforeUnmount(() => {
    stylesheet forces button colors with !important, so buttons are painted with
    root-prefixed !important rules or with inner elements. */
 .integrated-calendar {
-  --ic-surface: var(--surface-elevated, #faf8f2);
-  --ic-surface-muted: var(--surface-soft, #ebe8dd);
-  --ic-month-adjacent: #e2e5d9;
-  --ic-panel: var(--panel-bg, #f4f1e8);
-  --ic-line: var(--line, #a3b18a);
+  --ic-surface: #fffefa;
+  --ic-surface-muted: #eef2eb;
+  --ic-month-adjacent: #ebefe7;
+  --ic-panel: #f6f8f3;
+  --ic-line: #c0cdbf;
+  --ic-grid-line: #d7e0d5;
   --ic-text: var(--text);
-  --ic-text-soft: var(--text-soft);
-  --ic-accent: var(--brand-strong, #3a5a40);
+  --ic-text-soft: #52665a;
+  --ic-accent: #2c634c;
   --ic-accent-contrast: #ffffff;
-  --ic-accent-soft: rgba(88, 129, 87, 0.16);
-  --ic-today: var(--brand-strong, #3a5a40);
+  --ic-accent-soft: #e2f1e6;
+  --ic-today: var(--ic-accent);
+  --ic-edge-light: rgb(255 255 255 / 95%);
+  --ic-edge-shade: rgb(43 77 60 / 15%);
+  --ic-lift-shadow: rgb(35 63 52 / 13%);
   --ic-income: #2e6b3f; --ic-income-soft: #dde4d9;
   --ic-expense: #a3402c; --ic-expense-soft: #eeded6;
   --ic-sunday: #b03a3a; --ic-saturday: #2f5d8a;
   --ic-warning: #8a4b0f; --ic-warning-soft: #eae0d2;
   --ic-backdrop: var(--modal-overlay, rgba(52, 78, 65, 0.52));
-  --ic-layer-ledger: #3d6b47; --ic-layer-ledger-soft: #e0e4da;
-  --ic-layer-places: #9a4a2a; --ic-layer-places-soft: #ede0d6;
-  --ic-layer-travel: #2c6275; --ic-layer-travel-soft: #dde3e1;
-  --ic-layer-routes: #7a5a10; --ic-layer-routes-soft: #e8e2d2;
-  --ic-layer-events: #6b4a8e; --ic-layer-events-soft: #e6e0e4;
+  --ic-layer-ledger: #3d6b47; --ic-layer-ledger-soft: #e1eee3;
+  --ic-layer-places: #9a4a2a; --ic-layer-places-soft: #fae8dc;
+  --ic-layer-travel: #2c6275; --ic-layer-travel-soft: #e0edf7;
+  --ic-layer-routes: #7a5a10; --ic-layer-routes-soft: #f4edce;
+  --ic-layer-events: #6b4a8e; --ic-layer-events-soft: #efe6fa;
 }
 :root[data-theme='toss'] .integrated-calendar {
-  --ic-surface: var(--dark-card, #20292c);
-  --ic-surface-muted: var(--dark-surface, #1d2427);
-  --ic-month-adjacent: #141a1d;
-  --ic-panel: var(--dark-surface-raised, #1b2225);
-  --ic-line: var(--line, #4a595d);
+  --ic-surface: #243031;
+  --ic-surface-muted: #2b3839;
+  --ic-month-adjacent: #1a2325;
+  --ic-panel: #202b2d;
+  --ic-line: #445455;
+  --ic-grid-line: #3a494a;
+  --ic-text-soft: #b5c6c0;
   --ic-accent: #9bd3a3;
   --ic-accent-contrast: #0f1517;
-  --ic-accent-soft: rgba(155, 211, 163, 0.16);
-  --ic-today: #9bd3a3;
+  --ic-accent-soft: #2f473f;
+  --ic-edge-light: rgb(233 255 244 / 11%);
+  --ic-edge-shade: rgb(0 0 0 / 31%);
+  --ic-lift-shadow: rgb(0 0 0 / 36%);
   --ic-income: var(--dark-income, #86c79b); --ic-income-soft: #364c44;
   --ic-expense: var(--dark-expense, #e88776); --ic-expense-soft: #4c3e3c;
   --ic-sunday: #f09a9a; --ic-saturday: #93bde8;
@@ -282,9 +317,10 @@ onBeforeUnmount(() => {
 
 .integrated-calendar { word-break: keep-all; display: grid; gap: .625rem; min-width: 0; padding: clamp(.6rem, 1.2vw, 1.5rem); }
 .integrated-calendar h1,.integrated-calendar h2,.integrated-calendar h3,.integrated-calendar p { margin: 0; }
-.integrated-calendar__layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem); align-items: start; gap: 1rem; }
-.integrated-calendar__details { align-self: stretch; contain: size; min-width: 0; min-height: 0; box-sizing: border-box; overflow: hidden; padding: .75rem; border: 1px solid var(--ic-line); background: var(--ic-panel); }
-.integrated-calendar .integrated-calendar__peek { position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .5rem 1rem calc(.5rem + env(safe-area-inset-bottom)); text-align: left; font-weight: 700; background-color: var(--ic-panel) !important; border: 1px solid var(--ic-accent) !important; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; }
+.integrated-calendar__layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(19rem, 23rem); align-items: start; gap: clamp(.625rem, 1.15vw, 1.125rem); }
+.integrated-calendar__details { align-self: stretch; contain: size; min-width: 0; min-height: 0; box-sizing: border-box; overflow: hidden; padding: .75rem; border: 1px solid var(--ic-grid-line); border-radius: .875rem !important; background: var(--ic-panel); }
+.integrated-calendar__view-error { padding: .5rem .75rem; border-radius: .5rem; background: var(--ic-warning-soft); color: var(--ic-warning); font-size: .875rem; }
+.integrated-calendar .integrated-calendar__peek { position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .5rem 1rem calc(.5rem + env(safe-area-inset-bottom)); text-align: left; font-weight: 700; background-color: var(--ic-panel) !important; border: 1px solid var(--ic-accent) !important; border-radius: .75rem !important; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; }
 .integrated-calendar .integrated-calendar__peek { display: flex; gap: 0; }
 .integrated-calendar__peek-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .integrated-calendar__peek-tail { flex: none; white-space: pre; }

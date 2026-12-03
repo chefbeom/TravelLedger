@@ -159,7 +159,11 @@ export function buildMonthSummary({ grid, month, isVisible, includeShared, share
 export function collectMonthSpans({ month, sharedSummaries, isVisible, includeShared }) {
   const spans = []
   if (isVisible('travel')) for (const period of month?.travel?.periods || []) spans.push({ key: `travel-${period.id}`, layer: 'travel', shared: false, title: period.title, startDate: period.startDate, endDate: period.endDate })
-  if (isVisible('events')) for (const event of month?.events || []) spans.push({ key: `event-${event.id}`, layer: 'events', shared: false, title: event.title, startDate: event.startDate, endDate: event.endDate })
+  if (isVisible('events')) for (const event of month?.events || []) {
+    const startTime = !event.allDay && typeof event.startTime === 'string' ? event.startTime.slice(0, 5) : ''
+    spans.push({ key: `event-${event.id}`, layer: 'events', shared: false, title: event.title,
+      startDate: event.startDate, endDate: event.endDate, ...(startTime ? { startTime } : {}) })
+  }
   if (includeShared && isVisible('travel')) for (const share of sharedSummaries || []) for (const period of share.data?.periods || []) {
     spans.push({ key: `shared-${share.type}-${share.shareId}-${period.id}`, layer: 'travel', shared: true, title: period.title, startDate: period.startDate, endDate: period.endDate })
   }

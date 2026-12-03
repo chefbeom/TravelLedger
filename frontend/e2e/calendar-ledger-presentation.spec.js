@@ -29,6 +29,7 @@ test('ledger calendar highlights activity without zeros and connects selection t
   const blank = day(page, '2026-10-24')
   const totals = month(page).locator('.ledger-calendar__totals')
   await expect(month(page).getByRole('heading', { name: '2026년 10월', exact: true })).toBeVisible()
+  await expect(month(page).locator(':scope > .ledger-calendar__header + .ledger-calendar__viewport')).toBeVisible()
   await expect(totals.locator('[data-kind="expense"] dd')).toHaveAttribute('aria-label', '405,000원')
   await expect(totals.locator('[data-kind="income"] dd')).toHaveAttribute('aria-label', '515,000원')
   await expect(today).toHaveAttribute('aria-current', 'date')
@@ -46,17 +47,19 @@ test('ledger calendar highlights activity without zeros and connects selection t
     await expect(today).toHaveAttribute('tabindex', '-1')
   }
   await expect(next).toHaveAttribute('aria-pressed', 'true')
-  await expect(month(page).locator('.ledger-calendar__selected-amounts')).toContainText('8,700원')
+  await expect(expense(next)).toContainText('8,700')
   await expect(page.locator('.household-entry-panel input[type="date"]').first()).toHaveValue('2026-10-23')
-  await month(page).getByRole('button', { name: '내역 보기', exact: true }).click()
+  await query.getByRole('button', { name: '거래 시트 열기', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: /거래 시트/ })
   await expect(sheet.getByText('동네책방', { exact: true })).toBeVisible()
   await sheet.getByRole('button', { name: '닫기', exact: true }).click()
   await next.press('Enter')
   await expect(sheet.getByText('동네책방', { exact: true })).toBeVisible()
   await sheet.getByRole('button', { name: '닫기', exact: true }).click()
-  await month(page).getByRole('button', { name: '거래 입력', exact: true }).click()
-  await expect(page.locator('.household-entry-panel .amount-input input')).toBeFocused()
+  const amountInput = page.locator('.household-entry-panel .amount-input input')
+  if (mobile) await page.getByRole('navigation', { name: '모바일 가계부 빠른 작업' }).getByRole('button', { name: '빠른 거래 입력', exact: true }).tap()
+  else await amountInput.click()
+  await expect(amountInput).toBeFocused()
 
   await query.getByRole('combobox', { name: '표시 기준', exact: true }).selectOption('income')
   await expect(expense(today)).toHaveCount(0)
@@ -92,6 +95,116 @@ test('ledger calendar highlights activity without zeros and connects selection t
 function paletteRows(page) {
   return page.locator('[data-calendar-panel-id="calendar"]')
 }
+
+test('date depth and period totals are independent, persistent display settings', async ({ page, browser, baseURL }) => {
+  const date = new Date('2026-10-22T03:00:00Z')
+  const amounts = [{ date: '2026-10-22', income: 150000, expense: 18900, entryCount: 2 }]
+  await page.clock.setFixedTime(date)
+  const state = await mockPersonalization(page, { dashboardCalendar: amounts })
+  const calendar = month(page)
+  const totals = calendar.locator('.ledger-calendar__totals')
+  const selected = day(page, '2026-10-22')
+  const plainDay = day(page, '2026-10-23')
+  const dimensions = locator => locator.evaluate(el => [el.offsetWidth, el.offsetHeight])
+  await expect(calendar).toHaveAttribute('data-day-depth', 'true')
+  await expect(plainDay).toHaveCSS('box-shadow', /inset/)
+  await expect(totals).toHaveAttribute('aria-label', '월간 합계')
+
+  await page.getByRole('combobox', { name: '달력 보기', exact: true }).selectOption('current')
+  await page.getByRole('combobox', { name: '표시 기준', exact: true }).selectOption('expense')
+  await expect(totals).toHaveAttribute('aria-label', '주간 합계')
+  await page.getByRole('button', { name: '개인화 설정', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '개인화 설정', exact: true })
+  await expect(settings).toHaveAttribute('aria-busy', 'false')
+  await settings.getByRole('tab', { name: '달력 표시' }).click()
+  const depthSwitch = settings.getByRole('switch', { name: '날짜 칸 입체감', exact: true })
+  const totalsSwitch = settings.getByRole('switch', { name: '합계 표시', exact: true })
+  await expect(depthSwitch).toBeChecked()
+  await expect(totalsSwitch).toBeChecked()
+
+  const tileSize = await dimensions(plainDay)
+  const paletteSize = await dimensions(paletteRows(page))
+  await depthSwitch.uncheck()
+  await expect(plainDay).toHaveCSS('box-shadow', 'none')
+  await expect(selected).toHaveCSS('box-shadow', /inset/)
+  expect(await dimensions(plainDay)).toEqual(tileSize)
+  await expect(totals).toHaveAttribute('aria-label', '주간 합계')
+  await totalsSwitch.uncheck()
+  await expect(totals).toHaveCount(0)
+  await expect(expense(selected)).toContainText('18,900')
+  expect(await dimensions(paletteRows(page))).toEqual(paletteSize)
+
+  await settings.getByRole('button', { name: '변경사항 저장', exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  await expect(calendar).toHaveAttribute('data-period', 'week')
+  await expect(page.getByRole('combobox', { name: '표시 기준', exact: true })).toHaveValue('expense')
+  expect(state.writes).toHaveLength(1)
+  expect(state.writes[0].preferences).toMatchObject({ calendarDayDepthEnabled: false, calendarTotalsVisible: false, defaultWeekMode: 'month', highlightMode: 'net' })
+
+  const other = await browser.newPage({ baseURL, viewport: page.viewportSize() })
+  try {
+    await other.clock.setFixedTime(date)
+    await mockPersonalization(other, { sharedStore: state, dashboardCalendar: amounts })
+    await expect(month(other)).toHaveAttribute('data-day-depth', 'false')
+    await expect(month(other).locator('.ledger-calendar__totals')).toHaveCount(0)
+  } finally {
+    await other.close()
+  }
+
+  await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
+  await page.getByRole('button', { name: '달력 설정', exact: true }).click()
+  const inline = page.locator('.calendar-inline-editor')
+  await inline.getByRole('switch', { name: '합계 표시', exact: true }).check()
+  await expect(totals).toHaveAttribute('aria-label', '주간 합계')
+  await expect(plainDay).toHaveCSS('box-shadow', 'none')
+  await inline.getByRole('switch', { name: '날짜 칸 입체감', exact: true }).check()
+  await expect(plainDay).toHaveCSS('box-shadow', /inset/)
+  await inline.getByRole('button', { name: '편집 계속하기', exact: true }).click()
+  page.once('dialog', prompt => prompt.accept())
+  await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
+  await expect(totals).toHaveCount(0)
+  await expect(calendar).toHaveAttribute('data-day-depth', 'false')
+  expect(state.writes).toHaveLength(1)
+  expect(state.errors).toEqual([])
+})
+
+test('no blank row follows the calendar dashboard in view or edit mode', async ({ page }, info) => {
+  const mobile = info.project.name === 'chromium-mobile'
+  await page.addInitScript(() => localStorage.setItem('calen-pet-companion:v1', JSON.stringify({ showSpeech: false })))
+  await mockPersonalization(page)
+  const grid = page.locator('.calendar-dashboard-grid')
+  const pet = page.getByRole('button', { name: '모모 펫 메뉴 열기', exact: true })
+  await expect(pet).toBeVisible()
+
+  async function expectFloatingEnd() {
+    await expect.poll(() => grid.evaluate(el => {
+      const last = Math.max(...Array.from(el.querySelectorAll(':scope > [data-calendar-panel-id]'), panel => panel.getBoundingClientRect().bottom))
+      const shell = el.closest('.main-shell--standalone')
+      const dock = shell.querySelector('.pet-companion__dock')
+      return {
+        extraGridPixels: Math.round(el.getBoundingClientRect().bottom - last),
+        noPetFooter: shell.getBoundingClientRect().bottom - last <= 12,
+        petIsFloating: getComputedStyle(dock).position === 'fixed',
+      }
+    })).toEqual({ extraGridPixels: 0, noPetFooter: true, petIsFloating: true })
+  }
+
+  for (const width of mobile ? [320, 390] : [1920, 2560]) {
+    await page.setViewportSize({ width, height: mobile ? 844 : 1100 })
+    await expectFloatingEnd()
+  }
+  const togglePet = () => mobile ? pet.tap() : pet.click()
+  await togglePet()
+  await expect(page.locator('.pet-companion__quick-actions')).toBeVisible()
+  await togglePet()
+  await expect(page.locator('.pet-companion__quick-actions')).toHaveCount(0)
+  await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
+  await expect(page.locator('.calendar-dashboard')).toHaveClass(/\bcalendar-dashboard--editing\b/)
+  await expect(pet).toBeHidden()
+  await expectFloatingEnd()
+  await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
+  await expect(pet).toBeVisible()
+})
 
 test('mobile query height still respects an explicit palette setting', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium-mobile')

@@ -13,12 +13,14 @@ test('a multi-day item inside one week becomes a single bar', () => {
     [{ startCol: 3, span: 3, lane: 0, continuesBefore: false, continuesAfter: false }])
 })
 
-test('an item crossing a week boundary is clipped in both weeks', () => {
-  const item = span('a', '2024-02-16', '2024-02-20')
+test('an item crossing a week boundary is clipped, with start time only on the first segment', () => {
+  const item = span('a', '2024-02-16', '2024-02-20', { startTime: '09:30' })
   const first = layoutWeekBars(week1, [item], 3).bars[0]
   const second = layoutWeekBars(week2, [item], 3).bars[0]
   assert.deepEqual([first.startCol, first.span, first.continuesAfter, first.continuesBefore], [5, 2, true, false])
   assert.deepEqual([second.startCol, second.span, second.continuesBefore, second.continuesAfter], [0, 3, true, false])
+  assert.equal(first.startTime, '09:30')
+  assert.equal(second.startTime, undefined)
 })
 
 test('overlapping items use different lanes and disjoint items reuse lane 0', () => {

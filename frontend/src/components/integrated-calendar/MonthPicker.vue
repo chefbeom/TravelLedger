@@ -45,7 +45,7 @@ onBeforeUnmount(() => { popEscape?.(); document.removeEventListener('pointerdown
 
 <template>
   <div ref="root" class="integrated-calendar__monthpicker">
-    <button ref="trigger" type="button" class="integrated-calendar__month-trigger" aria-haspopup="dialog" :aria-expanded="open" @click="toggle">
+    <button ref="trigger" type="button" class="integrated-calendar__control integrated-calendar__month-trigger" aria-haspopup="dialog" :aria-expanded="open" @click="toggle">
       <span>{{ year }}년 {{ month }}월</span><CalendarIcon name="chevron-down" :size="14" />
     </button>
     <div v-if="open" ref="panel" role="dialog" aria-label="연월 선택" class="integrated-calendar__monthpicker-panel" @keydown="onKeydown">
@@ -64,7 +64,8 @@ onBeforeUnmount(() => { popEscape?.(); document.removeEventListener('pointerdown
 <style scoped>
 .integrated-calendar__monthpicker { position: relative; }
 .integrated-calendar .integrated-calendar__month-trigger { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.75rem; padding: .25rem .75rem; font-size: 1.125rem; font-weight: 700; white-space: nowrap; }
-.integrated-calendar .integrated-calendar__monthpicker-panel { position: absolute; z-index: 8; top: calc(100% + .25rem); left: 50%; transform: translateX(-50%); display: grid; gap: .5rem; width: min(17rem, calc(100vw - 2rem)); padding: .75rem; border: 1px solid var(--ic-line); background: var(--ic-surface); box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .22); }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__month-trigger { border: 1px solid var(--ic-line) !important; border-radius: .625rem !important; background: var(--ic-surface) !important; color: var(--ic-text) !important; -webkit-text-fill-color: currentColor !important; }
+.integrated-calendar .integrated-calendar__monthpicker-panel { position: absolute; z-index: 8; top: calc(100% + .25rem); left: 50%; transform: translateX(-50%); display: grid; gap: .5rem; width: min(17rem, calc(100vw - 2rem)); padding: .75rem; border: 1px solid var(--ic-line); border-radius: .75rem; background: var(--ic-surface); box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .22); }
 .integrated-calendar__monthpicker-year { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .integrated-calendar__monthpicker-year button { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
 .integrated-calendar__monthpicker-months { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .375rem; }

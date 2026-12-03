@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { calendarSettings } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, serveCalendarStaticBuild } from './fixtures/calendarPersonalization.js'
 
 const dayCell = (page, date) => page.locator(`.integrated-calendar__cell[data-date="${date}"]`)
 const entries = page => page.locator('.integrated-calendar__entry')
@@ -39,8 +39,9 @@ test('mobile browser back closes native calendar settings before navigation', as
   expect(page.url()).toBe(initialUrl)
 })
 
-async function mockCalendar(page, { theme = 'default', dense = false } = {}) {
-  const state = { requests: [], delayMs: 0, conflict: false, events: [], errors: [], writes: [], selected: false, sharedAvailable: true, failPlaces: false, failRecordOptions: false, failCategories: false, importedPlace: false, mapAdded: false, mapSelected: false, mapAvailable: true, routeMode: false, adjustments: false }
+async function mockCalendar(page, { theme = 'default', dense = false, accountView = { payload: null } } = {}) {
+  const state = { requests: [], delayMs: 0, conflict: false, events: [], errors: [], writes: [], selected: false, sharedAvailable: true, failPlaces: false, failRecordOptions: false, failCategories: false, importedPlace: false, mapAdded: false, mapSelected: false, mapAvailable: true, routeMode: false, adjustments: false, depthWrites: [], failDepthSave: false }
+  await serveCalendarStaticBuild(page)
   page.on('pageerror', error => state.errors.push(error.message))
   if (theme === 'toss') await page.addInitScript(() => localStorage.setItem('calen-theme-mode', 'toss'))
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, route => route.abort())
@@ -59,6 +60,15 @@ async function mockCalendar(page, { theme = 'default', dense = false } = {}) {
       json = [{ id: 101, name: '식비', entryType: 'EXPENSE', active: true, details: [] }]
     }
     else if (path.startsWith('/api/payment-methods')) json = [{ id: 103, name: '카드', active: true }]
+    else if (path === '/api/account/preferences/layout-settings/integrated-calendar-view') {
+      if (req.method() === 'PUT') {
+        const draft = req.postDataJSON()
+        state.depthWrites.push(draft)
+        if (state.failDepthSave) return route.fulfill({ status: 500, json: { message: '검증용 표시 설정 저장 실패' } })
+        accountView.payload = draft.payload
+      }
+      json = { layoutScope: 'integrated-calendar-view', version: 1, payload: accountView.payload }
+    }
     else if (path === '/api/account/preferences/household-personalization') json = calendarSettings()
     else if (path === '/api/account/preferences/household-aggregates') json = { widgets: calendarSettings().widgets }
     else if (path === '/api/entries/date-range') json = { minDate: '2024-01-01', maxDate: '2024-12-31' }
@@ -131,6 +141,41 @@ async function mockCalendar(page, { theme = 'default', dense = false } = {}) {
   await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /지출/)
   return state
 }
+
+test('day depth is a saved account view option and changes no cell geometry', async ({ page, browser, baseURL }, info) => {
+  const accountView = { payload: null }
+  const state = await mockCalendar(page, { accountView, theme: info.project.name === 'chromium-mobile' ? 'toss' : 'default' })
+  const toggle = page.getByRole('button', { name: '입체감', exact: true })
+  const plain = dayCell(page, '2024-02-17'), selected = dayCell(page, '2024-02-15')
+  const sizes = () => page.locator('.integrated-calendar__cell').evaluateAll(cells => cells.map(el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]))
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(plain).toHaveCSS('box-shadow', /inset/)
+  const dimensions = await sizes()
+  const frameRadius = await page.locator('.integrated-calendar__weeks').evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))
+  expect(frameRadius).toBeGreaterThan(0)
+  await toggle.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(toggle).toBeEnabled()
+  await expect(plain).toHaveCSS('box-shadow', 'none')
+  await expect(selected).toHaveCSS('box-shadow', /inset/)
+  expect(await sizes()).toEqual(dimensions)
+  expect(state.depthWrites).toEqual([{ version: 1, payload: { dayDepthEnabled: false } }])
+
+  const other = await browser.newPage({ baseURL, viewport: page.viewportSize() })
+  try {
+    await mockCalendar(other, { accountView })
+    await expect(other.getByRole('button', { name: '입체감', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    await expect(dayCell(other, '2024-02-17')).toHaveCSS('box-shadow', 'none')
+  } finally { await other.close() }
+
+  state.failDepthSave = true
+  await toggle.click()
+  await expect(page.getByRole('status').filter({ hasText: '입체감 설정을 저장하지 못했습니다' })).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(plain).toHaveCSS('box-shadow', 'none')
+  expect(state.errors).toEqual([])
+})
 
 test('adjacent months are shaded and busy days use tiles without stretching the month grid', async ({ page }) => {
   await mockCalendar(page, { theme: 'toss', dense: true })
@@ -352,8 +397,9 @@ test('opening a visit reaches its original place even when it is outside the map
   await reload(page)
   await openDayPanel(page)
   await entries(page).filter({ hasText: '별도 방문' }).getByRole('button', { name: /^장소 원본 보기/ }).click()
-  await expect(page.getByRole('dialog')).toContainText('서울 장소')
-  await expect(page.getByRole('dialog')).toContainText('별도 방문')
+  const original = page.getByRole('dialog', { name: '서울 장소', exact: true })
+  await expect(original).toBeVisible()
+  await expect(original).toContainText('별도 방문')
   expect(state.errors).toEqual([])
 })
 
@@ -441,7 +487,11 @@ for (const theme of ['default', 'toss']) {
     test.skip(info.project.name !== 'chromium-desktop', 'Screenshots are reviewed manually once per theme.')
     const state = await mockCalendar(page, { theme })
     Object.assign(state, { importedPlace: true, routeMode: true, selected: true })
-    state.events = [{ id: 9, version: 0, title: '야간 일정', startDate: '2024-02-14', endDate: '2024-02-20', allDay: false, startTime: '21:00', endTime: '08:30' }]
+    state.events = [
+      { id: 9, version: 0, title: '워크숍', startDate: '2024-02-14', endDate: '2024-02-20', startTime: '09:30' },
+      { id: 10, version: 0, title: '아침 회의', startDate: '2024-02-06', endDate: '2024-02-06', startTime: '10:30' },
+      { id: 11, version: 0, title: '친구와 저녁', startDate: '2024-02-24', endDate: '2024-02-24', startTime: '18:30' },
+    ]
     await reload(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.screenshot({ path: info.outputPath(`ic-1440-${theme}.png`), fullPage: true })
@@ -593,12 +643,16 @@ test('changing a ledger filter only requests ledger data, not shared or other mo
 
 test('an event crossing a week boundary is drawn as two connected bars', async ({ page }) => {
   const state = await mockCalendar(page)
-  state.events = [{ id: 9, version: 0, title: '긴 일정', startDate: '2024-02-15', endDate: '2024-02-20', allDay: true }]
+  state.events = [{ id: 9, version: 0, title: '긴 일정', startDate: '2024-02-15', endDate: '2024-02-20', startTime: '09:30:00' }]
   await reload(page)
   const bars = page.locator('.integrated-calendar__bar[data-key="event-9"]')
   await expect(bars).toHaveCount(2)
   await expect(bars.first()).toHaveAttribute('data-continues-after', 'true')
   await expect(bars.last()).toHaveAttribute('data-continues-before', 'true')
+  if (page.viewportSize().width > 560) {
+    await expect(bars.first().locator('time')).toHaveText('09:30')
+    await expect(bars.last().locator('time')).toHaveCount(0)
+  }
   await expect(dayCell(page, '2024-02-18')).toHaveAttribute('aria-label', /일정 기간 · 긴 일정/)
   expect(state.errors).toEqual([])
 })

@@ -105,6 +105,17 @@ class CalendarEventIntegrationTest {
         mvc.perform(get(PATH).param("from", "2024-01-01").param("to", "2024-01-31")).andExpect(status().isUnauthorized());
         assertThat(list(first, "2024-01-01", "2024-12-31")).isEmpty();
     }
+    @Test void monthlyEventCardIncludesOnlyTheOwnersStartTime() throws Exception {
+        create(first, draft().put("allDay", false).put("startTime", "09:30").put("endTime", "10:15"));
+        String path = "/api/integrated-calendar/summary/events";
+        JsonNode rows = summary(first, path);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).path("startTime").asText()).startsWith("09:30");
+        assertThat(rows.get(0).has("endTime")).isFalse();
+        assertThat(rows.get(0).has("memo")).isFalse();
+        assertThat(summary(second, path)).isEmpty();
+    }
+
     @Test void separateSessionsForSameAccountSeeTheSameSavedEvent() throws Exception {
         var firstDevice = new MockHttpSession(); var secondDevice = new MockHttpSession();
         JsonNode created = mapper.readTree(mvc.perform(post(PATH).session(firstDevice).with(user(AppUserPrincipal.from(first))).with(csrf())

@@ -1,10 +1,12 @@
 package com.playdata.calen.calendar;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.playdata.calen.common.exception.BadRequestException;
 import com.playdata.calen.ledger.domain.EntryType;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +25,8 @@ public class CalendarSummaryService {
     public record CountDay(LocalDate date, long count) { }
     public record RecordDay(LocalDate date, String type, long count, long importedCount) { }
     public record Period(Long id, String title, LocalDate startDate, LocalDate endDate, String status) { }
-    public record EventSummary(Long id, String title, LocalDate startDate, LocalDate endDate) { }
+    public record EventSummary(Long id, String title, LocalDate startDate, LocalDate endDate,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LocalTime startTime) { }
     public record TravelSummary(List<Period> periods, List<CountDay> routes, List<RecordDay> records) { }
 
     private static void validate(LocalDate from, LocalDate to) {
@@ -139,8 +142,16 @@ public class CalendarSummaryService {
 
     public List<EventSummary> personalEvents(Long owner, LocalDate from, LocalDate to) {
         validate(from, to);
-        return entities.createQuery("select e.id, e.title, e.startDate, e.endDate from CalendarEvent e where e.owner.id = :owner and e.startDate <= :to and e.endDate >= :from order by e.startDate, e.id", Object[].class)
+        return entities.createQuery("""
+                select e.id, e.title, e.startDate, e.endDate, e.startTime, e.allDay from CalendarEvent e
+                where e.owner.id = :owner and e.startDate <= :to and e.endDate >= :from
+                order by e.startDate, e.id
+                """, Object[].class)
                 .setParameter("owner", owner).setParameter("from", from).setParameter("to", to).getResultList().stream()
-                .map(row -> new EventSummary((Long) row[0], (String) row[1], (LocalDate) row[2], (LocalDate) row[3])).toList();
+                .map(row -> {
+                    LocalTime startTime = Boolean.TRUE.equals(row[5]) ? null : (LocalTime) row[4];
+                    return new EventSummary((Long) row[0], (String) row[1], (LocalDate) row[2], (LocalDate) row[3],
+                            startTime == null ? null : startTime.truncatedTo(ChronoUnit.MINUTES));
+                }).toList();
     }
 }

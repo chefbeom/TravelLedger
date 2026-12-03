@@ -46,7 +46,7 @@ onBeforeUnmount(() => { popEscape?.(); document.removeEventListener('pointerdown
 
 <template>
   <span ref="root" class="integrated-calendar__rowmenu">
-    <button ref="trigger" type="button" class="integrated-calendar__rowmenu-trigger" aria-haspopup="menu" :aria-expanded="open" :aria-label="`추가 작업: ${props.label}`" @click="toggle">
+    <button ref="trigger" type="button" class="integrated-calendar__control integrated-calendar__rowmenu-trigger" aria-haspopup="menu" :aria-expanded="open" :aria-label="`추가 작업: ${props.label}`" @click="toggle">
       <CalendarIcon name="more" :size="18" />
     </button>
     <span v-if="open" ref="menu" role="menu" class="integrated-calendar__rowmenu-panel" :aria-label="`추가 작업: ${props.label}`" @keydown="onKeydown">
@@ -57,7 +57,7 @@ onBeforeUnmount(() => { popEscape?.(); document.removeEventListener('pointerdown
 
 <style scoped>
 .integrated-calendar__rowmenu { position: relative; display: inline-flex; }
-.integrated-calendar .integrated-calendar__rowmenu-trigger { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 2.75rem; min-height: 2.75rem; padding: 0; border: 0 !important; background: transparent !important; color: var(--ic-text) !important; -webkit-text-fill-color: currentColor !important; cursor: pointer; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__rowmenu-trigger { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 2.75rem; min-height: 2.75rem; padding: 0; border: 0 !important; border-radius: .5rem !important; background: transparent !important; color: var(--ic-text) !important; -webkit-text-fill-color: currentColor !important; cursor: pointer; }
 .integrated-calendar .integrated-calendar__rowmenu-panel { position: absolute; z-index: 6; right: 0; top: 100%; display: grid; min-width: 11rem; padding: .25rem; border: 1px solid var(--ic-line); background: var(--ic-surface) !important; box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .2); }
 .integrated-calendar .integrated-calendar__rowmenu-item { display: block; box-sizing: border-box; min-height: 2.75rem; padding: .5rem .75rem; border: 0 !important; background: transparent !important; color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
 .integrated-calendar .integrated-calendar__rowmenu-item:hover, .integrated-calendar .integrated-calendar__rowmenu-item:focus-visible { background: var(--ic-accent-soft) !important; }

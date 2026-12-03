@@ -7,7 +7,7 @@ const query = page => page.getByRole('region', { name: '달력 조회', exact: t
 async function geometry(page) {
   return calendar(page).evaluate(palette => {
     const origin = palette.getBoundingClientRect()
-    return ['.calendar-query-toolbar__heading', '.calendar-shell', '.calendar__weekdays', '.calendar__weeks'].map(selector => {
+    return ['.ledger-calendar__header', '.ledger-calendar__viewport', '.ledger-calendar__weekdays', '.ledger-calendar__weeks'].map(selector => {
       const rect = palette.querySelector(selector).getBoundingClientRect()
       return { selector, x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height }
     })
@@ -52,7 +52,7 @@ test('one full-width query strip sits above calendar and quick entry, with ident
         expect(control.bottom).toBeLessThanOrEqual(bounds.palette.bottom + 1)
         expect(control.height).toBeGreaterThanOrEqual(width < 760 ? 44 : 40)
       }
-      expect(await calendar(page).locator('.calendar__metrics').evaluateAll(items => items.filter(item => item.getBoundingClientRect().height > 0 && item.scrollHeight > item.clientHeight + 1).length), 'Moving the toolbar must not squash the income/expense details').toBe(0)
+      expect(await calendar(page).locator('.ledger-calendar__metrics').evaluateAll(items => items.filter(item => item.getBoundingClientRect().height > 0 && item.scrollHeight > item.clientHeight + 1).length), 'Moving the toolbar must not squash the income/expense details').toBe(0)
       const settingsBox = await settings.boundingBox(), boardBox = await page.locator('.calendar-dashboard').boundingBox()
       expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(boardBox.y)
       const before = await geometry(page)
@@ -92,9 +92,9 @@ test('moved date and view controls retain navigation, temporary filters and open
   await query(page).getByRole('combobox', { name: '달력 보기', exact: true }).selectOption('previous')
   await query(page).getByRole('combobox', { name: '이전 주 범위', exact: true }).selectOption('2')
   await query(page).getByRole('combobox', { name: '표시 기준', exact: true }).selectOption('expense')
-  await expect(calendar(page).locator('.calendar__week')).toHaveCount(3)
+  await expect(calendar(page).locator('.ledger-calendar__week')).toHaveCount(3)
   await query(page).getByRole('combobox', { name: '달력 보기', exact: true }).selectOption('current')
-  await expect(calendar(page).locator('.calendar__week')).toHaveCount(1)
+  await expect(calendar(page).locator('.ledger-calendar__week')).toHaveCount(1)
   await query(page).getByRole('button', { name: '거래 시트 열기', exact: true }).click()
   await expect(page.getByRole('dialog', { name: /거래 시트/ })).toBeVisible()
   await page.getByRole('dialog', { name: /거래 시트/ }).getByRole('button', { name: '닫기', exact: true }).click()

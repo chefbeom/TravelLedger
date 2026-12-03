@@ -100,3 +100,17 @@ test('a narrow palette can drop directly under the calendar even while the right
   assert.deepEqual(moved.map(panel => panel.y), [6, 0, 0])
   assert.deepEqual(projectDesktopCalendarPanels(moved), moved)
 })
+
+test('anchored palettes that collide at row 200 can still be resized and saved without moving the valid anchor', () => {
+  const saved = [
+    { id: 'calendar-query', x: 0, y: 0, w: 9, h: 1, desktopSlotPinned: true },
+    { id: 'calendar', x: 0, y: 200, w: 6, h: 4, desktopSlotPinned: true },
+    { id: 'quick-entry', x: 0, y: 200, w: 3, h: 4, desktopSlotPinned: true },
+  ]
+  const display = projectDesktopCalendarPanels(saved)
+  assert.deepEqual(display, [saved[0], saved[1], { ...saved[2], y: 1 }])
+  assert.equal(saved[2].y, 200)
+  const resized = resizeDesktopCalendarPanel(display, 'quick-entry', { w: 3, h: 3 })
+  assert.deepEqual(resized, [saved[0], saved[1], { ...saved[2], y: 1, h: 3 }])
+  assert.deepEqual(projectDesktopCalendarPanels(resized), resized)
+})

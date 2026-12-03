@@ -1,10 +1,11 @@
 import { widgetFrame } from './calendarDirectEditing.js'
-import { firstAvailableGridRow, fitGridResize } from './gridFootprint.js'
+import { compactGridColumns, fitGridResize, occupiedGridRows, restoreGridAnchors } from './gridFootprint.js'
 
 export const WIDGET_GRID_COLUMNS = 9
 export const WIDGET_GRID_MAX_ROWS = 12
 export const WIDGET_GRID_GAP = 8
 const WIDGET_SLOT_COUNT = 6
+const WIDGET_MAX_START_ROW = WIDGET_SLOT_COUNT * WIDGET_GRID_MAX_ROWS - 1
 // Legacy pixel dimensions have no device-independent grid coordinates. Resolve
 // them against one reference canvas instead of the current device width.
 const LEGACY_REFERENCE_WIDTH = 1400
@@ -54,7 +55,7 @@ export function resolvedWidgetGrid(config) {
 export function normalizeDesktopWidgetPositions(value) {
   if (!Array.isArray(value) || value.length !== WIDGET_SLOT_COUNT || value.some(position => position !== null && (
     !Number.isInteger(position?.x) || position.x < 0 || position.x >= WIDGET_GRID_COLUMNS
-    || !Number.isInteger(position.y) || position.y < 0 || position.y >= WIDGET_SLOT_COUNT * WIDGET_GRID_MAX_ROWS
+    || !Number.isInteger(position.y) || position.y < 0 || position.y > WIDGET_MAX_START_ROW
   ))) return null
   return value.some(Boolean) ? value.map(position => position && { x: position.x, y: position.y }) : null
 }
@@ -70,19 +71,19 @@ export function packWidgetGrid(frames, mobile = false, positions = [], movingInd
     cells[index] = { x, y, w, h }
     for (let row = y; row < y + h; row++) for (let column = x; column < x + w; column++) occupied.add(row * WIDGET_GRID_COLUMNS + column)
   }
-  if (!mobile) {
-    const columnBottoms = Array(WIDGET_GRID_COLUMNS).fill(0)
-    const anchored = []
-    const ordered = sizes.map((size, index) => ({ ...size, index, position: positions[index] })).filter(item => item.position)
-      .sort((a, b) => a.position.y - b.position.y || Number(b.index === movingIndex) - Number(a.index === movingIndex) || a.position.x - b.position.x || a.index - b.index)
-    for (const { index, w, h, position } of ordered) {
-      const x = Math.max(0, Math.min(WIDGET_GRID_COLUMNS - w, position.x))
-      // Only an explicit move compacts rows. When reading anchors or resizing
-      // a card, restore the exact rectangle and repair only old collisions.
-      const y = movingIndex >= 0 ? Math.max(...columnBottoms.slice(x, x + w)) : firstAvailableGridRow({ x, y: position.y, w, h }, anchored)
+  const withAnchors = !mobile && positions.some(Boolean)
+  let anchoredOrder = []
+  if (withAnchors) {
+    const ordered = sizes.flatMap(({ w, h }, index) => {
+      const position = positions[index]
+      return position ? [{ index, w, h, x: Math.max(0, Math.min(WIDGET_GRID_COLUMNS - w, position.x)), y: position.y, oldX: position.x }] : []
+    }).sort((a, b) => a.y - b.y || Number(b.index === movingIndex) - Number(a.index === movingIndex) || a.oldX - b.oldX || a.index - b.index)
+    anchoredOrder = ordered
+    // Only an explicit move compacts rows. Read mode repairs anchors without
+    // repositioning unrelated cards, just like the surrounding palette grid.
+    const placed = movingIndex >= 0 ? compactGridColumns(ordered, WIDGET_GRID_COLUMNS) : restoreGridAnchors(ordered, WIDGET_GRID_COLUMNS, WIDGET_MAX_START_ROW)
+    for (const { index, x, y, w, h } of placed) {
       reserve(index, x, y, w, h)
-      anchored.push(cells[index])
-      columnBottoms.fill(y + h, x, x + w)
     }
   }
   function firstFree(w, h) {
@@ -95,11 +96,20 @@ export function packWidgetGrid(frames, mobile = false, positions = [], movingInd
       }
     }
   }
-  sizes.forEach(({ w, h }, index) => {
-    if (cells[index]) return
+  for (const [index, { w, h }] of sizes.entries()) {
+    if (cells[index]) continue
     const { x, y } = firstFree(w, h)
+    if (withAnchors && y > WIDGET_MAX_START_ROW) {
+      // A new, unanchored widget may not fit between otherwise valid slots.
+      // Compact as a last resort instead of saving an out-of-range position.
+      const free = sizes.flatMap((size, slot) => positions[slot] ? [] : [{ ...size, index: slot, x: cells[slot]?.x ?? 0 }])
+      for (const cell of compactGridColumns([...anchoredOrder, ...free], WIDGET_GRID_COLUMNS)) {
+        cells[cell.index] = { x: cell.x, y: cell.y, w: cell.w, h: cell.h }
+      }
+      return cells
+    }
     reserve(index, x, y, w, h)
-  })
+  }
   return cells
 }
 
@@ -131,5 +141,5 @@ export function fitWidgetResize(config, patch, before, occupied) {
 }
 
 export function widgetGridRowCount(frames, mobile = false) {
-  return Math.max(0, ...packWidgetGrid(frames, mobile).map(frame => frame.y + frame.h))
+  return occupiedGridRows(packWidgetGrid(frames, mobile))
 }

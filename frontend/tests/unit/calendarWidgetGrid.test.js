@@ -94,3 +94,24 @@ test('an exact card resize leaves neighbouring anchors unchanged and never copie
   const cells = packWidgetGrid([{ ...config, cardRows: 2 }, { cardColumns: 2, cardRows: 1 }], false, [original, blockers[1]])
   assert.deepEqual(cells[1], blockers[1])
 })
+
+test('only the conflicting widget is relocated when a saved anchor would be pushed beyond row 71', () => {
+  const frames = [{ cardColumns: 2, cardRows: 3 }, { cardColumns: 3, cardRows: 2 }]
+  const oldAnchors = [{ x: 0, y: 71 }, { x: 0, y: 71 }, ...Array(4).fill(null)]
+  const cells = packWidgetGrid(frames, false, oldAnchors)
+  assert.deepEqual(cells, [{ x: 0, y: 71, w: 2, h: 3 }, { x: 0, y: 0, w: 3, h: 2 }])
+  const saved = normalizeDesktopWidgetPositions([...cells, ...Array(4).fill(null)])
+  assert.deepEqual(packWidgetGrid(frames, false, saved), cells)
+})
+
+test('fragmented legacy anchors compact only when no legal slot is large enough', () => {
+  const frames = Array.from({ length: 5 }, () => ({ cardColumns: 9, cardRows: 12 }))
+  const anchors = [0, 20, 40, 60].map(y => ({ x: 0, y }))
+  for (const last of [null, { x: 0, y: 71 }]) {
+    const cells = packWidgetGrid(frames, false, [...anchors, last, null])
+    assert.deepEqual(cells.map(({ y }) => y), [0, 12, 24, 36, 48])
+    assert.ok(cells.every(({ w, h }) => w === 9 && h === 12))
+    const saved = normalizeDesktopWidgetPositions([...cells, null])
+    assert.deepEqual(packWidgetGrid(frames, false, saved), cells)
+  }
+})

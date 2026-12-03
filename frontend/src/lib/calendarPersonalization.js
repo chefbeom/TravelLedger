@@ -1,4 +1,4 @@
-import { firstAvailableGridRow, fitGridResize } from './gridFootprint.js'
+import { compactGridColumns, fitGridResize, restoreGridAnchors } from './gridFootprint.js'
 
 export const PERSONALIZATION_SECTIONS = [
   { id: 'dashboard', label: '대시보드 구성', description: '표시·순서·배치와 크기' },
@@ -14,6 +14,7 @@ export const personalizationChanged = (left, right) => JSON.stringify(left) !== 
 export const CALENDAR_DESKTOP_CELL_HEIGHT = 128
 export const CALENDAR_MOBILE_CELL_HEIGHT = 112
 export const CALENDAR_LAYOUT_GRID_COLUMNS = 9
+export const CALENDAR_MAX_PANEL_START_ROW = 200
 
 // Desktop coordinates remain the source for the initial mobile ordering.
 // An explicit mobile reorder records ranks separately and never rewrites x/y.
@@ -76,16 +77,7 @@ export function remapMobileWidgets(beforeIds, afterIds, order, rows) {
 }
 
 function compactCalendarPanels(panels, ordered) {
-  const columnBottoms = Array(CALENDAR_LAYOUT_GRID_COLUMNS).fill(0)
-  const placed = new Map()
-  for (const panel of ordered) {
-    const { id, x, w, h } = panel
-    // A palette rests on the first support in its own columns. Never pull it
-    // past a palette that it was placed below, or shift it sideways to fill a gap.
-    const y = Math.max(...columnBottoms.slice(x, x + w))
-    columnBottoms.fill(y + h, x, x + w)
-    placed.set(id, { ...panel, y })
-  }
+  const placed = new Map(compactGridColumns(ordered, CALENDAR_LAYOUT_GRID_COLUMNS).map(panel => [panel.id, panel]))
   return panels.map(panel => placed.get(panel.id))
 }
 
@@ -94,12 +86,9 @@ export function projectDesktopCalendarPanels(panels) {
   // Older layouts used y only as an ordering hint. After a deliberate resize,
   // keep the projected slots as exact anchors so shrinking doesn't pull neighbours in.
   if (!panels.some(panel => panel.desktopSlotPinned)) return compactCalendarPanels(panels, ordered)
-  const occupied = [], placed = new Map()
-  for (const panel of [...ordered.filter(panel => panel.desktopSlotPinned), ...ordered.filter(panel => !panel.desktopSlotPinned)]) {
-    const rectangle = { ...panel, y: firstAvailableGridRow(panel, occupied) }
-    occupied.push(rectangle)
-    placed.set(panel.id, rectangle)
-  }
+  const priority = [...ordered.filter(panel => panel.desktopSlotPinned), ...ordered.filter(panel => !panel.desktopSlotPinned)]
+  const repaired = restoreGridAnchors(priority, CALENDAR_LAYOUT_GRID_COLUMNS, CALENDAR_MAX_PANEL_START_ROW)
+  const placed = new Map(repaired.map(panel => [panel.id, panel]))
   return panels.map(panel => placed.get(panel.id))
 }
 
@@ -118,7 +107,8 @@ export function resizeDesktopCalendarPanel(panels, id, size) {
 export function moveDesktopCalendarPanel(panels, id, target) {
   const current = panels.find(panel => panel.id === id)
   if (!current) return null
-  const x = Math.max(0, Math.min(CALENDAR_LAYOUT_GRID_COLUMNS - current.w, target.x)), y = Math.max(0, target.y)
+  const x = Math.max(0, Math.min(CALENDAR_LAYOUT_GRID_COLUMNS - current.w, target.x))
+  const y = Math.max(0, Math.min(CALENDAR_MAX_PANEL_START_ROW, target.y))
   if (x === current.x && y === current.y) return null
 
   // A move is an explicit reorder; reclaim the empty rows. A content update

@@ -349,7 +349,7 @@ test('transaction sheet keeps manage, share and delete reachable beside long mem
   const state = await fixture(page, 'LEDGER', true, { entries, groups: [ownedGroup] })
   await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
   await page.getByLabel('조회 기준일', { exact: true }).fill('2026-10-03')
-  await page.locator('.calendar__day--selected').press('Enter')
+  await page.locator('.ledger-calendar__day[data-selected="true"]').press('Enter')
   const sheet = page.getByRole('dialog', { name: '거래 시트', exact: true })
   const actions = sheet.locator('.sheet-table__actions-inner').first()
   for (const theme of ['default', 'toss']) {

@@ -6,18 +6,29 @@ import { useTableSelection } from '../lib/tableSelection'
 import { groupLedgerSheetEntries, rowContainsEntryId } from '../lib/ledgerSheetGroups'
 import { fetchLayoutSetting, fetchHouseholdPersonalization, saveHouseholdPersonalization } from '../lib/api'
 import {
-  CALENDAR_DESKTOP_CELL_HEIGHT, CALENDAR_MOBILE_CELL_HEIGHT, CALENDAR_LAYOUT_GRID_COLUMNS,
+  CALENDAR_DESKTOP_CELL_HEIGHT, CALENDAR_MOBILE_CELL_HEIGHT, CALENDAR_LAYOUT_GRID_COLUMNS, CALENDAR_MAX_PANEL_START_ROW,
   clonePersonalization, personalizationChanged, moveDesktopCalendarPanel, projectDesktopCalendarPanels, resizeDesktopCalendarPanel,
   orderedMobilePanels, reorderMobilePanels, normalizeMobileWidgetOrder, normalizeMobileWidgetRows, reorderMobileWidgets,
 } from '../lib/calendarPersonalization'
-import { widgetFrame, reorderItem } from '../lib/calendarDirectEditing'
-import { WIDGET_GRID_COLUMNS, WIDGET_GRID_GAP, widgetGridSize, widgetGridStyle, resolvedWidgetGrid, packWidgetGrid, moveWidgetGrid, resizeWidgetGridFromCells, fitWidgetResize, normalizeDesktopWidgetPositions } from '../lib/calendarWidgetGrid'
+import { reorderItem } from '../lib/calendarDirectEditing'
+import { WIDGET_GRID_COLUMNS, WIDGET_GRID_GAP, widgetGridStyle, resolvedWidgetGrid, packWidgetGrid, moveWidgetGrid, resizeWidgetGridFromCells, fitWidgetResize, normalizeDesktopWidgetPositions } from '../lib/calendarWidgetGrid'
+import { occupiedGridRows } from '../lib/gridFootprint'
+import { captureGridPointerOffset, createPalettePointerController, nearestVerticalPalette, scrollDuringPaletteMove } from '../lib/calendarPalettePointer'
 import { aggregateRequiredPanelRows, aggregateWidgetCellHeight } from '../lib/calendarAggregateLayout'
+import {
+  AGGREGATE_WIDGET_COUNT as aggregateWidgetMaxCount,
+  AGGREGATE_WIDGET_PERIODS as aggregateWidgetPeriods,
+  AGGREGATE_WIDGET_AMOUNT_TYPES as aggregateWidgetAmountTypes,
+  aggregateWidgetKindChange, legacyWidgetPreviewWidth, legacyWidgetSizeLabel,
+  normalizeAggregateChartMaxAmount, normalizeAggregateTargetAmount,
+  normalizeAggregateWidgetSettings, patchAggregateWidgetSettings, serializeAggregateWidgetSettings,
+} from '../lib/calendarAggregateSettings'
 import { CALENDAR_QUERY_ITEM_ID, ensureCalendarQueryPalette } from '../lib/calendarQueryLayout'
 import { isLegacyDefaultCalendarLayout } from '../lib/calendarDefaultLayout'
 import HouseholdPersonalizationDialog from './HouseholdPersonalizationDialog.vue'
 import CalendarInlineEditor from './CalendarInlineEditor.vue'
 import HouseholdTransactionSheet from './HouseholdTransactionSheet.vue'
+import LedgerMonthCalendar from './LedgerMonthCalendar.vue'
 import LedgerPaymentOptions from './LedgerPaymentOptions.vue'
 import ReceiptHistoryThumbnail from './ReceiptHistoryThumbnail.vue'
 import { pendingReceiptReviewIds, unreadReceiptReviewIds, receiptReviewPage, selectReceiptAnalysisItems } from '../lib/receiptReview'
@@ -49,8 +60,6 @@ const CALENDAR_AGGREGATE_PANEL_ROWS = 2
 const CALENDAR_RECOMMENDED_GRID_ROWS = 11
 const CALENDAR_RECOMMENDED_CONTENT_ROWS = CALENDAR_RECOMMENDED_GRID_ROWS - CALENDAR_AGGREGATE_PANEL_ROWS
 const CALENDAR_AGGREGATE_EDIT_PANEL_ROWS = 4
-const CALENDAR_DAY_LONG_PRESS_MS = 520
-const CALENDAR_DAY_CLICK_SUPPRESS_MS = 450
 
 const calendarDisplayModes = [
   { key: 'default', label: '지금처럼 보기' },
@@ -58,13 +67,13 @@ const calendarDisplayModes = [
 ]
 
 const calendarWeekModes = [
-  { key: 'month', label: '이번달 보기' },
-  { key: 'current', label: '이번 주 보기' },
-  { key: 'previous', label: '이전 주 보기' },
+  { key: 'month', label: '월간 보기' },
+  { key: 'current', label: '이번 주' },
+  { key: 'previous', label: '이전 주' },
 ]
 
 const calendarHighlightModes = [
-  { key: 'net', label: '수입-지출 보기' },
+  { key: 'net', label: '수입·지출 보기' },
   { key: 'expense', label: '지출만 보기' },
   { key: 'income', label: '수입만 보기' },
 ]
@@ -86,54 +95,6 @@ const SELECTED_DAY_VISIBLE_ROWS = 5
 const transactionSheetViewModes = [
   { value: 'inline', label: '페이지에 함께 보기', description: '달력 화면 아래에서 거래 시트를 확인합니다.' },
   { value: 'modal', label: '모달창으로 보기', description: '현재 선택한 날짜의 거래 시트를 모달에서 확인합니다.' },
-]
-
-const aggregateWidgetKinds = [
-  { value: 'NONE', label: '사용 안 함' },
-  { value: 'TOTAL', label: '합계' },
-  { value: 'PAYMENT_METHOD', label: '결제수단' },
-  { value: 'MONTHLY_CUMULATIVE_CHART', label: '월 누적 그래프' },
-  { value: 'MONTHLY_GOAL', label: '이번달 목표' },
-]
-
-const aggregateWidgetPeriods = [
-  { value: 'YEAR', label: '올해' },
-  { value: 'QUARTER', label: '이번 분기' },
-  { value: 'MONTH', label: '이번 달' },
-  { value: 'WEEK', label: '이번 주' },
-  { value: 'DAY', label: '오늘' },
-]
-
-const aggregateWidgetAmountTypes = [
-  { value: 'NET', label: '전체' },
-  { value: 'INCOME', label: '수입' },
-  { value: 'EXPENSE', label: '지출' },
-]
-const aggregateWidgetMaxCount = 6
-const aggregateGridColumnCount = 8
-const aggregateGridRowCount = 1
-const aggregateDefaultWidgetWidth = 1
-const aggregateDefaultWidgetHeight = 1
-
-const aggregateWidgetSizeOptions = [
-  { value: '1x1', label: '1칸', width: 1, height: 1 },
-  { value: '2x1', label: '2칸', width: 2, height: 1 },
-  { value: '3x1', label: '3칸', width: 3, height: 1 },
-  { value: '4x1', label: '4칸', width: 4, height: 1 },
-]
-
-const aggregateWidgetTextSizeOptions = [
-  { value: 'SMALL', label: '\uC791\uAC8C' },
-  { value: 'MEDIUM', label: '\uAE30\uBCF8' },
-  { value: 'LARGE', label: '\uD06C\uAC8C' },
-]
-
-const aggregateWidgetTextColorOptions = [
-  { value: 'DEFAULT', label: '\uAE30\uBCF8' },
-  { value: 'MINT', label: '\uBBFC\uD2B8' },
-  { value: 'SKY', label: '\uD558\uB298' },
-  { value: 'GOLD', label: '\uC624\uB80C\uC9C0' },
-  { value: 'PINK', label: '\uD551\uD06C' },
 ]
 
 const calendarPanelDefinitions = [
@@ -420,7 +381,13 @@ const personalizationRevision = ref('')
 const personalizationSnapshot = ref(null)
 const inlineEditor = ref(null)
 const directGesture = ref(null)
-let stopDirectPointer = null
+const palettePointer = createPalettePointerController({
+  canStart: () => isLayoutEditMode.value && !personalizationLoading.value && !personalizationSaving.value,
+  onStop: () => {
+    directGesture.value = null
+    refreshCalendarMeasurements()
+  },
+})
 const paletteNames = { aggregate: '사용자 설정 집계', calendar: '달력', 'quick-entry': '빠른 거래 입력', sheet: '거래 시트', 'calendar-query': '날짜·조회' }
 let personalizationLoadSequence = 0
 const isAggregatePanelEnabled = ref(true)
@@ -436,7 +403,6 @@ const aggregateLayoutReady = ref(false)
 const aggregateContentMinRows = ref({})
 const quickEntryScrollTargetRef = ref(null)
 const ledgerSheetScrollTargetRef = ref(null)
-const calendarShellRef = ref(null)
 const layoutGridRef = ref(null)
 const quickEntryContentRef = ref(null)
 const calendarQueryControlsRef = ref(null)
@@ -446,13 +412,11 @@ const quickEntryRequiredRows = ref(0)
 const receiptFileInputRef = ref(null)
 const receiptCameraInputRef = ref(null)
 const selectedReceiptDocumentType = ref('AUTO')
-const aggregateWidgetDraftConfigs = ref(createDefaultAggregateConfigs())
+const aggregateWidgetDraftConfigs = ref(normalizeAggregateWidgetSettings(null, props.paymentMethods))
 
-const calendarShellWidth = ref(0)
 const layoutCellHeight = computed(() => isMobileLayoutMode.value ? CALENDAR_MOBILE_CELL_HEIGHT : CALENDAR_DESKTOP_CELL_HEIGHT)
 const calendarPanelLayout = ref(createDefaultCalendarPanelLayout())
 const entryTimeText = ref('00:00')
-let calendarResizeObserver = null
 let quickEntryResizeObserver = null
 let aggregateGridResizeObserver = null
 let aggregateObservedContent = new Set()
@@ -462,8 +426,6 @@ let layoutRemoteHydrationSequence = 0
 let layoutChangedDuringRemoteHydration = false
 let viewPreferenceRemoteHydrationSequence = 0
 let viewPreferenceChangedDuringRemoteHydration = false
-let calendarDayLongPressTimer = 0
-let calendarDayClickSuppressUntil = 0
 
 function clampTimePart(value, max) {
   const numeric = Number(value)
@@ -1024,21 +986,6 @@ function formatReceiptSuggestionDateTime(suggestion) {
     .join(' ')
 }
 
-const maxDailyExpense = computed(() => {
-  const expenses = props.calendarWeeks.flat().map((day) => Number(day.summary?.expense ?? 0))
-  return Math.max(...expenses, 1)
-})
-
-const maxDailyIncome = computed(() => {
-  const incomes = props.calendarWeeks.flat().map((day) => Number(day.summary?.income ?? 0))
-  return Math.max(...incomes, 1)
-})
-
-const maxDailyNetDifference = computed(() => {
-  const differences = props.calendarWeeks.flat().map((day) => Math.abs(Number(day.summary?.income ?? 0) - Number(day.summary?.expense ?? 0)))
-  return Math.max(...differences, 1)
-})
-
 const selectedDateEntries = computed(() => {
   const filtered = props.entries
     .filter((entry) => entry.entryDate === selectedDate.value)
@@ -1057,8 +1004,6 @@ const yearOptions = computed(() => {
   return Array.from({ length: 13 }, (_, index) => baseYear - 6 + index)
 })
 
-const isAmountOnlyCalendar = computed(() => false)
-const isFitCalendar = computed(() => calendarScalePreset.value === 'fit')
 const todayIso = getLocalIsoDate(new Date())
 const currentWeekReferenceDate = computed(() => {
   if (sheetNavigationDate.value.slice(0, 7) === props.anchorDate.slice(0, 7)) {
@@ -1089,38 +1034,6 @@ const displayedCalendarWeeks = computed(() => {
   const weeks = props.calendarWeeks.slice(startIndex, endIndex + 1)
   return weeks.length ? weeks : props.calendarWeeks
 })
-
-const calendarViewStyle = computed(() => {
-  const metrics = getCalendarDisplayMetrics(calendarScalePreset.value, calendarShellWidth.value)
-  if (metrics.responsive) {
-    return {
-      '--calendar-min-width': metrics.minWidth,
-      '--calendar-gap': metrics.gap,
-      '--calendar-week-gap': metrics.weekGap,
-      '--calendar-day-min-height': metrics.minHeight,
-      '--calendar-day-padding': metrics.padding,
-      '--calendar-expense-total-size': metrics.totalSize,
-      '--calendar-metric-size': metrics.metricSize,
-      '--calendar-toolbar-gap': metrics.toolbarGap,
-      '--calendar-day-head-size': metrics.headSize,
-    }
-  }
-
-  const zoom = metrics.zoom
-  return {
-    '--calendar-min-width': metrics.minWidth,
-    '--calendar-gap': `${Math.round(10 * zoom)}px`,
-    '--calendar-week-gap': `${Math.round(8 * zoom)}px`,
-    '--calendar-day-min-height': `${Math.round(metrics.minHeight)}px`,
-    '--calendar-day-padding': `${Math.round(12 * zoom)}px`,
-    '--calendar-expense-total-size': `${Math.max(1, 1.18 * zoom).toFixed(2)}rem`,
-    '--calendar-metric-size': `${Math.max(0.72, 0.8 * zoom).toFixed(2)}rem`,
-    '--calendar-toolbar-gap': `${Math.round(18 * zoom)}px`,
-    '--calendar-day-head-size': `${Math.max(0.78, 0.88 * zoom).toFixed(2)}rem`,
-  }
-})
-
-const calendarLayoutStyle = computed(() => calendarViewStyle.value)
 
 const normalizedSelectedDateEntries = computed(() =>
   selectedDateEntries.value.map((entry) => ({
@@ -1272,7 +1185,8 @@ const hasReceiptAnalysis = computed(() => Boolean(
   receiptReviewItems.value.length || receiptSuggestion.value || props.receiptOcr?.rawText || props.receiptOcr?.error,
 ))
 
-const personalizationCards = computed(() => normalizeAggregateConfigs(aggregateWidgetDraftConfigs.value).map((config, index) => buildAggregateCard(config, index)))
+const personalizationCards = computed(() => aggregateWidgetDraftConfigs.value.map(buildAggregateCard))
+const aggregateWidgetPayload = computed(() => serializeAggregateWidgetSettings(aggregateWidgetDraftConfigs.value))
 const aggregateLayoutSettings = computed(() => calendarPanelLayout.value.find(panel => panel.id === 'aggregate') || {})
 const mobileWidgetOrder = computed(() => normalizeMobileWidgetOrder(aggregateLayoutSettings.value.mobileWidgetOrder) || Array.from({ length: aggregateWidgetMaxCount }, (_, index) => index))
 const mobileWidgetRows = computed(() => normalizeMobileWidgetRows(aggregateLayoutSettings.value.mobileWidgetRows) || Array(aggregateWidgetMaxCount).fill(0))
@@ -1296,11 +1210,15 @@ const baseAggregateGridCells = computed(() => {
 })
 const aggregateGridCells = computed(() => directGesture.value?.cells || baseAggregateGridCells.value)
 const visibleWidgetOrder = computed(() => [...aggregateGridCells.value].sort(([, a], [, b]) => a.y - b.y || a.x - b.x).map(([index]) => index))
-const occupiedLayoutRows = items => Math.max(0, ...Array.from(items, item => item.y + item.h))
-const aggregateContentRows = computed(() => occupiedLayoutRows(aggregateGridCells.value.values()))
+const aggregateContentRows = computed(() => occupiedGridRows(aggregateGridCells.value.values()))
 const aggregateGridGuideCellCount = computed(() => WIDGET_GRID_COLUMNS * aggregateContentRows.value)
 const aggregateCompactCells = computed(() => !isMobileLayoutMode.value)
 const aggregateCellHeight = computed(() => aggregateWidgetCellHeight(layoutCellHeight.value, aggregatePanelChrome.value, isMobileLayoutMode.value))
+const aggregateGridStyle = computed(() => ({
+  '--calendar-widget-cell-height': `${aggregateCellHeight.value}px`,
+  '--calendar-widget-grid-columns': String(WIDGET_GRID_COLUMNS),
+  '--calendar-widget-grid-gap': `${WIDGET_GRID_GAP}px`,
+}))
 const aggregateVisiblePanelRows = computed(() => aggregateLayoutReady.value
   ? aggregateRequiredPanelRows(layoutCellHeight.value, aggregateCellHeight.value, aggregatePanelChrome.value, aggregateContentRows.value)
   : CALENDAR_AGGREGATE_PANEL_ROWS)
@@ -1360,7 +1278,7 @@ const calendarQueryPanel = computed(() => renderedCalendarPanels.value.find(pane
 const calendarQueryItemStyle = computed(() => calendarPanelLayoutItemStyle(calendarQueryPanel.value))
 // Painting an unused row at the bottom must not be required for dragging below
 // a palette. The pointer can target the bottom edge using grid coordinates.
-const calendarLayoutGuideCellCount = computed(() => CALENDAR_LAYOUT_GRID_COLUMNS * occupiedLayoutRows(renderedCalendarPanels.value))
+const calendarLayoutGuideCellCount = computed(() => CALENDAR_LAYOUT_GRID_COLUMNS * occupiedGridRows(renderedCalendarPanels.value))
 const calendarLayoutGridStyle = computed(() => ({
   '--calendar-layout-grid-columns': String(CALENDAR_LAYOUT_GRID_COLUMNS),
   '--calendar-layout-cell-height': `${layoutCellHeight.value}px`,
@@ -1518,7 +1436,7 @@ watch([calendarWeekMode, displayedCalendarWeeks], () => {
 watch(
   () => props.paymentMethods,
   () => {
-    aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(aggregateWidgetDraftConfigs.value)
+    aggregateWidgetDraftConfigs.value = normalizeAggregateWidgetSettings(aggregateWidgetDraftConfigs.value, props.paymentMethods)
   },
   { deep: true },
 )
@@ -1534,7 +1452,7 @@ watch(
 )
 
 watch(() => aggregateWidgetDraftConfigs.value.map(item => `${item.kind}:${item.period}:${item.comparePreviousPeriod}`).join('|'), () => {
-  if (isAggregateEditMode.value) emit('preview-aggregate-widget-configs', serializeAggregateWidgetConfigs(aggregateWidgetDraftConfigs.value))
+  if (isAggregateEditMode.value) emit('preview-aggregate-widget-configs', aggregateWidgetPayload.value)
 })
 
 watch([aggregateGridRef, isMobileLayoutMode], ([element, mobile]) => {
@@ -1602,22 +1520,11 @@ onMounted(() => {
       if (queryControls) layoutGridResizeObserver.observe(queryControls)
     }
 
-    updateCalendarShellWidth()
-
-    if (typeof ResizeObserver !== 'undefined') {
-      calendarResizeObserver = new ResizeObserver(() => {
-        updateCalendarShellWidth()
-      })
-      const calendarShellElement = resolveElementRef(calendarShellRef.value)
-      if (calendarShellElement) {
-        calendarResizeObserver.observe(calendarShellElement)
-      }
-    }
   })
 })
 
 onBeforeUnmount(() => {
-  stopDirectPointer?.()
+  palettePointer.cancel()
   personalizationLoadSequence++
   layoutRemoteHydrationSequence++
   viewPreferenceRemoteHydrationSequence++
@@ -1633,12 +1540,6 @@ onBeforeUnmount(() => {
     layoutModeObserver = null
   }
 
-  if (calendarResizeObserver) {
-    calendarResizeObserver.disconnect()
-    calendarResizeObserver = null
-  }
-
-  clearCalendarDayLongPress()
 })
 
 function isEditableTarget(target) {
@@ -1654,6 +1555,7 @@ function isEditableTarget(target) {
 }
 
 function handleWorkspaceKeydown(event) {
+  if (event.defaultPrevented) return
   const resize = event.target.closest?.('[data-palette-resize]')
   const move = event.target.closest?.('[data-palette-move]')
   if (isLayoutEditMode.value && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key) && (resize || move)) {
@@ -1731,13 +1633,13 @@ function normalizePresetKey(presets, value, fallbackKey) {
 }
 
 function currentPersonalization() {
-  return { preferences: calendarViewPreferencePayload(), layout: clone(calendarPanelLayout.value), widgets: serializeAggregateWidgetConfigs(aggregateWidgetDraftConfigs.value) }
+  return { preferences: calendarViewPreferencePayload(), layout: clone(calendarPanelLayout.value), widgets: aggregateWidgetPayload.value }
 }
 
 function applyPersonalizationSettings(settings) {
   applyCalendarViewPreferences(normalizeCalendarViewPreferences(settings.preferences) || defaultCalendarViewPreferences())
   calendarPanelLayout.value = normalizeCalendarPanelLayout(settings.layout)
-  aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(settings.widgets)
+  aggregateWidgetDraftConfigs.value = normalizeAggregateWidgetSettings(settings.widgets, props.paymentMethods)
   refreshCalendarMeasurements()
 }
 
@@ -1793,7 +1695,7 @@ async function openPersonalization(section = 'dashboard', showDialog = true) {
 }
 
 function discardPersonalization() {
-  stopDirectPointer?.()
+  palettePointer.cancel()
   inlineEditor.value = null
   personalizationLoadSequence++
   if (personalizationSnapshot.value) {
@@ -1828,7 +1730,7 @@ async function reloadPersonalization() {
 
 async function savePersonalization() {
   if (personalizationSaving.value || personalizationLoading.value || !personalizationDirty.value || !personalizationRevision.value) return
-  stopDirectPointer?.()
+  palettePointer.cancel()
   personalizationSaving.value = true
   personalizationError.value = ''
   personalizationConflict.value = false
@@ -1877,8 +1779,7 @@ function updatePersonalizationPreference({ key, value }) {
 
 function updatePersonalizationWidget({ index, field, value }) {
   if (personalizationSaving.value) return
-  if (field === 'chartSize') updateAggregateWidgetSize(index, value)
-  else if (field === 'displaySize') updateAggregateWidgetLayout(index, { displaySize: value, cardWidth: 0 })
+  if (field === 'displaySize') updateAggregateWidgetLayout(index, { displaySize: value, cardWidth: 0 })
   else if (['cardColumns', 'cardRows', 'cardWidth', 'cardHeight'].includes(field)) updateAggregateWidgetLayout(index, { [field]: value })
   else updateAggregateWidget(index, field, value)
 }
@@ -1941,8 +1842,8 @@ function addPersonalizationWidget(duplicate = false) {
   if (index < 0 || personalizationSaving.value) return
   const target = aggregateWidgetDraftConfigs.value[index]
   const source = duplicate ? aggregateWidgetDraftConfigs.value[personalizationSelectedIndex.value] : { ...target, kind: 'TOTAL', hidden: false, title: '', cardColumns: 2, cardRows: 1, cardWidth: 0, cardHeight: 0 }
-  aggregateWidgetDraftConfigs.value[index] = { ...clone(source), id: target.id, layoutOrder: target.layoutOrder, layoutX: target.layoutX, title: duplicate ? `${source.title || personalizationCards.value[personalizationSelectedIndex.value]?.title || '집계'} 복사`.slice(0, 80) : '' }
-  aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(aggregateWidgetDraftConfigs.value)
+  const patch = { ...source, id: target.id, layoutOrder: target.layoutOrder, layoutX: target.layoutX, title: duplicate ? `${source.title || personalizationCards.value[personalizationSelectedIndex.value]?.title || '집계'} 복사`.slice(0, 80) : '' }
+  aggregateWidgetDraftConfigs.value = patchAggregateWidgetSettings(aggregateWidgetDraftConfigs.value, index, patch, props.paymentMethods)
   personalizationSelectedIndex.value = index
   isAggregatePanelEnabled.value = true
 }
@@ -1981,7 +1882,7 @@ function updatePersonalizationPanel({ id, field, value }) {
   }
   const target = { ...before, [field]: Math.round(Number(value)) }
   if (field === 'w' || field === 'h') applyDesktopPaletteLayout(resizeDesktopCalendarPanel(display, id, target))
-  else applyDesktopPaletteLayout(moveDesktopCalendarPanel(display, id, { ...target, y: clamp(target.y, 0, 200) }))
+  else applyDesktopPaletteLayout(moveDesktopCalendarPanel(display, id, target))
 }
 
 function applyDesktopPaletteLayout(panels) {
@@ -2047,75 +1948,6 @@ function hidePalette(id) {
   inlineEditor.value = null
 }
 
-function trackDirectPointer(event, handlers) {
-  if (!isLayoutEditMode.value || personalizationLoading.value || personalizationSaving.value || stopDirectPointer || event.button !== 0 || !event.isPrimary) return
-  event.preventDefault()
-  event.stopPropagation()
-  const handle = event.currentTarget, pointerId = event.pointerId
-  const start = { x: event.clientX, y: event.clientY }
-  handle.setPointerCapture?.(pointerId)
-  let point = start, moved = false, scrollFrame = 0
-  const updateOnScroll = handlers.updateOnScroll || handlers.autoScroll
-  const refresh = () => handlers.move(point.x - start.x, point.y - start.y, point)
-  const scrolled = () => { if (moved) refresh() }
-  const wheel = next => {
-    if (!moved || next.ctrlKey || !next.cancelable || !next.deltaY) return
-    next.preventDefault()
-    const scale = next.deltaMode === 1 ? 16 : next.deltaMode === 2 ? window.innerHeight : 1
-    window.scrollBy({ top: next.deltaY * scale, behavior: 'instant' })
-  }
-  const scroll = () => {
-    if (handlers.autoScroll?.(point)) refresh()
-    scrollFrame = window.requestAnimationFrame(scroll)
-  }
-  const move = next => {
-    if (next.pointerId !== pointerId) return
-    point = { x: next.clientX, y: next.clientY }
-    moved ||= Math.hypot(point.x - start.x, point.y - start.y) > 4
-    if (moved) {
-      refresh()
-      if (handlers.autoScroll && !scrollFrame) scrollFrame = window.requestAnimationFrame(scroll)
-    }
-  }
-  const cleanup = cancelled => {
-    window.removeEventListener('pointermove', move)
-    window.removeEventListener('pointerup', end)
-    window.removeEventListener('pointercancel', cancel)
-    window.removeEventListener('blur', blur)
-    window.removeEventListener('keydown', key, true)
-    handle.removeEventListener('lostpointercapture', cancel)
-    if (handlers.scrollPageOnWheel) window.removeEventListener('wheel', wheel, true)
-    if (updateOnScroll) window.removeEventListener('scroll', scrolled, true)
-    window.cancelAnimationFrame(scrollFrame)
-    if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId)
-    stopDirectPointer = null
-    if (cancelled || !moved) handlers.cancel?.()
-    else handlers.finish()
-    directGesture.value = null
-    refreshCalendarMeasurements()
-  }
-  const end = next => {
-    if (next.pointerId !== pointerId) return
-    if (moved) {
-      point = { x: next.clientX, y: next.clientY }
-      refresh() // Include scrolling that finished between the last preview and release.
-    }
-    cleanup(false)
-  }
-  const cancel = next => { if (!next || next.pointerId === pointerId) cleanup(true) }
-  const blur = () => cancel()
-  const key = next => { if (next.key === 'Escape') { next.preventDefault(); next.stopPropagation(); cancel() } }
-  stopDirectPointer = cancel
-  window.addEventListener('pointermove', move)
-  window.addEventListener('pointerup', end)
-  window.addEventListener('pointercancel', cancel)
-  window.addEventListener('blur', blur)
-  window.addEventListener('keydown', key, true)
-  handle.addEventListener('lostpointercapture', cancel)
-  if (handlers.scrollPageOnWheel) window.addEventListener('wheel', wheel, { capture: true, passive: false })
-  if (updateOnScroll) window.addEventListener('scroll', scrolled, { capture: true, passive: true })
-}
-
 function widgetResizeOptions(card) {
   return { mobile: isMobileLayoutMode.value, chart: Boolean(card.chart), minRows: isMobileLayoutMode.value ? (aggregateContentMinRows.value[card.index] || 1) : 1 }
 }
@@ -2127,24 +1959,25 @@ function applyWidgetResize(card, patch) {
 }
 
 function resizeWidget(event, card) {
-  const grid = aggregateGridRef.value
-  const origin = grid.getBoundingClientRect(), before = aggregateGridCells.value.get(card.index)
-  const columnWidth = (origin.width + WIDGET_GRID_GAP) / WIDGET_GRID_COLUMNS, rowHeight = aggregateCellHeight.value
+  const grid = aggregateGridRef.value, before = aggregateGridCells.value.get(card.index)
+  if (!grid || !before) return
+  const offset = captureGridPointerOffset(grid, { columns: WIDGET_GRID_COLUMNS, rowPitch: aggregateCellHeight.value, gap: WIDGET_GRID_GAP })
   const options = widgetResizeOptions(card)
   const cells = baseAggregateGridCells.value
   const occupied = [...cells].filter(([index]) => index !== card.index).map(([, cell]) => cell)
-  let size = {}
+  let size = {}, preview, label, lastOffset
   inlineEditor.value = null
-  trackDirectPointer(event, {
+  palettePointer.start(event, {
     updateOnScroll: true,
     move(dx, dy, point) {
-      const bounds = grid.getBoundingClientRect()
-      const columns = Math.round((dx + origin.left - bounds.left) / columnWidth)
-      const rows = Math.round((dy + origin.top - bounds.top) / rowHeight)
-      size = resizeWidgetGridFromCells(before, columns, rows, options)
-      const cell = options.mobile ? { ...before, h: size.cardRows ?? before.h } : fitWidgetResize(card.config, size, before, occupied).cell
-      const label = `${options.mobile ? '화면 너비' : `${cell.w}열`} × ${cell.h}행`
-      const preview = options.mobile ? undefined : new Map(cells).set(card.index, cell)
+      const step = offset(dx, dy)
+      if (step.columns !== lastOffset?.columns || step.rows !== lastOffset?.rows) {
+        lastOffset = step
+        size = resizeWidgetGridFromCells(before, step.columns, step.rows, options)
+        const cell = options.mobile ? { ...before, h: size.cardRows ?? before.h } : fitWidgetResize(card.config, size, before, occupied).cell
+        label = `${options.mobile ? '화면 너비' : `${cell.w}열`} × ${cell.h}행`
+        preview = options.mobile ? undefined : new Map(cells).set(card.index, cell)
+      }
       directGesture.value = { type: 'widget-resize', index: card.index, size, cells: preview, x: point.x, y: point.y, label }
     },
     finish() { applyWidgetResize(card, size) },
@@ -2161,20 +1994,22 @@ function resizeWidgetByKey(event, card) {
 }
 
 function moveWidgetDirect(event, card) {
-  const grid = aggregateGridRef.value, origin = grid.getBoundingClientRect()
-  const columnWidth = (origin.width + WIDGET_GRID_GAP) / WIDGET_GRID_COLUMNS, rowHeight = aggregateCellHeight.value
+  const grid = aggregateGridRef.value
   const indices = visibleWidgetOrder.value
   const cells = indices.map(index => aggregateGridCells.value.get(index))
   const from = indices.indexOf(card.index), source = cells[from]
+  if (!grid || !source) return
+  const offset = captureGridPointerOffset(grid, { columns: WIDGET_GRID_COLUMNS, rowPitch: aggregateCellHeight.value, gap: WIDGET_GRID_GAP })
+  const panel = grid.closest('.household-aggregate-panel'), bottom = occupiedGridRows(cells)
   let preview = cells, previewCells = aggregateGridCells.value, lastTarget = null, mobileOrder = indices
   inlineEditor.value = null
-  trackDirectPointer(event, {
-    autoScroll: point => scrollDuringDirectMove(grid.closest('.household-aggregate-panel'), point),
+  palettePointer.start(event, {
+    autoScroll: point => scrollDuringPaletteMove(panel, point),
     move(dx, dy, point) {
-      const bounds = grid.getBoundingClientRect()
+      const step = offset(dx, dy)
       const target = {
-        x: clamp(source.x + Math.round((dx + origin.left - bounds.left) / columnWidth), 0, WIDGET_GRID_COLUMNS - source.w),
-        y: clamp(source.y + Math.round((dy + origin.top - bounds.top) / rowHeight), 0, occupiedLayoutRows(cells)),
+        x: clamp(source.x + step.columns, 0, WIDGET_GRID_COLUMNS - source.w),
+        y: clamp(source.y + step.rows, 0, bottom),
       }
       if (!lastTarget || lastTarget.x !== target.x || lastTarget.y !== target.y) {
         lastTarget = target
@@ -2208,13 +2043,15 @@ function handleWidgetPointer(event, card) {
 }
 
 function resizeMobilePalette(event, panel) {
-  const grid = resolveElementRef(layoutGridRef.value), origin = grid.getBoundingClientRect()
+  const grid = resolveElementRef(layoutGridRef.value)
+  if (!grid) return
+  const offset = captureGridPointerOffset(grid, { columns: 1, rowPitch: layoutCellHeight.value })
   const min = Math.max(panel.minH, calendarPanelContentRows(panel.id))
   let height = panel.h
-  trackDirectPointer(event, {
+  palettePointer.start(event, {
     updateOnScroll: true,
-    move(_dx, dy) {
-      const rows = Math.round((dy + origin.top - grid.getBoundingClientRect().top) / layoutCellHeight.value)
+    move(dx, dy) {
+      const { rows } = offset(dx, dy)
       if (panel.h <= panel.maxH) height = clamp(panel.h + rows, min, panel.maxH)
       directGesture.value = { type: 'mobile-palette-resize', panelId: panel.id, height, label: `${paletteNames[panel.id]} · ${height}칸` }
     },
@@ -2224,19 +2061,19 @@ function resizeMobilePalette(event, panel) {
 
 function moveMobilePalette(event, panel) {
   if (!isMobileLayoutMode.value) return
+  const grid = resolveElementRef(layoutGridRef.value)
   const ordered = mobileVisiblePanels()
-  let target = ordered.findIndex(item => item.id === panel.id)
+  const source = ordered.findIndex(item => item.id === panel.id)
+  if (!grid || source < 0) return
+  let target = source
   inlineEditor.value = null
-  trackDirectPointer(event, {
-    autoScroll: point => scrollDuringDirectMove(null, point),
+  palettePointer.start(event, {
+    autoScroll: point => scrollDuringPaletteMove(null, point),
     move(_dx, dy, point) {
-      const elements = [...resolveElementRef(layoutGridRef.value).querySelectorAll(':scope > [data-calendar-panel-id]')]
       // Target the palette under the pointer, not only its distant centre. The
       // shared controls and tall palettes must not create an unresponsive gap.
-      const distance = element => { const r = element.getBoundingClientRect(); return Math.max(r.top - point.y, point.y - r.bottom, 0) }
-      const nearest = elements.sort((a, b) => distance(a) - distance(b))[0]
+      const nearest = nearestVerticalPalette(grid.querySelectorAll(':scope > [data-calendar-panel-id]'), point.y)
       target = ordered.findIndex(item => item.id === nearest?.dataset.calendarPanelId)
-      const source = ordered.findIndex(item => item.id === panel.id)
       // A mobile palette may be taller than the screen. A deliberate long
       // swipe moves it one place even before the pointer reaches its far edge.
       if (target === source && Math.abs(dy) >= Math.min(200, window.innerHeight * 0.25)) {
@@ -2245,7 +2082,7 @@ function moveMobilePalette(event, panel) {
       directGesture.value = { type: 'palette-move', targetId: ordered[target]?.id, x: point.x, y: point.y, label: paletteNames[panel.id] }
     },
     finish() {
-      applyMobilePaletteOrder(reorderItem(ordered, ordered.findIndex(item => item.id === panel.id), target))
+      applyMobilePaletteOrder(reorderItem(ordered, source, target))
     },
   })
 }
@@ -2256,19 +2093,6 @@ function mobileVisiblePanels() {
 
 function applyMobilePaletteOrder(ordered) {
   calendarPanelLayout.value = normalizeCalendarPanelLayout(reorderMobilePanels(calendarPanelLayout.value, ordered.map(item => item.id)))
-}
-
-function scrollDuringDirectMove(element, point) {
-  if (element) {
-    const rect = element.getBoundingClientRect(), before = element.scrollTop
-    const delta = point.y < Math.max(80, rect.top) + 30 ? -16 : point.y > Math.min(window.innerHeight, rect.bottom) - 30 ? 16 : 0
-    element.scrollTop += delta
-    if (element.scrollTop !== before) return true
-  }
-  const before = window.scrollY
-  const delta = point.y < 100 ? -16 : point.y > window.innerHeight - 48 ? 16 : 0
-  if (delta) window.scrollBy({ top: delta, behavior: 'instant' })
-  return window.scrollY !== before
 }
 
 function moveCalendarPalette(event, panel) {
@@ -2292,7 +2116,7 @@ function resetPersonalization(scope) {
   if (!label || !window.confirm(`${label} 기본값으로 복원할까요? 거래 데이터는 변경되지 않으며 저장 전까지 취소할 수 있습니다.`)) return
   if (scope === 'layout') calendarPanelLayout.value = createDefaultCalendarPanelLayout().map(panel => ({ ...panel, desktopSlotPinned: null, mobileOrder: null, mobileHeight: null, ...(panel.id === 'aggregate' ? { mobileWidgetOrder: null, mobileWidgetRows: null, desktopWidgetPositions: null } : {}) }))
   if (scope === 'preferences') applyCalendarViewPreferences(defaultCalendarViewPreferences())
-  if (scope === 'widgets') aggregateWidgetDraftConfigs.value = createDefaultAggregateConfigs()
+  if (scope === 'widgets') aggregateWidgetDraftConfigs.value = normalizeAggregateWidgetSettings(null, props.paymentMethods)
   refreshCalendarMeasurements()
 }
 
@@ -2321,50 +2145,6 @@ function resolveElementRef(value) {
   }
 
   return null
-}
-
-function getCalendarDisplayMetrics(mode, width) {
-  if (mode === 'fit') {
-    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280
-    const safeWidth = Math.max(width || viewportWidth || 1280, 320)
-    const fitScale = clamp(safeWidth / 1440, 0.74, 1.04)
-    const estimatedDayWidth = clamp(((safeWidth - 32) / 7) * fitScale, 62, 156)
-    const dayHeight = clamp(Math.round(estimatedDayWidth * 1.02), 100, 148)
-    const dayPadding = clamp(Math.round(estimatedDayWidth * 0.08), 7, 12)
-    const gap = clamp(Math.round(estimatedDayWidth * 0.065), 4, 10)
-    const weekGap = clamp(Math.round(estimatedDayWidth * 0.05), 4, 8)
-    const totalSize = clamp(estimatedDayWidth / 118, 0.86, 1.14)
-    const metricSize = clamp(estimatedDayWidth / 176, 0.62, 0.82)
-    const headSize = clamp(estimatedDayWidth / 164, 0.7, 0.9)
-
-    return {
-      responsive: true,
-      minWidth: '100%',
-      gap: `${gap}px`,
-      weekGap: `${weekGap}px`,
-      minHeight: `${dayHeight}px`,
-      padding: `${dayPadding}px`,
-      totalSize: `${totalSize.toFixed(2)}rem`,
-      metricSize: `${metricSize.toFixed(2)}rem`,
-      toolbarGap: `${clamp(Math.round(gap * 1.8), 12, 18)}px`,
-      headSize: `${headSize.toFixed(2)}rem`,
-    }
-  }
-
-  return {
-    zoom: 1.12,
-    minHeight: 146,
-    minWidth: '860px',
-  }
-}
-
-function updateCalendarShellWidth() {
-  const calendarShellElement = resolveElementRef(calendarShellRef.value)
-  if (!calendarShellElement) {
-    return
-  }
-
-  calendarShellWidth.value = calendarShellElement.clientWidth || 0
 }
 
 function calendarViewPreferencePayload() {
@@ -2539,7 +2319,7 @@ function normalizeCalendarPanelLayout(layouts) {
     const result = {
       id: definition.id,
       x: clamp(Math.round(Number(raw.x) || 0), 0, CALENDAR_LAYOUT_GRID_COLUMNS - width),
-      y: clamp(Math.round(Number(raw.y) || 0), 0, 200),
+      y: clamp(Math.round(Number(raw.y) || 0), 0, CALENDAR_MAX_PANEL_START_ROW),
       w: width,
       h: height,
     }
@@ -2635,7 +2415,7 @@ async function hydrateRemoteCalendarPanelLayout(sequence) {
 
 
 function updateCalendarQueryRows() {
-  if (!isMobileLayoutMode.value || stopDirectPointer) return
+  if (!isMobileLayoutMode.value || palettePointer.active) return
   const controlsHeight = resolveElementRef(calendarQueryControlsRef.value)?.getBoundingClientRect().height || 44
   calendarQueryLayoutRows.value = Math.max(1, Math.ceil((controlsHeight + 32) / layoutCellHeight.value))
 }
@@ -2645,22 +2425,21 @@ function moveDesktopPalette(event, panel) {
   const grid = resolveElementRef(layoutGridRef.value)
   if (!grid) return
   const display = calendarLayoutPanels.value
-  const origin = grid.getBoundingClientRect()
-  const columnWidth = origin.width / CALENDAR_LAYOUT_GRID_COLUMNS, rowHeight = layoutCellHeight.value
-  const bottom = occupiedLayoutRows(display)
+  const offset = captureGridPointerOffset(grid, { columns: CALENDAR_LAYOUT_GRID_COLUMNS, rowPitch: layoutCellHeight.value })
+  const bottom = Math.min(occupiedGridRows(display), CALENDAR_MAX_PANEL_START_ROW)
   let plan = null, lastTarget = null, preview = display
   inlineEditor.value = null
 
-  trackDirectPointer(event, {
+  palettePointer.start(event, {
     // A wheel gesture while carrying an outer palette scrolls the board, even
     // if the pointer crosses a fixed-height palette with its own scrollbar.
     scrollPageOnWheel: true,
-    autoScroll: point => scrollDuringDirectMove(null, point),
+    autoScroll: point => scrollDuringPaletteMove(null, point),
     move(dx, dy, point) {
-      const bounds = grid.getBoundingClientRect()
+      const step = offset(dx, dy)
       const target = {
-        x: clamp(panel.x + Math.round((dx + origin.left - bounds.left) / columnWidth), 0, CALENDAR_LAYOUT_GRID_COLUMNS - panel.w),
-        y: clamp(panel.y + Math.round((dy + origin.top - bounds.top) / rowHeight), 0, bottom),
+        x: clamp(panel.x + step.columns, 0, CALENDAR_LAYOUT_GRID_COLUMNS - panel.w),
+        y: clamp(panel.y + step.rows, 0, bottom),
       }
       if (!lastTarget || target.x !== lastTarget.x || target.y !== lastTarget.y) {
         lastTarget = target
@@ -2677,14 +2456,13 @@ function resizeDesktopPalette(event, before) {
   const grid = resolveElementRef(layoutGridRef.value)
   if (!grid) return
   const display = calendarLayoutPanels.value
-  const origin = grid.getBoundingClientRect()
-  const columnWidth = origin.width / CALENDAR_LAYOUT_GRID_COLUMNS, rowHeight = layoutCellHeight.value
+  const offset = captureGridPointerOffset(grid, { columns: CALENDAR_LAYOUT_GRID_COLUMNS, rowPitch: layoutCellHeight.value })
   let plan = null, lastSize = before
-  trackDirectPointer(event, {
+  palettePointer.start(event, {
     updateOnScroll: true,
     move(dx, dy) {
-      const bounds = grid.getBoundingClientRect()
-      const size = { w: before.w + Math.round((dx + origin.left - bounds.left) / columnWidth), h: before.h + Math.round((dy + origin.top - bounds.top) / rowHeight) }
+      const step = offset(dx, dy)
+      const size = { w: before.w + step.columns, h: before.h + step.rows }
       if (size.w === lastSize.w && size.h === lastSize.h) return
       lastSize = size
       plan = resizeDesktopCalendarPanel(display, before.id, size)
@@ -2709,7 +2487,7 @@ function syncMobileLayoutMode() {
     return
   }
 
-  stopDirectPointer?.()
+  palettePointer.cancel()
   isMobileLayoutMode.value = nextIsMobile
   refreshCalendarMeasurements()
 }
@@ -2746,7 +2524,6 @@ function refreshCalendarMeasurements() {
   nextTick(() => {
     updateCalendarQueryRows()
     updateAggregateGridMeasurements()
-    updateCalendarShellWidth()
     updateQuickEntryRequiredRows()
   })
 }
@@ -2759,7 +2536,7 @@ function setQuickEntryContentElement(element) {
 function updateQuickEntryRequiredRows() {
   // Freeze content minimums under the pointer. Re-measure against the final
   // width after releasing or cancelling the gesture.
-  if (!isMobileLayoutMode.value || stopDirectPointer) return
+  if (!isMobileLayoutMode.value || palettePointer.active) return
   const content = quickEntryContentRef.value
   const panel = content?.closest('.household-entry-panel')
   if (!panel || !content.getBoundingClientRect().width || !layoutCellHeight.value) return
@@ -2771,7 +2548,7 @@ function updateQuickEntryRequiredRows() {
 }
 
 function updateAggregateGridMeasurements() {
-  if (stopDirectPointer) return
+  if (palettePointer.active) return
   const grid = resolveElementRef(aggregateGridRef.value)
   const panel = grid?.closest('.household-aggregate-panel')
   if (!panel) return
@@ -2815,563 +2592,46 @@ function setAggregateGridElement(element) {
   aggregateGridRef.value = resolveElementRef(element)
 }
 
-function getExpenseAmount(day) {
-  return Number(day.summary?.expense ?? 0)
-}
-
-function getIncomeAmount(day) {
-  return Number(day.summary?.income ?? 0)
-}
-
-function getNetDifference(day) {
-  return getIncomeAmount(day) - getExpenseAmount(day)
-}
-
-function getCalendarSummaryLabel() {
-  if (calendarHighlightMode.value === 'expense') {
-    return '지출'
-  }
-
-  if (calendarHighlightMode.value === 'income') {
-    return '수입'
-  }
-
-  return '증감'
-}
-
-function getCalendarSummaryAmount(day) {
-  if (calendarHighlightMode.value === 'expense') {
-    return getExpenseAmount(day)
-  }
-
-  if (calendarHighlightMode.value === 'income') {
-    return getIncomeAmount(day)
-  }
-
-  return Math.abs(getNetDifference(day))
-}
-
-function shouldShowExpenseMetric() {
-  return calendarHighlightMode.value !== 'income'
-}
-
-function shouldShowIncomeMetric() {
-  return calendarHighlightMode.value !== 'expense'
-}
-
-function isExpenseHighlighted(day) {
-  const expense = getExpenseAmount(day)
-  const income = getIncomeAmount(day)
-
-  if (calendarHighlightMode.value === 'expense') {
-    return expense > 0
-  }
-
-  if (calendarHighlightMode.value === 'income') {
-    return false
-  }
-
-  return expense > income && expense > 0
-}
-
-function isIncomeHighlighted(day) {
-  const expense = getExpenseAmount(day)
-  const income = getIncomeAmount(day)
-
-  if (calendarHighlightMode.value === 'income') {
-    return income > 0
-  }
-
-  if (calendarHighlightMode.value === 'expense') {
-    return false
-  }
-
-  return income > expense && income > 0
-}
-
-function getCalendarBarRatio(day) {
-  const expense = getExpenseAmount(day)
-  const income = getIncomeAmount(day)
-
-  if (calendarHighlightMode.value === 'expense') {
-    if (!expense) {
-      return 0
-    }
-    return Math.max(12, Math.round((expense / maxDailyExpense.value) * 100))
-  }
-
-  if (calendarHighlightMode.value === 'income') {
-    if (!income) {
-      return 0
-    }
-    return Math.max(12, Math.round((income / maxDailyIncome.value) * 100))
-  }
-
-  const difference = Math.abs(getNetDifference(day))
-  if (!difference) {
-    return 0
-  }
-
-  return Math.max(12, Math.round((difference / maxDailyNetDifference.value) * 100))
-}
-
-function createDefaultAggregateConfigs() {
-  const defaultPaymentMethodId = props.paymentMethods[0] ? String(props.paymentMethods[0].id) : ''
-  const baseConfig = {
-    period: 'MONTH',
-    paymentMethodId: '',
-    amountType: 'EXPENSE',
-    monthlyExpenseTarget: 0,
-    singleExpenseLimit: 0,
-    showIncomeCumulative: true,
-    showExpenseCumulative: true,
-    comparePreviousPeriod: false,
-    chartMaxAmount: 0,
-    textSize: 'MEDIUM',
-    textColor: 'DEFAULT',
-    title: '',
-    hidden: false,
-    displaySize: 'MEDIUM',
-    layoutY: 1,
-    layoutW: 1,
-    layoutH: 1,
-  }
-  return [
-    { ...baseConfig, id: 'aggregate-1', kind: 'PAYMENT_METHOD', paymentMethodId: defaultPaymentMethodId, amountType: 'EXPENSE', layoutX: 1, layoutOrder: 1, cardColumns: 2, cardRows: 1 },
-    { ...baseConfig, id: 'aggregate-2', kind: 'MONTHLY_GOAL', amountType: 'EXPENSE', layoutX: 2, layoutOrder: 2, cardColumns: 2, cardRows: 1 },
-    { ...baseConfig, id: 'aggregate-3', kind: 'TOTAL', amountType: 'EXPENSE', layoutX: 3, layoutOrder: 3, cardColumns: 2, cardRows: 1 },
-    { ...baseConfig, id: 'aggregate-4', kind: 'MONTHLY_CUMULATIVE_CHART', layoutW: 2, amountType: 'NET', layoutX: 4, layoutOrder: 4, cardColumns: 3, cardRows: 1 },
-    { ...baseConfig, id: 'aggregate-5', kind: 'NONE', layoutX: 6, layoutOrder: 5 },
-    { ...baseConfig, id: 'aggregate-6', kind: 'NONE', layoutX: 7, layoutOrder: 6 },
-  ]
-}
-function normalizeAggregateTargetAmount(value) {
-  const numericValue = Number(value)
-  return Number.isFinite(numericValue) && numericValue > 0 ? Math.round(numericValue) : 0
-}
-
-function normalizeAggregateChartMaxAmount(value, fallback = 0) {
-  const numericValue = Number(value)
-  if (!Number.isFinite(numericValue) || numericValue <= 0) return fallback
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.round(numericValue))
-}
-
-function normalizeAggregateFlag(value, fallback = false) {
-  if (value === true || value === 'true') return true
-  if (value === false || value === 'false') return false
-  return Boolean(fallback)
-}
-
-function normalizeAggregateTextSize(value, fallback = 'MEDIUM') {
-  return aggregateWidgetTextSizeOptions.some((item) => item.value === value) ? value : fallback
-}
-
-function normalizeAggregateTextColor(value, fallback = 'DEFAULT') {
-  return aggregateWidgetTextColorOptions.some((item) => item.value === value) ? value : fallback
-}
-
-function normalizeAggregateGridSpan(value, fallback = aggregateDefaultWidgetWidth, max = aggregateGridColumnCount) {
-  const numericValue = Number(value)
-  if (!Number.isFinite(numericValue)) return fallback
-  return Math.min(max, Math.max(1, Math.round(numericValue)))
-}
-
-
-function normalizeAggregateGridPosition(value, fallback = 1, max = 4) {
-  const numericValue = Number(value)
-  if (!Number.isFinite(numericValue)) return fallback
-  return Math.min(max, Math.max(1, Math.round(numericValue)))
-}
-
-function getAggregateMaxColumnForWidth(width) {
-  return Math.max(1, aggregateGridColumnCount + 1 - normalizeAggregateGridSpan(width, aggregateDefaultWidgetWidth, aggregateGridColumnCount))
-}
-
-function getAggregateMaxRowForHeight(height) {
-  return Math.max(1, aggregateGridRowCount + 1 - normalizeAggregateGridSpan(height, aggregateDefaultWidgetHeight, aggregateGridRowCount))
-}
-
-function normalizeAggregateLayoutOrder(value, fallback = 1) {
-  const numericValue = Number(value)
-  if (!Number.isFinite(numericValue)) return fallback
-  return Math.min(99, Math.max(1, Math.round(numericValue)))
-}
-
-function orderAggregateConfigs(configs) {
-  return configs
-    .map((config, index) => ({ config, index }))
-    .sort((left, right) => {
-      const leftOrder = normalizeAggregateLayoutOrder(left.config.layoutOrder, left.index + 1)
-      const rightOrder = normalizeAggregateLayoutOrder(right.config.layoutOrder, right.index + 1)
-      return leftOrder - rightOrder || left.index - right.index
-    })
-    .map(({ config }, index) => ({ ...config, layoutOrder: index + 1 }))
-}
-
-function getAggregateWidgetSizeOptions(kind) {
-  if (kind === 'MONTHLY_CUMULATIVE_CHART') {
-    return aggregateWidgetSizeOptions.filter((option) => option.width >= 2 && option.width <= 4)
-  }
-  return aggregateWidgetSizeOptions.filter((option) => option.width === 1)
-}
-
-function getAggregateWidgetSizeValue(config) {
-  if (config?.kind !== 'MONTHLY_CUMULATIVE_CHART') {
-    return '1x1'
-  }
-  const width = Math.min(4, Math.max(2, normalizeAggregateGridSpan(config?.layoutW, 2, 4)))
-  return `${width}x1`
-}
-function parseAggregateWidgetSize(value, fallbackConfig = {}) {
-  if (fallbackConfig.kind !== 'MONTHLY_CUMULATIVE_CHART') {
-    return { width: 1, height: 1 }
-  }
-  const selected = aggregateWidgetSizeOptions.find((option) => option.value === value)
-  const rawWidth = selected ? selected.width : Number(String(value || '').split('x')[0])
-  return {
-    width: Math.min(4, Math.max(2, normalizeAggregateGridSpan(rawWidth, fallbackConfig.layoutW || 2, 4))),
-    height: 1,
-  }
-}
 function getAggregateCardGridStyle(card) {
-  const config = card?.config ?? {}
   const cell = aggregateGridCells.value.get(card.index)
-  const order = normalizeAggregateLayoutOrder(config.layoutOrder, (card?.index ?? 0) + 1)
   return {
     ...widgetGridStyle({ cardRows: cell.h, cardColumns: cell.w }, aggregateCellHeight.value),
     '--aggregate-card-grid-column': `${cell.x + 1} / span ${cell.w}`,
     '--aggregate-card-grid-row': `${cell.y + 1} / span ${cell.h}`,
     '--aggregate-card-col-span': String(cell.w),
     '--aggregate-card-row-span': String(cell.h),
-    gridColumn: `${cell.x + 1} / span ${cell.w}`,
-    gridRow: `${cell.y + 1} / span ${cell.h}`,
-    order,
-  }
-}
-function getAggregateDropCellStyle(cell) {
-  return {
-    gridColumn: `${cell.column} / span 1`,
-    gridRow: '1 / span 1',
-  }
-}
-function isAggregatePeriodEditable(kind) {
-  return kind !== 'NONE' && kind !== 'MONTHLY_GOAL'
-}
-
-function isAggregateAmountTypeEditable(kind) {
-  return kind !== 'NONE' && kind !== 'MONTHLY_CUMULATIVE_CHART' && kind !== 'MONTHLY_GOAL'
-}
-
-function isAggregateGridSpaceFree(occupied, column, row, width, height) {
-  for (let y = row; y < row + height; y += 1) {
-    for (let x = column; x < column + width; x += 1) {
-      if (occupied.has(`${x}:${y}`)) return false
-    }
-  }
-  return true
-}
-
-function reserveAggregateGridSpace(occupied, column, row, width, height) {
-  for (let y = row; y < row + height; y += 1) {
-    for (let x = column; x < column + width; x += 1) {
-      occupied.add(`${x}:${y}`)
-    }
+    order: card.config.layoutOrder,
   }
 }
 
-function findAggregateGridSlot(occupied, preferredColumn, preferredRow, width, height) {
-  const maxColumn = getAggregateMaxColumnForWidth(width)
-  const maxRow = getAggregateMaxRowForHeight(height)
-  if (isAggregateGridSpaceFree(occupied, preferredColumn, preferredRow, width, height)) {
-    return { column: preferredColumn, row: preferredRow }
-  }
-
-  for (let row = 1; row <= maxRow; row += 1) {
-    for (let column = 1; column <= maxColumn; column += 1) {
-      if (isAggregateGridSpaceFree(occupied, column, row, width, height)) {
-        return { column, row }
-      }
-    }
-  }
-
-  return { column: preferredColumn, row: preferredRow }
-}
-
-function packAggregateGridConfigs(configs) {
-  const occupied = new Set()
-
-  const findAvailableSlot = (preferredColumn, preferredRow, width, height) => {
-    const maxColumn = getAggregateMaxColumnForWidth(width)
-    const maxRow = getAggregateMaxRowForHeight(height)
-    const candidates = [
-      {
-        column: normalizeAggregateGridPosition(preferredColumn, 1, maxColumn),
-        row: normalizeAggregateGridPosition(preferredRow, 1, maxRow),
-      },
-    ]
-
-    for (let row = 1; row <= maxRow; row += 1) {
-      for (let column = 1; column <= maxColumn; column += 1) {
-        candidates.push({ column, row })
-      }
-    }
-
-    const seen = new Set()
-    for (const candidate of candidates) {
-      const key = String(candidate.column) + ':' + String(candidate.row)
-      if (seen.has(key)) continue
-      seen.add(key)
-      if (isAggregateGridSpaceFree(occupied, candidate.column, candidate.row, width, height)) {
-        return candidate
-      }
-    }
-    return null
-  }
-
-  return configs.map((config, index) => {
-    let width = normalizeAggregateGridSpan(config.layoutW, aggregateDefaultWidgetWidth, aggregateGridColumnCount)
-    let height = normalizeAggregateGridSpan(config.layoutH, aggregateDefaultWidgetHeight, aggregateGridRowCount)
-    let preferredColumn = normalizeAggregateGridPosition(config.layoutX, Math.min(index + 1, getAggregateMaxColumnForWidth(width)), getAggregateMaxColumnForWidth(width))
-    let preferredRow = normalizeAggregateGridPosition(config.layoutY, 1, getAggregateMaxRowForHeight(height))
-    let slot = findAvailableSlot(preferredColumn, preferredRow, width, height)
-
-    if (!slot) {
-      const sizeFallbacks = []
-      for (let nextHeight = height; nextHeight >= 1; nextHeight -= 1) {
-        for (let nextWidth = width; nextWidth >= 1; nextWidth -= 1) {
-          sizeFallbacks.push({ width: nextWidth, height: nextHeight })
-        }
-      }
-      for (const fallbackSize of sizeFallbacks) {
-        if (fallbackSize.width === width && fallbackSize.height === height) continue
-        preferredColumn = normalizeAggregateGridPosition(config.layoutX, 1, getAggregateMaxColumnForWidth(fallbackSize.width))
-        preferredRow = normalizeAggregateGridPosition(config.layoutY, 1, getAggregateMaxRowForHeight(fallbackSize.height))
-        slot = findAvailableSlot(preferredColumn, preferredRow, fallbackSize.width, fallbackSize.height)
-        if (slot) {
-          width = fallbackSize.width
-          height = fallbackSize.height
-          break
-        }
-      }
-    }
-
-    if (!slot) {
-      width = 1
-      height = 1
-      slot = findAvailableSlot(1, 1, width, height) || { column: 1, row: 1 }
-    }
-
-    reserveAggregateGridSpace(occupied, slot.column, slot.row, width, height)
-    return {
-      ...config,
-      layoutX: slot.column,
-      layoutY: slot.row,
-      layoutW: width,
-      layoutH: height,
-      layoutOrder: normalizeAggregateLayoutOrder(config.layoutOrder, index + 1),
-    }
-  })
-}
-function normalizeAggregateConfigs(configs) {
-  const fallback = createDefaultAggregateConfigs()
-  const validPaymentIds = new Set(props.paymentMethods.map((item) => String(item.id)))
-  const firstPaymentMethodId = props.paymentMethods[0] ? String(props.paymentMethods[0].id) : ''
-
-  const normalizedConfigs = fallback.map((baseConfig, index) => {
-    const current = configs?.[index] ?? {}
-    const kind = aggregateWidgetKinds.some((item) => item.value === current.kind) ? current.kind : baseConfig.kind
-    let period = aggregateWidgetPeriods.some((item) => item.value === current.period) ? current.period : baseConfig.period
-    let amountType = aggregateWidgetAmountTypes.some((item) => item.value === current.amountType) ? current.amountType : baseConfig.amountType
-    let paymentMethodId = kind === 'PAYMENT_METHOD'
-      ? (validPaymentIds.has(String(current.paymentMethodId ?? '')) ? String(current.paymentMethodId) : (baseConfig.paymentMethodId || firstPaymentMethodId))
-      : ''
-    const monthlyExpenseTarget = kind === 'MONTHLY_GOAL'
-      ? normalizeAggregateTargetAmount(current.monthlyExpenseTarget ?? baseConfig.monthlyExpenseTarget)
-      : 0
-    const singleExpenseLimit = kind === 'MONTHLY_GOAL'
-      ? normalizeAggregateTargetAmount(current.singleExpenseLimit ?? baseConfig.singleExpenseLimit)
-      : 0
-    let showIncomeCumulative = normalizeAggregateFlag(current.showIncomeCumulative, baseConfig.showIncomeCumulative)
-    let showExpenseCumulative = normalizeAggregateFlag(current.showExpenseCumulative, baseConfig.showExpenseCumulative)
-    let comparePreviousPeriod = normalizeAggregateFlag(current.comparePreviousPeriod, baseConfig.comparePreviousPeriod)
-    const chartMaxAmount = kind === 'MONTHLY_CUMULATIVE_CHART'
-      ? normalizeAggregateChartMaxAmount(current.chartMaxAmount ?? baseConfig.chartMaxAmount)
-      : 0
-    const textSize = normalizeAggregateTextSize(current.textSize, baseConfig.textSize)
-    const textColor = normalizeAggregateTextColor(current.textColor, baseConfig.textColor)
-    let layoutW = normalizeAggregateGridSpan(current.layoutW ?? baseConfig.layoutW, baseConfig.layoutW, aggregateGridColumnCount)
-    let layoutH = normalizeAggregateGridSpan(current.layoutH ?? baseConfig.layoutH, baseConfig.layoutH, aggregateGridRowCount)
-    let layoutX = normalizeAggregateGridPosition(current.layoutX ?? baseConfig.layoutX, baseConfig.layoutX, getAggregateMaxColumnForWidth(layoutW))
-    let layoutY = normalizeAggregateGridPosition(current.layoutY ?? baseConfig.layoutY, baseConfig.layoutY, getAggregateMaxRowForHeight(layoutH))
-    let layoutOrder = normalizeAggregateLayoutOrder(current.layoutOrder ?? baseConfig.layoutOrder, baseConfig.layoutOrder ?? index + 1)
-
-    if (kind === 'MONTHLY_CUMULATIVE_CHART') {
-      amountType = 'NET'
-      paymentMethodId = ''
-      if (!showIncomeCumulative && !showExpenseCumulative) {
-        showExpenseCumulative = true
-      }
-      layoutW = Math.min(4, Math.max(2, normalizeAggregateGridSpan(layoutW, 2, 4)))
-      layoutH = aggregateDefaultWidgetHeight
-    } else {
-      layoutW = aggregateDefaultWidgetWidth
-      layoutH = aggregateDefaultWidgetHeight
-      showIncomeCumulative = true
-      showExpenseCumulative = true
-      comparePreviousPeriod = false
-    }
-
-    if (kind === 'MONTHLY_GOAL') {
-      period = 'MONTH'
-      amountType = 'EXPENSE'
-      paymentMethodId = ''
-    }
-
-    if (kind === 'NONE') {
-      period = 'MONTH'
-      amountType = 'EXPENSE'
-      paymentMethodId = ''
-    }
-
-    layoutW = normalizeAggregateGridSpan(layoutW, baseConfig.layoutW, aggregateGridColumnCount)
-    layoutH = normalizeAggregateGridSpan(layoutH, baseConfig.layoutH, aggregateGridRowCount)
-    layoutX = normalizeAggregateGridPosition(layoutX, baseConfig.layoutX, getAggregateMaxColumnForWidth(layoutW))
-    layoutY = normalizeAggregateGridPosition(layoutY, baseConfig.layoutY, getAggregateMaxRowForHeight(layoutH))
-    layoutOrder = normalizeAggregateLayoutOrder(layoutOrder, baseConfig.layoutOrder ?? index + 1)
-
-    const title = String(current.title || '').slice(0, 80)
-    const hidden = current.hidden === true
-    const displaySize = ['SMALL', 'MEDIUM', 'LARGE'].includes(current.displaySize) ? current.displaySize : 'MEDIUM'
-    return { id: current.id || baseConfig.id, kind, period, paymentMethodId, amountType, monthlyExpenseTarget, singleExpenseLimit, showIncomeCumulative, showExpenseCumulative, comparePreviousPeriod, chartMaxAmount, textSize, textColor, layoutX, layoutY, layoutW, layoutH, layoutOrder, title, hidden, displaySize, ...widgetFrame(current), ...widgetGridSize({ ...(configs?.[index] ? current : baseConfig), kind }) }
-  })
-
-  return packAggregateGridConfigs(orderAggregateConfigs(normalizedConfigs))
-}
 function updateAggregateWidget(index, field, value) {
-  aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(
-    aggregateWidgetDraftConfigs.value.map((config, configIndex) => {
-      if (configIndex !== index) return config
-      const nextConfig = { ...config, [field]: value }
-      if (field === 'displaySize') nextConfig.cardWidth = 0
-
-      if (field === 'kind') {
-        const nextKind = String(value || 'NONE')
-        nextConfig.kind = nextKind
-        nextConfig.layoutH = aggregateDefaultWidgetHeight
-
-        if (nextKind === 'MONTHLY_CUMULATIVE_CHART') {
-          nextConfig.layoutW = Math.min(4, Math.max(2, normalizeAggregateGridSpan(nextConfig.layoutW, 2, 4)))
-          nextConfig.layoutX = normalizeAggregateGridPosition(nextConfig.layoutX, 1, getAggregateMaxColumnForWidth(nextConfig.layoutW))
-          nextConfig.amountType = 'NET'
-          nextConfig.paymentMethodId = ''
-          nextConfig.showIncomeCumulative = true
-          nextConfig.showExpenseCumulative = true
-          nextConfig.comparePreviousPeriod = false
-          return nextConfig
-        }
-
-        nextConfig.layoutW = aggregateDefaultWidgetWidth
-        nextConfig.layoutX = normalizeAggregateGridPosition(nextConfig.layoutX, 1, getAggregateMaxColumnForWidth(nextConfig.layoutW))
-
-        if (nextKind === 'PAYMENT_METHOD') {
-          nextConfig.paymentMethodId = nextConfig.paymentMethodId || (props.paymentMethods[0] ? String(props.paymentMethods[0].id) : '')
-          return nextConfig
-        }
-
-        nextConfig.paymentMethodId = ''
-
-        if (nextKind === 'MONTHLY_GOAL') {
-          nextConfig.period = 'MONTH'
-          nextConfig.amountType = 'EXPENSE'
-          return nextConfig
-        }
-
-        if (nextKind === 'NONE') {
-          nextConfig.period = 'MONTH'
-          nextConfig.amountType = 'EXPENSE'
-          nextConfig.monthlyExpenseTarget = 0
-          nextConfig.singleExpenseLimit = 0
-          nextConfig.showIncomeCumulative = true
-          nextConfig.showExpenseCumulative = true
-          nextConfig.comparePreviousPeriod = false
-        }
-      }
-
-      return nextConfig
-    }),
-  )
-}
-
-function updateAggregateWidgetSize(index, value) {
-  const currentConfig = aggregateWidgetDraftConfigs.value[index] ?? {}
-  const size = parseAggregateWidgetSize(value, currentConfig)
-  updateAggregateWidgetLayout(index, {
-    layoutW: size.width,
-    cardWidth: 0,
-    layoutH: size.height,
-    layoutX: Math.min(normalizeAggregateGridPosition(currentConfig.layoutX, 1, getAggregateMaxColumnForWidth(size.width)), getAggregateMaxColumnForWidth(size.width)),
-    layoutY: Math.min(normalizeAggregateGridPosition(currentConfig.layoutY, 1, getAggregateMaxRowForHeight(size.height)), getAggregateMaxRowForHeight(size.height)),
-  })
+  const draft = aggregateWidgetDraftConfigs.value
+  if (!draft[index]) return
+  const patch = field === 'kind'
+    ? aggregateWidgetKindChange(draft[index], String(value || 'NONE'))
+    : { [field]: value }
+  aggregateWidgetDraftConfigs.value = patchAggregateWidgetSettings(draft, index, patch, props.paymentMethods)
 }
 
 function updateAggregateWidgetLayout(index, patch) {
   if (personalizationSaving.value || personalizationLoading.value) return
+  const draft = aggregateWidgetDraftConfigs.value
+  if (!draft[index]) return
   if (!isMobileLayoutMode.value) {
     const cells = baseAggregateGridCells.value, before = cells.get(index)
     if (before) {
       const neighbours = [...cells].filter(([slot]) => slot !== index).map(([, cell]) => cell)
-      const fitted = fitWidgetResize(aggregateWidgetDraftConfigs.value[index], patch, before, neighbours)
+      const fitted = fitWidgetResize(draft[index], patch, before, neighbours)
       patch = fitted.patch
       if (fitted.cell.w !== before.w || fitted.cell.h !== before.h) rememberDesktopWidgetSlots([...cells.keys()], [...cells.values()])
     }
   }
-  if (!Object.keys(patch).length) return
-  aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(
-    aggregateWidgetDraftConfigs.value.map((config, configIndex) => (
-      configIndex === index ? { ...config, ...patch } : config
-    )),
-  )
+  if (Object.keys(patch).length) aggregateWidgetDraftConfigs.value = patchAggregateWidgetSettings(draft, index, patch, props.paymentMethods)
 }
 
 function syncAggregateWidgetDraft() {
-  aggregateWidgetDraftConfigs.value = normalizeAggregateConfigs(props.aggregateWidgetConfigs)
+  aggregateWidgetDraftConfigs.value = normalizeAggregateWidgetSettings(props.aggregateWidgetConfigs, props.paymentMethods)
 }
-
-function serializeAggregateWidgetConfigs(configs) {
-  return normalizeAggregateConfigs(configs).slice(0, aggregateWidgetMaxCount).map(({ kind, period, paymentMethodId, amountType, monthlyExpenseTarget, singleExpenseLimit, showIncomeCumulative, showExpenseCumulative, comparePreviousPeriod, chartMaxAmount, textSize, textColor, layoutX, layoutY, layoutW, title, hidden, displaySize, cardWidth, cardHeight, showPeriod, showDetails, cardColumns, cardRows }, configIndex) => {
-    const normalizedWidth = kind === 'MONTHLY_CUMULATIVE_CHART'
-      ? Math.min(4, Math.max(2, normalizeAggregateGridSpan(layoutW, 2, 4)))
-      : aggregateDefaultWidgetWidth
-    const normalizedHeight = aggregateDefaultWidgetHeight
-    const normalizedPeriod = isAggregatePeriodEditable(kind) ? period : 'MONTH'
-    const normalizedAmountType = isAggregateAmountTypeEditable(kind)
-      ? amountType
-      : (kind === 'MONTHLY_CUMULATIVE_CHART' ? 'NET' : 'EXPENSE')
-    return {
-      kind,
-      title, hidden, displaySize,
-      cardWidth, cardHeight, showPeriod, showDetails, cardColumns, cardRows,
-      period: normalizedPeriod,
-      paymentMethodId: kind === 'PAYMENT_METHOD' && paymentMethodId ? Number(paymentMethodId) : null,
-      amountType: normalizedAmountType,
-      monthlyExpenseTarget: kind === 'MONTHLY_GOAL' ? normalizeAggregateTargetAmount(monthlyExpenseTarget) : 0,
-      singleExpenseLimit: kind === 'MONTHLY_GOAL' ? normalizeAggregateTargetAmount(singleExpenseLimit) : 0,
-      showIncomeCumulative: kind === 'MONTHLY_CUMULATIVE_CHART' ? Boolean(showIncomeCumulative) : true,
-      showExpenseCumulative: kind === 'MONTHLY_CUMULATIVE_CHART' ? Boolean(showExpenseCumulative) : true,
-      comparePreviousPeriod: kind === 'MONTHLY_CUMULATIVE_CHART' ? Boolean(comparePreviousPeriod) : false,
-      chartMaxAmount: kind === 'MONTHLY_CUMULATIVE_CHART' ? normalizeAggregateChartMaxAmount(chartMaxAmount) : 0,
-      textSize: normalizeAggregateTextSize(textSize),
-      textColor: normalizeAggregateTextColor(textColor),
-      layoutX: normalizeAggregateGridPosition(layoutX, 1, getAggregateMaxColumnForWidth(normalizedWidth)),
-      layoutY: normalizeAggregateGridPosition(layoutY, 1, getAggregateMaxRowForHeight(normalizedHeight)),
-      layoutW: normalizedWidth,
-      layoutH: normalizedHeight,
-      layoutOrder: configIndex + 1,
-    }
-  })
-}
-
-
 
 async function restoreAggregatePanel() {
   if (isAggregatePanelEnabled.value) {
@@ -3737,7 +2997,7 @@ function sampleAggregateChartPointItems(items, maxPoints = 12) {
 }
 
 function getAggregateChartPreviewLabelCount(card) {
-  const width = normalizeAggregateGridSpan(card?.config?.layoutW, 2, 4)
+  const width = legacyWidgetPreviewWidth(card?.config)
   if (width <= 2) return 2
   if (width === 3) return 3
   return 4
@@ -3888,12 +3148,12 @@ function formatAggregateChartCompactAmount(value) {
 }
 
 function formatAggregateChartHeadline(value, card) {
-  const width = normalizeAggregateGridSpan(card?.config?.layoutW, 2, 4)
+  const width = legacyWidgetPreviewWidth(card?.config)
   return width <= 2 ? `₩${formatAggregateChartCompactAmount(value)}` : props.formatCurrency(value)
 }
 
 function formatAggregateChartPreviewNumber(value, card) {
-  const width = normalizeAggregateGridSpan(card?.config?.layoutW, 2, 4)
+  const width = legacyWidgetPreviewWidth(card?.config)
   return width <= 3 ? formatAggregateChartCompactAmount(value) : formatCompactNumber(value)
 }
 
@@ -4057,36 +3317,6 @@ function stripImportedMemo(value) {
     .join('\n')
 }
 
-function getExpenseRatio(day) {
-  const amount = Number(day.summary?.expense ?? 0)
-  if (!amount) {
-    return 0
-  }
-
-  return Math.max(12, Math.round((amount / maxDailyExpense.value) * 100))
-}
-
-function formatCompactCurrency(value) {
-  const amount = Number(value ?? 0)
-  if (!Number.isFinite(amount) || amount === 0) {
-    return '0'
-  }
-
-  const sign = amount < 0 ? '-' : ''
-  const absoluteAmount = Math.abs(amount)
-  if (absoluteAmount >= 1000000000) {
-    return `${sign}${(absoluteAmount / 1000000000).toFixed(absoluteAmount >= 10000000000 ? 0 : 1).replace(/\.0$/, '')}B`
-  }
-  if (absoluteAmount >= 1000000) {
-    return `${sign}${(absoluteAmount / 1000000).toFixed(absoluteAmount >= 10000000 ? 0 : 1).replace(/\.0$/, '')}M`
-  }
-  if (absoluteAmount >= 1000) {
-    return `${sign}${(absoluteAmount / 1000).toFixed(absoluteAmount >= 10000 ? 0 : 1).replace(/\.0$/, '')}k`
-  }
-
-  return `${sign}${absoluteAmount.toLocaleString('ko-KR')}`
-}
-
 function updateAnchorMonth(year, month) {
   const safeMonth = `${Math.min(12, Math.max(1, Number(month) || 1))}`.padStart(2, '0')
   emit('change-anchor-month', `${Number(year)}-${safeMonth}-01`)
@@ -4098,10 +3328,6 @@ function handleChangeYear(event) {
 
 function handleChangeMonth(event) {
   updateAnchorMonth(calendarYear.value, event.target.value)
-}
-
-function shiftAnchorYear(offset) {
-  updateAnchorMonth(calendarYear.value + Number(offset || 0), calendarMonth.value)
 }
 
 function shiftAnchorMonth(offset) {
@@ -4220,54 +3446,10 @@ function shiftSheetDate(offset) {
   selectCalendarDay({ date: nextDate })
 }
 
-function handleSelectDay(day) {
-  selectCalendarDay(day)
-}
-
 async function handleSelectDayAndScroll(day) {
   selectCalendarDay(day)
   await nextTick()
   await openTransactionSheet()
-}
-
-function clearCalendarDayLongPress() {
-  if (!calendarDayLongPressTimer || typeof window === 'undefined') {
-    calendarDayLongPressTimer = 0
-    return
-  }
-
-  window.clearTimeout(calendarDayLongPressTimer)
-  calendarDayLongPressTimer = 0
-}
-
-function suppressNextCalendarDayClick() {
-  calendarDayClickSuppressUntil = Date.now() + CALENDAR_DAY_CLICK_SUPPRESS_MS
-}
-
-function handleCalendarDayPressStart(day, event) {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  if (event?.button != null && event.button !== 0) {
-    return
-  }
-
-  clearCalendarDayLongPress()
-  calendarDayLongPressTimer = window.setTimeout(() => {
-    calendarDayLongPressTimer = 0
-    suppressNextCalendarDayClick()
-    handleSelectDayAndScroll(day)
-  }, CALENDAR_DAY_LONG_PRESS_MS)
-}
-
-function handleCalendarDayClick(day) {
-  if (Date.now() < calendarDayClickSuppressUntil) {
-    calendarDayClickSuppressUntil = 0
-    return
-  }
-
-  handleSelectDay(day)
 }
 
 function formatPaymentMethodForSheet(entry) {
@@ -4308,13 +3490,6 @@ function handleForeignAmountInput(value) {
   props.entryForm.foreignAmount = parts.length <= 1
     ? parts[0]
     : `${parts[0]}.${parts.slice(1).join('').slice(0, 4)}`
-}
-
-function getMonthTag(day) {
-  if (day.showMonthTag) {
-    return `${day.monthNumber}월`
-  }
-  return ''
 }
 
 async function scrollToEntryEditor() {
@@ -4393,7 +3568,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="workspace-stack household-calendar-workspace" :style="{ '--calendar-nav-height': `${calendarNavHeight}px` }" @keydown.capture="handleWorkspaceKeydown">
+  <div class="workspace-stack household-calendar-workspace" :style="{ '--calendar-nav-height': `${calendarNavHeight}px` }" @keydown="handleWorkspaceKeydown">
     <HouseholdPersonalizationDialog
       :open="personalizationOpen" :section="personalizationSection" :busy="personalizationSaving"
       :loading="personalizationLoading" :dirty="personalizationDirty" :error="personalizationError"
@@ -4475,6 +3650,7 @@ defineExpose({
         </div>
         <div class="calendar-dashboard-item calendar-query-item household-calendar-layout-item--calendar-query" :style="calendarQueryItemStyle"
           :data-calendar-panel-id="CALENDAR_QUERY_ITEM_ID"
+          :data-mobile-manual-height="isMobileLayoutMode && (Number.isInteger(calendarQueryPanel.mobileHeight) || (directGesture?.type === 'mobile-palette-resize' && directGesture.panelId === CALENDAR_QUERY_ITEM_ID))"
           :data-palette-drop-target="directGesture?.type === 'palette-move' && directGesture.targetId === CALENDAR_QUERY_ITEM_ID"
           :data-desktop-palette-moving="directGesture?.type === 'desktop-palette-move' && directGesture.panelId === CALENDAR_QUERY_ITEM_ID"
           :data-palette-x="calendarQueryPanel.x" :data-palette-y="calendarQueryPanel.y" :data-palette-w="calendarQueryPanel.w" :data-palette-h="calendarQueryPanel.h" tabindex="-1">
@@ -4483,20 +3659,20 @@ defineExpose({
           <div class="calendar-query-item__content calendar-dashboard-content">
             <div class="calendar-dashboard-panel" @pointerdown="handlePaletteHeaderPointer($event, calendarQueryPanel)">
               <span v-if="isLayoutEditMode" class="calendar-palette-move-handle" role="button" tabindex="0" :data-palette-move="CALENDAR_QUERY_ITEM_ID" aria-label="날짜·조회 팔레트 이동" title="잡아 끌거나 방향키로 이동" @pointerdown="moveCalendarPalette($event, calendarQueryPanel)">⠿</span>
-            <section class="panel calendar-query-toolbar" aria-label="달력 조회">
+            <section class="panel calendar-query-toolbar ledger-calendar-toolbar" aria-label="달력 조회">
               <div ref="calendarQueryControlsRef" class="calendar-query-toolbar__controls" data-no-drag="true">
                 <div class="calendar-query-toolbar__date">
-                  <button type="button" class="button button--secondary" aria-label="이전 월" @click="shiftAnchorMonth(-1)">‹</button>
+                  <button type="button" class="button button--secondary ledger-calendar-toolbar__prev" aria-label="이전 월" @click="shiftAnchorMonth(-1)"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m10 4-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
                   <label><span class="sr-only">연도</span><select :value="calendarYear" aria-label="연도" @change="handleChangeYear"><option v-for="year in yearOptions" :key="year" :value="year">{{ year }}년</option></select></label>
                   <label><span class="sr-only">월</span><select :value="calendarMonth" aria-label="월" @change="handleChangeMonth"><option v-for="month in 12" :key="month" :value="month">{{ month }}월</option></select></label>
-                  <button type="button" class="button button--secondary" aria-label="다음 월" @click="shiftAnchorMonth(1)">›</button>
-                  <button type="button" class="button button--ghost" @click="emit('change-anchor-month', todayIso); selectedDate = todayIso">오늘</button>
+                  <button type="button" class="button button--secondary ledger-calendar-toolbar__next" aria-label="다음 월" @click="shiftAnchorMonth(1)"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+                  <button type="button" class="button button--ghost ledger-calendar-toolbar__today" @click="emit('change-anchor-month', todayIso); selectedDate = todayIso">오늘</button>
                 </div>
                 <div class="calendar-query-toolbar__filters">
                   <label><span class="sr-only">달력 보기</span><select v-model="calendarWeekMode" aria-label="달력 보기"><option v-for="mode in calendarWeekModes" :key="mode.key" :value="mode.key">{{ mode.label }}</option></select></label>
                   <label v-if="calendarWeekMode === 'previous'"><span class="sr-only">이전 주 범위</span><select v-model.number="calendarPreviousWeekOffset" aria-label="이전 주 범위"><option :value="1">1주 전</option><option :value="2">2주 전</option></select></label>
                   <label><span class="sr-only">표시 기준</span><select v-model="calendarHighlightMode" aria-label="표시 기준"><option v-for="mode in calendarHighlightModes" :key="mode.key" :value="mode.key">{{ mode.label }}</option></select></label>
-                  <button type="button" class="button button--secondary" @click="openTransactionSheet">거래 시트 열기</button>
+                  <button type="button" class="button button--secondary ledger-calendar-toolbar__sheet" @click="openTransactionSheet"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>거래 시트 열기</button>
                 </div>
               </div>
             </section>
@@ -4902,7 +4078,7 @@ defineExpose({
           v-else-if="aggregateCards.length"
           :ref="setAggregateGridElement"
           class="household-aggregate-grid"
-          :style="{ '--calendar-widget-cell-height': `${aggregateCellHeight}px` }"
+          :style="aggregateGridStyle"
         >
           <div v-if="isLayoutEditMode" class="calendar-widget-grid-guide" aria-hidden="true"><span v-for="cell in aggregateGridGuideCellCount" :key="cell"></span></div>
           <article
@@ -4916,13 +4092,13 @@ defineExpose({
               'household-aggregate-card--empty': card.config.kind === 'NONE',
             }"
             :style="getAggregateCardGridStyle(card)"
-            :data-aggregate-size="getAggregateWidgetSizeValue(card.config)"
+            :data-aggregate-size="legacyWidgetSizeLabel(card.config)"
             :data-aggregate-x="card.config.layoutX"
             :data-aggregate-y="card.config.layoutY"
             :data-aggregate-width="card.config.layoutW"
             :data-aggregate-height="card.config.layoutH"
-            :data-aggregate-text-size="normalizeAggregateTextSize(card.config.textSize)"
-            :data-aggregate-text-color="normalizeAggregateTextColor(card.config.textColor)"
+            :data-aggregate-text-size="card.config.textSize"
+            :data-aggregate-text-color="card.config.textColor"
             :data-aggregate-index="card.index"
             :data-aggregate-selected="isAggregateEditMode && ((inlineEditor?.type === 'widget' && inlineEditor.index === card.index) || directGesture?.index === card.index || (personalizationOpen && personalizationSection === 'widgets' && personalizationSelectedIndex === card.index))"
             :data-aggregate-display-size="card.config.displaySize"
@@ -5130,96 +4306,21 @@ defineExpose({
               </template>
 
               <template v-else-if="panel.id === 'calendar'">
-                <section
-      :class="[
-        'panel household-calendar-panel household-calendar-layout household-calendar-panel--content-only',
-        { 'household-calendar-layout--amount-only': isAmountOnlyCalendar },
-        { 'household-calendar-layout--fit': isFitCalendar },
-        { 'household-calendar-layout--week-view': calendarWeekMode !== 'month' },
-      ]"
-      :style="calendarLayoutStyle"
-    >
-        <div class="calendar-query-toolbar__heading">
-          <h2 :class="{ 'calendar-query-toolbar__title--editing': isLayoutEditMode }">{{ monthLabel }}</h2>
-          <div v-if="isLayoutEditMode" class="household-calendar-panel-dragbar">달력 영역</div>
-        </div>
-      <div ref="calendarShellRef" class="calendar-shell">
-        <div class="calendar-scale-frame">
-          <div class="calendar-scale-content">
-            <div class="calendar">
-              <div class="calendar__weekdays">
-                <span v-for="weekday in weekdayLabels" :key="weekday">{{ weekday }}</span>
-              </div>
-
-              <div class="calendar__weeks">
-                <div v-for="(week, weekIndex) in displayedCalendarWeeks" :key="`week-${weekIndex}`" class="calendar__week">
-              <article
-                v-for="day in week"
-                :key="day.date"
-                :class="[
-                  'calendar__day',
-                  {
-                    'calendar__day--muted': !day.inCurrentMonth,
-                    'calendar__day--active': isExpenseHighlighted(day),
-                    'calendar__day--income': isIncomeHighlighted(day),
-                    'calendar__day--selected': selectedDate === day.date,
-                    'calendar__day--today': day.date === todayIso,
-                  },
-                ]"
-                role="button"
-                tabindex="0"
-                @click="handleCalendarDayClick(day)"
-                @dblclick.prevent="handleSelectDayAndScroll(day)"
-                @pointerdown="handleCalendarDayPressStart(day, $event)"
-                @pointerup="clearCalendarDayLongPress"
-                @pointerleave="clearCalendarDayLongPress"
-                @pointercancel="clearCalendarDayLongPress"
-                @contextmenu.prevent
-                @keydown.enter.prevent="handleSelectDayAndScroll(day)"
-              >
-                <div class="calendar__day-head">
-                  <div class="calendar__day-stamp">
-                    <span v-if="getMonthTag(day)" class="calendar__month-tag">{{ getMonthTag(day) }}</span>
-                    <strong>{{ day.dayNumber }}</strong>
-                  </div>
-                  <span v-if="!isAmountOnlyCalendar">{{ day.summary.entryCount }}건</span>
-                </div>
-                <div class="calendar__expense-block">
-                  <span v-if="!isAmountOnlyCalendar" class="calendar__label">{{ getCalendarSummaryLabel() }}</span>
-                  <strong class="calendar__expense-total">
-                    {{ formatCompactCurrency(getCalendarSummaryAmount(day)) }}
-                  </strong>
-                </div>
-                <div v-if="!isAmountOnlyCalendar" class="calendar__metrics">
-                  <div v-if="shouldShowExpenseMetric()" class="calendar__metric calendar__metric--expense">
-                    <span>지출</span>
-                    <strong class="is-expense">{{ formatCurrency(day.summary.expense) }}</strong>
-                  </div>
-                  <div v-if="shouldShowIncomeMetric()" class="calendar__metric calendar__metric--income">
-                    <span>수입</span>
-                    <strong class="is-income">{{ formatCurrency(day.summary.income) }}</strong>
-                  </div>
-                </div>
-                <div
-                  :class="[
-                    'calendar__bar',
-                    {
-                      'calendar__bar--income': isIncomeHighlighted(day),
-                    },
-                  ]"
-                >
-                  <span :style="{ width: `${getCalendarBarRatio(day)}%` }" />
-                </div>
-              </article>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </section>
-
+                <LedgerMonthCalendar
+                  :weeks="displayedCalendarWeeks"
+                  :weekday-labels="weekdayLabels"
+                  :month-label="monthLabel"
+                  :period-mode="calendarWeekMode"
+                  :amount-mode="calendarHighlightMode"
+                  :density="calendarScalePreset"
+                  :selected-date="selectedDate"
+                  :today="todayIso"
+                  :editing="isLayoutEditMode"
+                  :quick-entry-available="isQuickEntryPanelEnabled && !isEditingEntry"
+                  @select-day="selectCalendarDay"
+                  @open-day="handleSelectDayAndScroll"
+                  @quick-entry="scrollToEntryEditor"
+                />
               </template>
 
               <template v-else-if="panel.id === 'sheet'">

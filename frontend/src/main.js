@@ -7,6 +7,7 @@ import './styles/calendarPersonalization.css'
 import './styles/calendarWysiwyg.css'
 import './styles/loginExperience.css'
 import './styles/quickEntry.css'
+import './styles/ledgerCalendar.css'
 import App from './App.vue'
 
 createApp(App).use(createPinia()).mount('#app')

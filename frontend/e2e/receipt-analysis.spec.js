@@ -793,7 +793,7 @@ test('ordinary content updates do not trigger full-document mobile modal scans',
       return original.call(this, selector)
     }
     try {
-      const nodes = document.querySelectorAll('.calendar__day, .receipt-ocr-modal__nav-button')
+      const nodes = document.querySelectorAll('.ledger-calendar__day, .receipt-ocr-modal__nav-button')
       for (let i = 0; i < 5; i++) {
         for (const node of nodes) node.classList.toggle('ordinary-content-update')
         await frame(); await frame()

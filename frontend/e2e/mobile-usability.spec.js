@@ -218,7 +218,7 @@ for (const [width, height] of sizes) {
       await expect.poll(() => canTouch(nextDay)).toBe(true)
       await nextDay.tap()
       await page.getByRole('button', { name: '전날', exact: true }).tap()
-      await page.locator('.calendar__day--selected').first().press('Enter')
+      await page.locator('.ledger-calendar__day[data-selected="true"]').first().press('Enter')
       const sheet = page.getByRole('dialog', { name: '거래 시트', exact: true })
       await sheet.waitFor()
       for (const name of ['거래 구분', '시간 정렬']) await expect.poll(() => canTouch(sheet.getByLabel(name, { exact: true }))).toBe(true)

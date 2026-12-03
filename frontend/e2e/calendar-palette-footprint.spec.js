@@ -133,3 +133,32 @@ test('a long widget is scrollable inside its configured cells, and resizing it k
   expect(await neighbourFrames()).toEqual(before)
   expect(state.errors).toEqual([])
 })
+
+test('a saved collision at row 200 repairs only the conflicting palette and can be saved again', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium-desktop')
+  const saved = fixedLayout()
+  saved.preferences.transactionSheetViewMode = 'modal'
+  saved.layout = saved.layout.map(panel => ({
+    ...panel, desktopSlotPinned: true,
+    ...(['calendar', 'quick-entry'].includes(panel.id) ? { x: 0, y: 200 } : {}),
+    ...(panel.id === 'aggregate' ? { y: 1 } : {}),
+  }))
+  const state = await mockPersonalization(page, { saved })
+  const slots = { 'calendar-query': [0, 0, 9, 1], aggregate: [0, 1, 9, 2], calendar: [0, 200, 6, 4], 'quick-entry': [0, 3, 3, 4] }
+  await assertFootprints(page, slots)
+  expect(state.writes).toHaveLength(0)
+
+  await page.getByRole('button', { name: '대시보드 편집', exact: true }).click()
+  await palette(page, 'quick-entry').locator('[data-palette-resize]').press('ArrowUp')
+  const expected = { ...slots, 'quick-entry': [0, 3, 3, 3] }
+  await assertFootprints(page, expected)
+  await save(page).click()
+  await expect(page.locator('.calendar-draft-toolbar')).toHaveCount(0)
+  expect(state.writes).toHaveLength(1)
+  expect(state.saved.layout.every(panel => panel.y <= 200)).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: '달력 가계부', exact: true }).click()
+  await expect(palette(page, 'quick-entry')).toHaveAttribute('data-palette-y', '3')
+  await assertFootprints(page, expected)
+  expect(state.errors).toEqual([])
+})

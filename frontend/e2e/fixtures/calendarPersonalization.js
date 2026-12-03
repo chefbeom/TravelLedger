@@ -25,7 +25,7 @@ export function withFirstWidgetResizeRoom(saved = calendarSettings()) {
   return saved
 }
 
-export async function mockPersonalization(page, { saved = calendarSettings(), failSave = false, conflict = false, layoutUpdatedAt = null, sharedStore = null, entryOverrides = {}, entries = null } = {}) {
+export async function mockPersonalization(page, { saved = calendarSettings(), failSave = false, conflict = false, layoutUpdatedAt = null, sharedStore = null, entryOverrides = {}, entries = null, dashboardCalendar = [] } = {}) {
   const state = sharedStore || { saved, writes: [], reads: [], failSave, conflict, errors: [] }
   if (process.env.E2E_CALENDAR_STATIC_BUILD === '1') {
     // Run the same browser suite against the production build without requiring a loopback listener.
@@ -68,7 +68,7 @@ export async function mockPersonalization(page, { saved = calendarSettings(), fa
         ? entries.filter(item => (!url.searchParams.get('from') || item.entryDate >= url.searchParams.get('from')) && (!url.searchParams.get('to') || item.entryDate <= url.searchParams.get('to')))
         : [entry]
     }
-    else if (path === '/api/dashboard') json = { anchorDate: '2026-10-22', quickStats: [], calendar: [], expenseBreakdown: [], paymentBreakdown: [], monthlyComparison: [], recentEntries: [entry] }
+    else if (path === '/api/dashboard') json = { anchorDate: '2026-10-22', quickStats: [], calendar: dashboardCalendar, expenseBreakdown: [], paymentBreakdown: [], monthlyComparison: [], recentEntries: [entry] }
     else if (path === '/api/record-shares/counts') json = { ledger: 0, travel: 0 }
     else if (path.endsWith('/image-analysis/history/summary')) json = { pendingReviewCount: 0, pendingReviewIds: [], processingCount: 0 }
     return route.fulfill({ json })

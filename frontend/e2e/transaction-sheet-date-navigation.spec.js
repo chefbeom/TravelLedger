@@ -174,7 +174,7 @@ test('week view navigation across a month boundary stays on the requested day', 
   await expect(sheet.getByRole('heading', { name: '10월 1일 거래 시트' })).toBeVisible()
   await expect(sheet.getByText('10월 첫날')).toBeVisible()
   await expect(quickDate(page)).toHaveValue('2026-10-01')
-  await expect(page.locator('.calendar__day--selected')).toHaveCount(1)
+  await expect(page.locator('.ledger-calendar__day[data-selected="true"]')).toHaveCount(1)
   await sheet.getByRole('button', { name: '닫기', exact: true }).click()
   await query(page).getByRole('combobox', { name: '월', exact: true }).selectOption('11')
   await query(page).getByRole('combobox', { name: '월', exact: true }).selectOption('10')

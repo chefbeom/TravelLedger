@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { formatCompactNumber } from '../lib/format'
+import { formatCompactNumber, formatLedgerAmount } from '../lib/format'
 import { resolveRange, shiftRange, summarizeEntries } from '../lib/analytics'
 import { useTableSelection } from '../lib/tableSelection'
 import { groupLedgerSheetEntries, rowContainsEntryId } from '../lib/ledgerSheetGroups'
@@ -2578,16 +2578,12 @@ function updateAggregateGridMeasurements() {
     if (!Number.isInteger(index)) continue
     const cardStyle = window.getComputedStyle(card)
     const copy = card.querySelector('.household-aggregate-card__copy')
-    const meta = card.querySelector('.household-aggregate-card__meta')
-    const goal = card.querySelector('.household-aggregate-goal')
     const legend = card.querySelector('.household-aggregate-chart__legend')
-    for (const target of [card, copy, meta, goal, legend]) if (target) observedContent.add(target)
+    for (const target of [card, copy, legend]) if (target) observedContent.add(target)
     const verticalPadding = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
       .reduce((sum, key) => sum + (parseFloat(cardStyle[key]) || 0), 0)
-    const gap = parseFloat(cardStyle.rowGap) || 0
     const naturalHeight = element => element ? Math.max(element.getBoundingClientRect().height, element.scrollHeight) : 0
-    const pieces = [copy, goal, meta].filter(Boolean)
-    let contentHeight = pieces.reduce((sum, element) => sum + naturalHeight(element), 0) + Math.max(0, pieces.length - 1) * gap
+    let contentHeight = naturalHeight(copy)
     if (card.classList.contains('household-aggregate-card--chart')) {
       // The chart is in the other column; its flexible preview must not drive
       // the measurement, but leave enough room for the graph and its legend.
@@ -2708,7 +2704,12 @@ function listDateRange(from, to, maxDays = 370) {
 const aggregateChartDetailCard = ref(null)
 const aggregateChartSelectedPoint = ref(null)
 const aggregateChartHoveredPoint = ref(null)
-const aggregateChartActivePoint = computed(() => aggregateChartSelectedPoint.value || aggregateChartHoveredPoint.value)
+const aggregateChartActivePoint = computed(() => aggregateChartHoveredPoint.value || aggregateChartSelectedPoint.value)
+const aggregateChartDetailPoints = computed(() => visibleAggregateChartPoints(aggregateChartDetailCard.value))
+const aggregateChartMarkers = computed(() => {
+  const card = aggregateChartDetailCard.value
+  return card ? aggregateChartSeries(card).flatMap(points => sampleAggregateChartPointItems(points, 7)) : []
+})
 const aggregateChartMaxAmountDraft = ref('')
 
 const aggregateChartSelectedExpenseEntries = computed(() => {
@@ -2728,16 +2729,14 @@ const aggregateChartSelectedExpenseEntries = computed(() => {
 
 const AGGREGATE_CHART_WIDTH = 448
 const AGGREGATE_CHART_HEIGHT = 200
-const AGGREGATE_CHART_HORIZONTAL_PADDING = 28
-const AGGREGATE_CHART_RIGHT_PADDING = 10
-const AGGREGATE_CHART_TOP_PADDING = 16
-const AGGREGATE_CHART_BOTTOM_PADDING = 30
+const AGGREGATE_CHART_HORIZONTAL_PADDING = 52
+const AGGREGATE_CHART_RIGHT_PADDING = 20
+const AGGREGATE_CHART_TOP_PADDING = 14
+const AGGREGATE_CHART_BOTTOM_PADDING = 24
 const AGGREGATE_CHART_BASELINE_Y = AGGREGATE_CHART_HEIGHT - AGGREGATE_CHART_BOTTOM_PADDING
 const AGGREGATE_CHART_AXIS_END_X = AGGREGATE_CHART_WIDTH - AGGREGATE_CHART_RIGHT_PADDING
-const AGGREGATE_CHART_VALUE_LABEL_MIN_X = AGGREGATE_CHART_HORIZONTAL_PADDING + 14
-const AGGREGATE_CHART_VALUE_LABEL_MAX_X = AGGREGATE_CHART_WIDTH - AGGREGATE_CHART_HORIZONTAL_PADDING
-const AGGREGATE_CHART_TIME_LABEL_X = AGGREGATE_CHART_WIDTH - 34
-const AGGREGATE_CHART_TIME_LABEL_Y = AGGREGATE_CHART_HEIGHT - 6
+const AGGREGATE_CHART_TIME_LABEL_Y = AGGREGATE_CHART_HEIGHT - 8
+const AGGREGATE_CHART_PREVIEW_VIEWBOX = `${AGGREGATE_CHART_HORIZONTAL_PADDING - 6} 0 ${AGGREGATE_CHART_AXIS_END_X - AGGREGATE_CHART_HORIZONTAL_PADDING + 12} ${AGGREGATE_CHART_BASELINE_Y + 9}`
 
 function aggregateChartDrawableWidth() {
   return AGGREGATE_CHART_AXIS_END_X - AGGREGATE_CHART_HORIZONTAL_PADDING
@@ -2805,7 +2804,7 @@ function buildChartPointItems(dailyItems, key, maxAmount, seriesLabel, periodLab
     const domainIndex = domainIndexByDate.get(item.date) ?? index
     const x = chartXForIndex(domainIndex, domain.length)
     const y = chartYForAmount(amount, maxAmount)
-    return { key: `${periodLabel || 'current'}-${item.date}-${key}`, date: item.date, xLabel: item.date.slice(5).replace('-', '/'), day: Number(item.date.slice(-2)), series: key, seriesLabel, amount, dailyAmount: amount - previousAmount, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) }
+    return { key: `${periodLabel || 'current'}-${item.date}-${key}`, date: item.date, series: key, seriesLabel, amount, dailyAmount: amount - previousAmount, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) }
   })
 }
 
@@ -2890,20 +2889,26 @@ function buildChartAmountTicks(maxAmount) {
   return [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
     const value = Math.round(safeMax * ratio)
     const y = chartYForAmount(value, safeMax)
-    return { key: `${ratio}-${value}`, label: ratio === 0 ? '0' : formatCompactNumber(value), value, y: Number(y.toFixed(1)), labelY: Number(Math.max(10, y - 2).toFixed(1)) }
+    return { key: ratio, label: aggregateAxisAmount.format(value), y: Number(y.toFixed(1)) }
   })
 }
 
-function visibleAggregateChartPoints(card) {
+const aggregateAxisAmount = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 2 })
+
+function aggregateChartSeries(card) {
   if (!card?.chart) return []
-  const points = []
-  if (card.config.showIncomeCumulative) points.push(...(card.chart.incomePointItems || []))
-  if (card.config.showExpenseCumulative) points.push(...(card.chart.expensePointItems || []))
+  const series = []
+  if (card.config.showIncomeCumulative) series.push(card.chart.incomePointItems)
+  if (card.config.showExpenseCumulative) series.push(card.chart.expensePointItems)
   if (card.config.comparePreviousPeriod) {
-    if (card.config.showIncomeCumulative) points.push(...(card.chart.previousIncomePointItems || []))
-    if (card.config.showExpenseCumulative) points.push(...(card.chart.previousExpensePointItems || []))
+    if (card.config.showIncomeCumulative) series.push(card.chart.previousIncomePointItems)
+    if (card.config.showExpenseCumulative) series.push(card.chart.previousExpensePointItems)
   }
-  return points
+  return series
+}
+
+function visibleAggregateChartPoints(card) {
+  return aggregateChartSeries(card).flat()
 }
 
 function openAggregateChartDetail(card) {
@@ -2937,30 +2942,33 @@ function selectAggregateChartPoint(point) {
   aggregateChartHoveredPoint.value = null
 }
 
-function resolveAggregateChartNearestPoint(event, card) {
-  const points = visibleAggregateChartPoints(card)
-  if (!points.length || !event?.currentTarget) return null
-  const rect = event.currentTarget.getBoundingClientRect()
-  const clientX = Number(event.clientX)
-  if (!rect.width || !Number.isFinite(clientX)) return null
-  const x = clamp(((clientX - rect.left) / rect.width) * AGGREGATE_CHART_WIDTH, 0, AGGREGATE_CHART_WIDTH)
-  return points.reduce((best, point) => (!best || Math.abs(point.x - x) < Math.abs(best.x - x) ? point : best), null)
-}
-
-function selectAggregateChartNearestPoint(event, card, pin = false) {
-  const nearest = resolveAggregateChartNearestPoint(event, card)
+function selectAggregateChartNearestPoint(event, pin = false) {
+  const matrix = event.currentTarget.getScreenCTM()
+  if (!matrix) return
+  const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+  const plotX = clamp(x, AGGREGATE_CHART_HORIZONTAL_PADDING, AGGREGATE_CHART_AXIS_END_X)
+  let nearest = null, distance = Infinity
+  for (const point of aggregateChartDetailPoints.value) {
+    // Resolve the series by its actual position, even when multiple lines share a date.
+    const score = 9 * (point.x - plotX) ** 2 + (point.y - y) ** 2
+    if (score < distance) { nearest = point; distance = score }
+  }
   if (!nearest) return
   if (pin) {
     selectAggregateChartPoint(nearest)
     return
   }
-  if (!aggregateChartSelectedPoint.value) {
-    aggregateChartHoveredPoint.value = nearest
-  }
+  if (aggregateChartHoveredPoint.value !== nearest) aggregateChartHoveredPoint.value = nearest
 }
 
 function clearAggregateChartHover() {
   aggregateChartHoveredPoint.value = null
+}
+
+function closeAggregateChartOnEscape(event) {
+  if (aggregateChartSelectedPoint.value) selectAggregateChartPoint(null)
+  else closeAggregateChartDetail()
+  event.stopPropagation()
 }
 
 function summarizeEntriesByDate(entries, dateItems) {
@@ -2978,12 +2986,6 @@ function summarizeEntriesByDate(entries, dateItems) {
     cumulativeExpense += Number(dailyOverview.expense || 0)
     return { date, income: cumulativeIncome, expense: cumulativeExpense }
   })
-}
-
-function buildChartHeadline(showIncome, showExpense, incomeTotal, expenseTotal) {
-  if (showIncome && !showExpense) return { amount: incomeTotal, caption: `수입 누적 ${props.formatCurrency(incomeTotal)}` }
-  if (!showIncome && showExpense) return { amount: expenseTotal, caption: `지출 누적 ${props.formatCurrency(expenseTotal)}` }
-  return { amount: expenseTotal, caption: `수입 ${props.formatCurrency(incomeTotal)} · 지출 ${props.formatCurrency(expenseTotal)}` }
 }
 
 function aggregateChartComparisonLabel(period) {
@@ -3010,144 +3012,9 @@ function sampleAggregateChartPointItems(items, maxPoints = 12) {
   return selected
 }
 
-function getAggregateChartPreviewLabelCount(card) {
-  const width = legacyWidgetPreviewWidth(card?.config)
-  if (width <= 2) return 2
-  if (width === 3) return 3
-  return 4
-}
-
-function sampleAggregateChartLabelPointItems(items, maxPoints = 8) {
-  const sampled = sampleAggregateChartPointItems(items, maxPoints)
-  if (sampled.length <= 1) return sampled
-  const selected = []
-  sampled.forEach((point, index) => {
-    const previous = selected.at(-1)
-    const isLast = index === sampled.length - 1
-    if (!previous || previous.amount !== point.amount || isLast) {
-      selected.push(point)
-    }
-  })
-  return selected
-}
-
-function buildAggregateChartLabelItems(card, mode = 'detail') {
-  const chart = card?.chart
-  if (!chart) return []
-  const isPreview = mode === 'preview'
-  const maxPoints = isPreview ? getAggregateChartPreviewLabelCount(card) : 8
-  const candidates = []
-  const addCandidates = (items, seriesClass, amountFormatter, yOffset) => {
-    sampleAggregateChartLabelPointItems(items, maxPoints).forEach((point) => {
-      if (!isPreview && aggregateChartActivePoint.value?.key === point.key) return
-      const text = amountFormatter(point.amount)
-      candidates.push({
-        key: `${mode}-${seriesClass}-${point.key}`,
-        point,
-        seriesClass,
-        text,
-        x: point.x,
-        y: point.y + yOffset,
-      })
-    })
-  }
-
-  if (isPreview) {
-    if (card.config.showIncomeCumulative) {
-      addCandidates(card.chart.incomePointItems, 'income', (amount) => formatAggregateChartPreviewNumber(amount, card), -9)
-    }
-    if (card.config.showExpenseCumulative) {
-      addCandidates(card.chart.expensePointItems, 'expense', (amount) => formatAggregateChartPreviewNumber(amount, card), 11)
-    }
-  } else {
-    if (card.config.comparePreviousPeriod && card.config.showExpenseCumulative) {
-      addCandidates(card.chart.previousExpensePointItems, 'previous', (amount) => formatCompactNumber(amount), -9)
-    }
-    if (card.config.showExpenseCumulative) {
-      addCandidates(card.chart.expensePointItems, 'current', (amount) => formatCompactNumber(amount), 11)
-    }
-  }
-
-  const fontSize = isPreview ? 10 : 7.4
-  const minX = AGGREGATE_CHART_VALUE_LABEL_MIN_X
-  const maxX = AGGREGATE_CHART_VALUE_LABEL_MAX_X
-  const minY = AGGREGATE_CHART_TOP_PADDING + 6
-  const maxY = AGGREGATE_CHART_BASELINE_Y - 6
-  const placed = []
-  const yOffsets = [0, -12, 12, -24, 24, -36, 36]
-  candidates.sort((left, right) => left.x - right.x || left.y - right.y || left.key.localeCompare(right.key))
-
-  return candidates.flatMap((candidate) => {
-    const width = estimateAggregateChartTextWidth(candidate.text, fontSize)
-    const x = clamp(candidate.x, minX, maxX)
-    for (const offset of yOffsets) {
-      const y = clamp(candidate.y + offset, minY, maxY)
-      const rect = {
-        left: x - width / 2 - 3,
-        right: x + width / 2 + 3,
-        top: y - 5,
-        bottom: y + 5,
-      }
-      const overlaps = placed.some((previous) => (
-        rect.left < previous.right
-        && rect.right > previous.left
-        && rect.top < previous.bottom
-        && rect.bottom > previous.top
-      ))
-      if (!overlaps) {
-        placed.push(rect)
-        return [{ ...candidate, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) }]
-      }
-    }
-    return []
-  })
-}
-
 function resolveAggregateChartVisibleRange(range, today = todayIso) {
   if (!range?.from || !range?.to || today < range.from || today >= range.to) return range
   return { ...range, to: today }
-}
-
-function aggregateChartCrosshairLabel(point) {
-  if (!point) {
-    return {
-      x: 0,
-      y: 0,
-      anchor: 'start',
-      text: '',
-      backgroundX: 0,
-      backgroundY: 0,
-      backgroundWidth: 0,
-      backgroundHeight: 0,
-    }
-  }
-  const text = `${point.xLabel} / ${formatCompactNumber(point.amount)}`
-  const textWidth = estimateAggregateChartTextWidth(text, 7.8)
-  const horizontalPadding = 5
-  const backgroundHeight = 16
-  const backgroundWidth = textWidth + (horizontalPadding * 2)
-  const alignEnd = point.x >= AGGREGATE_CHART_WIDTH * 0.7
-  const backgroundLeft = clamp(
-    alignEnd
-      ? point.x - 8 - textWidth - horizontalPadding
-      : point.x + 8 - horizontalPadding,
-    AGGREGATE_CHART_HORIZONTAL_PADDING + 2,
-    AGGREGATE_CHART_AXIS_END_X - backgroundWidth - 2,
-  )
-  const x = alignEnd
-    ? backgroundLeft + backgroundWidth - horizontalPadding
-    : backgroundLeft + horizontalPadding
-  const y = Number(clamp(point.y - 8, AGGREGATE_CHART_TOP_PADDING + 10, AGGREGATE_CHART_BASELINE_Y - 8).toFixed(1))
-  return {
-    x: Number(x.toFixed(1)),
-    y,
-    anchor: alignEnd ? 'end' : 'start',
-    text,
-    backgroundX: Number(backgroundLeft.toFixed(1)),
-    backgroundY: Number((y - (backgroundHeight / 2)).toFixed(1)),
-    backgroundWidth: Number(backgroundWidth.toFixed(1)),
-    backgroundHeight,
-  }
 }
 
 function formatAggregateChartCompactAmount(value) {
@@ -3166,12 +3033,7 @@ function formatAggregateChartHeadline(value, card) {
   return width <= 2 ? `₩${formatAggregateChartCompactAmount(value)}` : props.formatCurrency(value)
 }
 
-function formatAggregateChartPreviewNumber(value, card) {
-  const width = legacyWidgetPreviewWidth(card?.config)
-  return width <= 3 ? formatAggregateChartCompactAmount(value) : formatCompactNumber(value)
-}
-
-function buildMonthlyCumulativeChartData(entries, range, overview, options = {}) {
+function buildMonthlyCumulativeChartData(entries, range, options = {}) {
   const period = options.period || 'MONTH'
   const showIncome = options.showIncome !== false
   const showExpense = options.showExpense !== false
@@ -3194,10 +3056,6 @@ function buildMonthlyCumulativeChartData(entries, range, overview, options = {})
     chartMaxAmount: targetAmount,
   })
   const axisMaxAmount = scaleMaxAmount
-  const visibleDataMax = Math.max(
-    currentDataMax,
-    aggregateChartDataMax(comparisonItems, showIncome, showExpense),
-  )
   const comparisonLabel = aggregateChartComparisonLabel(period)
   const previousIncomeTotal = previousItems.at(-1)?.income || 0
   const previousExpenseTotal = previousItems.at(-1)?.expense || 0
@@ -3211,7 +3069,6 @@ function buildMonthlyCumulativeChartData(entries, range, overview, options = {})
     .map((point) => ({ ...point, seriesLabel: `${comparisonLabel} 수입`, comparisonLabel, comparisonScope: 'previous' }))
   const previousExpensePointItems = buildChartPointItems(previousItems, 'expense', scaleMaxAmount, `${comparisonLabel} 지출`, 'previous')
     .map((point) => ({ ...point, seriesLabel: `${comparisonLabel} 지출`, comparisonLabel, comparisonScope: 'previous' }))
-  const headline = buildChartHeadline(showIncome, showExpense, incomeTotal, expenseTotal)
   return {
     rangeLabel: `${visibleRange.from.slice(5).replace('-', '/')} ~ ${visibleRange.to.slice(5).replace('-', '/')}`,
     previousRangeLabel: options.previousRange ? `${options.previousRange.from.slice(5).replace('-', '/')} ~ ${options.previousRange.to.slice(5).replace('-', '/')}` : '',
@@ -3223,7 +3080,8 @@ function buildMonthlyCumulativeChartData(entries, range, overview, options = {})
     previousSummaryAmount,
     previousSummaryLabel,
     maxAmount: axisMaxAmount,
-    targetLineY: targetAmount > 0 && visibleDataMax > targetAmount
+    targetAmount,
+    targetLineY: targetAmount > 0
       ? Number(chartYForAmount(targetAmount, scaleMaxAmount).toFixed(1))
       : null,
     incomePointItems,
@@ -3240,8 +3098,8 @@ function buildMonthlyCumulativeChartData(entries, range, overview, options = {})
     amountTicks: buildChartAmountTicks(axisMaxAmount),
     maxAmountLabel: formatCompactNumber(axisMaxAmount),
     netTotal: incomeTotal - expenseTotal,
-    headlineAmount: headline.amount,
-    headlineCaption: headline.caption,
+    headlineAmount: showIncome && !showExpense ? incomeTotal : expenseTotal,
+    headlineCaption: showIncome && !showExpense ? '수입 누적' : '지출 누적',
     comparePreviousPeriod: Boolean(options.comparePreviousPeriod),
     comparisonLabel,
     currentEntries: entries,
@@ -3290,7 +3148,7 @@ function buildAggregateCard(config, index) {
     const previousEntries = previousRange
       ? aggregateSourceEntries.filter((entry) => entry.entryDate >= previousRange.from && entry.entryDate <= previousRange.to)
       : []
-    const chart = buildMonthlyCumulativeChartData(rangeEntries, range, chartOverview, {
+    const chart = buildMonthlyCumulativeChartData(rangeEntries, range, {
       period: config.period,
       showIncome: config.showIncomeCumulative,
       showExpense: config.showExpenseCumulative,
@@ -3485,7 +3343,7 @@ function formatSheetAmountMain(entry) {
   if (selectedDayAmountMode.value === 'FOREIGN' && hasForeignEntry(entry)) {
     return formatForeignEntryAmount(entry)
   }
-  return props.formatCurrency(entry.amount)
+  return formatLedgerAmount(entry.amount)
 }
 
 function formatSheetAmountSub(entry) {
@@ -3493,7 +3351,7 @@ function formatSheetAmountSub(entry) {
     return ''
   }
   if (selectedDayAmountMode.value === 'FOREIGN') {
-    return props.formatCurrency(entry.amount)
+    return formatLedgerAmount(entry.amount)
   }
   return formatForeignEntryAmount(entry)
 }
@@ -4131,24 +3989,40 @@ defineExpose({
             <div class="household-aggregate-card__copy">
               <div class="calendar-widget-heading">
                 <span v-if="isLayoutEditMode" class="calendar-widget-move-handle" role="button" tabindex="0" :aria-label="`${card.config.title || card.title} 위젯 이동`" title="빈 칸이나 다른 카드 위치로 이동" data-no-drag="true" @pointerdown="moveWidgetDirect($event, card)" @keydown.left.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.up.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.right.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)" @keydown.down.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)">⠿</span>
-                <span class="household-aggregate-card__eyebrow" :contenteditable="isLayoutEditMode ? 'plaintext-only' : 'false'" :role="isLayoutEditMode ? 'textbox' : null" :aria-label="isLayoutEditMode ? '위젯 제목 직접 수정' : null" data-no-drag="true" @blur="isLayoutEditMode && $event.target.textContent !== (card.config.title || card.title) && updatePersonalizationWidget({ index: card.index, field: 'title', value: $event.target.textContent })" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.stop.prevent="$event.target.textContent = card.config.title || card.title; $event.target.blur()">{{ card.config.title || card.title }}</span>
+                <span class="household-aggregate-card__eyebrow" :title="card.config.title || card.title" :contenteditable="isLayoutEditMode ? 'plaintext-only' : 'false'" :role="isLayoutEditMode ? 'textbox' : null" :aria-label="isLayoutEditMode ? '위젯 제목 직접 수정' : null" data-no-drag="true" @blur="isLayoutEditMode && $event.target.textContent !== (card.config.title || card.title) && updatePersonalizationWidget({ index: card.index, field: 'title', value: $event.target.textContent })" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.stop.prevent="$event.target.textContent = card.config.title || card.title; $event.target.blur()">{{ card.config.title || card.title }}</span>
               </div>
               <template v-if="card.config.kind === 'NONE'">
                 <strong>-</strong>
                 <small>이 슬롯은 저장 후 화면에서 숨김 처리됩니다.</small>
               </template>
               <template v-else-if="card.chart">
-                <strong>{{ formatAggregateChartHeadline(card.chart.headlineAmount, card) }}</strong>
-                <small v-if="card.config.showPeriod || card.config.showDetails" class="household-aggregate-card__chart-caption"><span v-if="card.config.showPeriod">{{ card.chart.rangeLabel }}</span><span v-if="card.config.showDetails">{{ card.chart.headlineCaption }}</span></small>
+                <strong :title="formatLedgerAmount(card.chart.headlineAmount)">{{ formatAggregateChartHeadline(card.chart.headlineAmount, card) }}</strong>
+                <small v-if="card.config.showPeriod || card.config.showDetails" class="household-aggregate-card__chart-caption"><span v-if="card.config.showPeriod">{{ card.chart.rangeLabel }}</span><template v-if="card.config.showPeriod && card.config.showDetails"> · </template><span v-if="card.config.showDetails">{{ card.chart.headlineCaption }}</span></small>
               </template>
               <template v-else-if="card.goal">
-                <strong>{{ formatCurrency(card.goal.expense) }}</strong>
+                <strong :title="formatLedgerAmount(card.goal.expense)">{{ formatCurrency(card.goal.expense) }}</strong>
                 <small v-if="card.config.showPeriod || card.config.showDetails"><span v-if="card.config.showPeriod">{{ card.periodLabel }} 기준 </span><span v-if="card.config.showDetails">{{ card.goal.target ? `월 목표 ${formatCurrency(card.goal.target)} 중 ${card.goal.progress}%` : '목표 설정 후 진행률 표시' }}</span></small>
               </template>
               <template v-else>
-                <strong>{{ formatCurrency(card.totalAmount) }}</strong>
+                <strong :title="formatLedgerAmount(card.totalAmount)">{{ formatCurrency(card.totalAmount) }}</strong>
                 <small v-if="card.config.showPeriod || card.config.showDetails"><span v-if="card.config.showPeriod">{{ card.periodLabel }} 기준 </span><span v-if="card.config.showDetails">{{ card.overview.count }}건</span></small>
               </template>
+              <div v-if="card.goal" class="household-aggregate-goal">
+                <div class="household-aggregate-goal__bar" :aria-label="`월 목표 사용률 ${card.goal.progress}%`">
+                  <span :style="{ width: `${card.goal.progressWidth}%` }"></span>
+                </div>
+                <div v-if="card.config.showDetails && (card.goal.target || card.goal.singleLimit)" class="household-aggregate-goal__stats">
+                  <span v-if="card.goal.target">{{ card.goal.remainingState === 'over' ? '목표 초과' : '남은 목표' }} {{ formatCurrency(card.goal.remainingAbs) }}</span>
+                  <span v-else>월 목표 미설정</span>
+                  <span v-if="card.goal.singleLimit">1회 기준 초과 {{ card.goal.overLimitCount }}건</span>
+                  <span v-else>1회 지출 기준 미설정</span>
+                </div>
+              </div>
+
+              <div v-if="card.config.kind !== 'NONE' && card.config.showDetails" class="household-aggregate-card__meta">
+                <span :title="`수입 ${formatLedgerAmount(card.overview.income)}`">수입 {{ formatCurrency(card.overview.income) }}</span>
+                <span :title="`지출 ${formatLedgerAmount(card.overview.expense)}`">지출 {{ formatCurrency(card.overview.expense) }}</span>
+              </div>
             </div>
 
             <button
@@ -4160,7 +4034,7 @@ defineExpose({
             >
               <span class="household-aggregate-chart-preview-button__hint">그래프를 눌러 상세 보기</span>
               <div class="household-aggregate-chart household-aggregate-chart--preview" :class="{ 'is-empty': !card.chart.hasEntries }">
-                <svg :viewBox="`0 0 ${AGGREGATE_CHART_WIDTH} ${AGGREGATE_CHART_HEIGHT}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="누적 수입과 지출 미리보기 그래프">
+                <svg :viewBox="AGGREGATE_CHART_PREVIEW_VIEWBOX" preserveAspectRatio="xMidYMid meet" role="img" aria-label="누적 수입과 지출 미리보기 그래프">
                   <g class="household-aggregate-chart__preview-grid" aria-hidden="true">
                     <line :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :x2="AGGREGATE_CHART_AXIS_END_X" :y1="aggregateChartGridY(0.75)" :y2="aggregateChartGridY(0.75)" />
                     <line :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :x2="AGGREGATE_CHART_AXIS_END_X" :y1="aggregateChartGridY(0.5)" :y2="aggregateChartGridY(0.5)" />
@@ -4173,35 +4047,15 @@ defineExpose({
                   <polyline v-if="card.config.showIncomeCumulative" :points="card.chart.incomePoints" class="household-aggregate-chart__line household-aggregate-chart__line--income" />
                   <polyline v-if="card.config.showExpenseCumulative" :points="card.chart.expensePoints" class="household-aggregate-chart__line household-aggregate-chart__line--expense" />
                   <line v-if="card.chart.targetLineY" :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :x2="AGGREGATE_CHART_AXIS_END_X" :y1="card.chart.targetLineY" :y2="card.chart.targetLineY" class="household-aggregate-chart__target-line" />
-                  <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(card.config.showIncomeCumulative ? card.chart.incomePointItems : [], 8)" :key="`preview-current-income-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="3.7" class="household-aggregate-chart__point household-aggregate-chart__point--income household-aggregate-chart__point--current" />
-                  <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(card.config.showExpenseCumulative ? card.chart.expensePointItems : [], 8)" :key="`preview-current-expense-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="3.7" class="household-aggregate-chart__point household-aggregate-chart__point--expense household-aggregate-chart__point--current" />
-                  <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(card.config.comparePreviousPeriod && card.config.showIncomeCumulative ? card.chart.previousIncomePointItems : [], 8)" :key="`preview-previous-income-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="3.5" class="household-aggregate-chart__point household-aggregate-chart__point--previous" />
-                  <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(card.config.comparePreviousPeriod && card.config.showExpenseCumulative ? card.chart.previousExpensePointItems : [], 8)" :key="`preview-previous-expense-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="3.5" class="household-aggregate-chart__point household-aggregate-chart__point--previous" />
-                  <text v-for="(label, labelIndex) in buildAggregateChartLabelItems(card, 'preview')" :key="label.key || labelIndex" :x="label.x" :y="label.y" text-anchor="middle" :class="['household-aggregate-chart__value-label', 'household-aggregate-chart__value-label--preview', `household-aggregate-chart__value-label--${label.seriesClass}`]">{{ label.text }}</text>
+                  <circle v-for="point in aggregateChartSeries(card).map(series => series.at(-1)).filter(Boolean)" :key="point.key" :cx="point.x" :cy="point.y" r="3" :class="['household-aggregate-chart__point', `household-aggregate-chart__point--${point.series}`, `household-aggregate-chart__point--${point.comparisonScope}`]" />
                 </svg>
               </div>
               <div v-if="card.config.showDetails" class="household-aggregate-chart__legend household-aggregate-chart__legend--preview">
                 <span v-if="card.config.showIncomeCumulative"><i class="income"></i>수입 누적</span>
                 <span v-if="card.config.showExpenseCumulative"><i class="expense"></i>지출 누적</span>
-                <span v-if="card.config.comparePreviousPeriod"><i class="previous"></i>지난 기간</span>
+                <span v-if="card.config.comparePreviousPeriod"><i class="previous"></i>이전 기간</span>
               </div>
             </button>
-            <div v-if="card.goal" class="household-aggregate-goal">
-              <div class="household-aggregate-goal__bar" :aria-label="`월 목표 사용률 ${card.goal.progress}%`">
-                <span :style="{ width: `${card.goal.progressWidth}%` }"></span>
-              </div>
-              <div v-if="card.config.showDetails && (card.goal.target || card.goal.singleLimit)" class="household-aggregate-goal__stats">
-                <span v-if="card.goal.target">{{ card.goal.remainingState === 'over' ? '목표 초과' : '남은 목표' }} {{ formatCurrency(card.goal.remainingAbs) }}</span>
-                <span v-else>월 목표 미설정</span>
-                <span v-if="card.goal.singleLimit">1회 기준 초과 {{ card.goal.overLimitCount }}건</span>
-                <span v-else>1회 지출 기준 미설정</span>
-              </div>
-            </div>
-
-            <div v-if="card.config.kind !== 'NONE' && card.config.showDetails" class="household-aggregate-card__meta">
-              <span>수입 {{ formatCurrency(card.overview.income) }}</span>
-              <span>지출 {{ formatCurrency(card.overview.expense) }}</span>
-            </div>
           </article>
         </div>
         <div v-else class="household-aggregate-empty">
@@ -4215,12 +4069,12 @@ defineExpose({
         class="household-aggregate-chart-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="누적 그래프 상세 보기" @keydown.esc="closeAggregateChartDetail"
+        aria-label="누적 그래프 상세 보기" @keydown.esc="closeAggregateChartOnEscape"
       >
         <section class="household-aggregate-chart-modal__panel">
           <header class="household-aggregate-chart-modal__header">
             <div>
-              <span class="household-aggregate-chart-modal__eyebrow">CUMULATIVE FLOW</span>
+              <span class="household-aggregate-chart-modal__eyebrow">가계부 집계</span>
               <h3>{{ aggregateChartDetailCard.title }}</h3>
             </div>
             <button type="button" class="button button--secondary" @click="closeAggregateChartDetail">닫기</button>
@@ -4231,27 +4085,25 @@ defineExpose({
             <span v-if="aggregateChartDetailCard.config.showExpenseCumulative" class="household-aggregate-chart-modal__metric household-aggregate-chart-modal__metric--expense">지출 누적 <strong>{{ formatCurrency(aggregateChartDetailCard.chart.expenseTotal) }}</strong></span>
             <span class="household-aggregate-chart-modal__metric">최대 축 금액 <strong>{{ aggregateChartDetailCard.chart.maxAmountLabel }}</strong></span>
             <span class="household-aggregate-chart-modal__metric">순흐름 <strong>{{ formatCurrency(aggregateChartDetailCard.chart.netTotal) }}</strong></span>
-            <span class="household-aggregate-chart-modal__metric household-aggregate-chart-modal__metric--previous">지난달 사용금액 <strong>{{ formatCurrency(aggregateChartDetailCard.chart.previousExpenseTotal) }}</strong></span>
+            <span v-if="aggregateChartDetailCard.config.comparePreviousPeriod" class="household-aggregate-chart-modal__metric household-aggregate-chart-modal__metric--previous">{{ aggregateChartDetailCard.chart.previousSummaryLabel }} <strong>{{ formatLedgerAmount(aggregateChartDetailCard.chart.previousSummaryAmount) }}</strong></span>
           </div>
 
           <div class="household-aggregate-chart-modal__controls">
             <label class="field household-aggregate-chart-modal__max-field">
-              <span class="field__label">&#51060;&#48264;&#45804; &#47785;&#54364; &#44552;&#50529;</span>
+              <span class="field__label">목표 금액 (원)</span>
               <input v-model="aggregateChartMaxAmountDraft" type="number" min="0" step="10000" inputmode="numeric" placeholder="&#51088;&#46041;" @keydown.enter.prevent="applyAggregateChartMaxAmount">
             </label>
-            <small class="household-aggregate-chart-modal__controls-hint">&#48708;&#50864;&#47732; &#45572;&#51201; &#45936;&#51060;&#53552;&#47484; &#44592;&#51456;&#51004;&#47196; &#52629;&#51060; &#51088;&#46041; &#44228;&#49328;&#46104;&#47728;, &#47785;&#54364;&#47484; &#52488;&#44284;&#54616;&#47732; &#44552;&#50529; &#52629;&#51060; &#54869;&#51109;&#46104;&#44256; &#51216;&#49440;&#51060; &#45208;&#53440;&#45225;&#45768;&#45796;.</small>
+            <small class="household-aggregate-chart-modal__controls-hint">비워 두면 금액 축이 자동으로 맞춰집니다.</small>
             <button type="button" class="button button--secondary" @click="applyAggregateChartMaxAmount">&#51201;&#50857;</button>
           </div>
 
           <div class="household-aggregate-chart-modal__canvas">
-            <svg :viewBox="`0 0 ${AGGREGATE_CHART_WIDTH} ${AGGREGATE_CHART_HEIGHT}`" preserveAspectRatio="xMidYMid meet" role="img" aria-label="누적 수입과 지출 상세 그래프" @mousemove="selectAggregateChartNearestPoint($event, aggregateChartDetailCard)" @mouseleave="clearAggregateChartHover" @click="selectAggregateChartNearestPoint($event, aggregateChartDetailCard, true)">
+            <svg :viewBox="`0 0 ${AGGREGATE_CHART_WIDTH} ${AGGREGATE_CHART_HEIGHT}`" preserveAspectRatio="xMidYMid meet" role="group" aria-label="누적 수입과 지출 상세 그래프" @mousemove="selectAggregateChartNearestPoint($event)" @mouseleave="clearAggregateChartHover" @click="selectAggregateChartNearestPoint($event, true)">
               <g class="household-aggregate-chart__grid" aria-hidden="true">
                 <line v-for="tick in aggregateChartDetailCard.chart.amountTicks" :key="`detail-amount-${tick.key}`" :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :x2="AGGREGATE_CHART_AXIS_END_X" :y1="tick.y" :y2="tick.y" />
               </g>
               <g class="household-aggregate-chart__axis-labels" aria-hidden="true">
-                <text x="6" :y="AGGREGATE_CHART_TOP_PADDING - 4">금액</text>
-                <text :x="AGGREGATE_CHART_TIME_LABEL_X" :y="AGGREGATE_CHART_TIME_LABEL_Y">시간</text>
-                <text v-for="tick in aggregateChartDetailCard.chart.amountTicks" :key="`detail-amount-label-${tick.key}`" x="6" :y="tick.labelY">{{ tick.label }}</text>
+                <text v-for="tick in aggregateChartDetailCard.chart.amountTicks" :key="`detail-amount-label-${tick.key}`" :x="AGGREGATE_CHART_HORIZONTAL_PADDING - 7" :y="tick.y" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>
                 <text v-for="tick in aggregateChartDetailCard.chart.dateTicks" :key="`detail-date-label-${tick.key}`" :x="tick.x" :y="AGGREGATE_CHART_TIME_LABEL_Y" text-anchor="middle">{{ tick.label }}</text>
               </g>
               <line :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :y1="AGGREGATE_CHART_TOP_PADDING" :x2="AGGREGATE_CHART_HORIZONTAL_PADDING" :y2="AGGREGATE_CHART_BASELINE_Y" class="household-aggregate-chart__axis household-aggregate-chart__axis--y" />
@@ -4263,17 +4115,16 @@ defineExpose({
               <polyline v-if="aggregateChartDetailCard.config.showIncomeCumulative" :points="aggregateChartDetailCard.chart.incomePoints" class="household-aggregate-chart__line household-aggregate-chart__line--income" />
               <polyline v-if="aggregateChartDetailCard.config.showExpenseCumulative" :points="aggregateChartDetailCard.chart.expensePoints" class="household-aggregate-chart__line household-aggregate-chart__line--expense" />
               <line v-if="aggregateChartDetailCard.chart.targetLineY" :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :x2="AGGREGATE_CHART_AXIS_END_X" :y1="aggregateChartDetailCard.chart.targetLineY" :y2="aggregateChartDetailCard.chart.targetLineY" class="household-aggregate-chart__target-line" />
-              <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(aggregateChartDetailCard.config.comparePreviousPeriod && aggregateChartDetailCard.config.showIncomeCumulative ? aggregateChartDetailCard.chart.previousIncomePointItems : [], 14)" :key="`detail-previous-income-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="4.4" class="household-aggregate-chart__point household-aggregate-chart__point--previous household-aggregate-chart__point--interactive" tabindex="0" @click.stop="selectAggregateChartPoint(point)" @keydown.enter.prevent="selectAggregateChartPoint(point)" @keydown.space.prevent="selectAggregateChartPoint(point)" />
-              <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(aggregateChartDetailCard.config.comparePreviousPeriod && aggregateChartDetailCard.config.showExpenseCumulative ? aggregateChartDetailCard.chart.previousExpensePointItems : [], 14)" :key="`detail-previous-expense-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="4.4" class="household-aggregate-chart__point household-aggregate-chart__point--previous household-aggregate-chart__point--interactive" tabindex="0" @click.stop="selectAggregateChartPoint(point)" @keydown.enter.prevent="selectAggregateChartPoint(point)" @keydown.space.prevent="selectAggregateChartPoint(point)" />
-              <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(aggregateChartDetailCard.config.showIncomeCumulative ? aggregateChartDetailCard.chart.incomePointItems : [], 14)" :key="`detail-current-income-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="4.8" class="household-aggregate-chart__point household-aggregate-chart__point--income household-aggregate-chart__point--current household-aggregate-chart__point--interactive" tabindex="0" @click.stop="selectAggregateChartPoint(point)" @keydown.enter.prevent="selectAggregateChartPoint(point)" @keydown.space.prevent="selectAggregateChartPoint(point)" />
-              <circle v-for="(point, pointIndex) in sampleAggregateChartPointItems(aggregateChartDetailCard.config.showExpenseCumulative ? aggregateChartDetailCard.chart.expensePointItems : [], 14)" :key="`detail-current-expense-${point.date}-${pointIndex}`" :cx="point.x" :cy="point.y" r="4.8" class="household-aggregate-chart__point household-aggregate-chart__point--expense household-aggregate-chart__point--current household-aggregate-chart__point--interactive" tabindex="0" @click.stop="selectAggregateChartPoint(point)" @keydown.enter.prevent="selectAggregateChartPoint(point)" @keydown.space.prevent="selectAggregateChartPoint(point)" />
-              <text v-for="(label, labelIndex) in buildAggregateChartLabelItems(aggregateChartDetailCard, 'detail')" :key="label.key || labelIndex" :x="label.x" :y="label.y" text-anchor="middle" :class="['household-aggregate-chart__value-label', `household-aggregate-chart__value-label--${label.seriesClass}`]">{{ label.text }}</text>
+              <circle v-for="point in aggregateChartMarkers" :key="point.key" :cx="point.x" :cy="point.y" r="2.4"
+                :class="['household-aggregate-chart__point household-aggregate-chart__point--interactive', `household-aggregate-chart__point--${point.series}`, `household-aggregate-chart__point--${point.comparisonScope}`]"
+                role="button" tabindex="0" :aria-label="`${point.date} ${point.seriesLabel} ${formatLedgerAmount(point.amount)}`"
+                :aria-pressed="aggregateChartSelectedPoint?.key === point.key"
+                @focus="aggregateChartHoveredPoint = point" @blur="clearAggregateChartHover"
+                @click.stop="selectAggregateChartPoint(point)" @keydown.enter.prevent="selectAggregateChartPoint(point)" @keydown.space.prevent="selectAggregateChartPoint(point)" />
               <g v-if="aggregateChartActivePoint" class="household-aggregate-chart__crosshair" aria-hidden="true">
                 <line :x1="aggregateChartActivePoint.x" :x2="aggregateChartActivePoint.x" :y1="AGGREGATE_CHART_TOP_PADDING" :y2="AGGREGATE_CHART_BASELINE_Y" />
                 <line :x1="AGGREGATE_CHART_HORIZONTAL_PADDING" :x2="AGGREGATE_CHART_AXIS_END_X" :y1="aggregateChartActivePoint.y" :y2="aggregateChartActivePoint.y" />
-                <circle :cx="aggregateChartActivePoint.x" :cy="aggregateChartActivePoint.y" r="7" />
-                <rect :x="aggregateChartCrosshairLabel(aggregateChartActivePoint).backgroundX" :y="aggregateChartCrosshairLabel(aggregateChartActivePoint).backgroundY" :width="aggregateChartCrosshairLabel(aggregateChartActivePoint).backgroundWidth" :height="aggregateChartCrosshairLabel(aggregateChartActivePoint).backgroundHeight" rx="4" class="household-aggregate-chart__crosshair-label-bg" />
-                <text :x="aggregateChartCrosshairLabel(aggregateChartActivePoint).x" :y="aggregateChartCrosshairLabel(aggregateChartActivePoint).y" :text-anchor="aggregateChartCrosshairLabel(aggregateChartActivePoint).anchor" dominant-baseline="middle">{{ aggregateChartCrosshairLabel(aggregateChartActivePoint).text }}</text>
+                <circle :cx="aggregateChartActivePoint.x" :cy="aggregateChartActivePoint.y" r="3.6" />
               </g>
             </svg>
           </div>
@@ -4281,21 +4132,22 @@ defineExpose({
           <div class="household-aggregate-chart__legend household-aggregate-chart-modal__legend">
             <span v-if="aggregateChartDetailCard.config.showIncomeCumulative"><i class="income"></i>수입 누적</span>
             <span v-if="aggregateChartDetailCard.config.showExpenseCumulative"><i class="expense"></i>지출 누적</span>
-            <span v-if="aggregateChartDetailCard.config.comparePreviousPeriod"><i class="previous"></i>지난 기간 비교 {{ aggregateChartDetailCard.chart.previousRangeLabel }}</span>
+            <span v-if="aggregateChartDetailCard.config.comparePreviousPeriod"><i class="previous"></i>이전 기간 {{ aggregateChartDetailCard.chart.previousRangeLabel }}</span>
+            <span v-if="aggregateChartDetailCard.chart.targetAmount"><i class="target"></i>목표 {{ formatLedgerAmount(aggregateChartDetailCard.chart.targetAmount) }}</span>
           </div>
 
-          <aside v-if="aggregateChartActivePoint" class="household-aggregate-chart-modal__selected">
-            <span>{{ aggregateChartActivePoint.date }} · {{ aggregateChartActivePoint.seriesLabel }}</span>
-            <strong>{{ formatCurrency(aggregateChartActivePoint.amount) }}</strong>
-            <p>마우스가 가리키는 X축 시간과 Y축 금액의 교차점입니다. 해당 시점의 누적 {{ aggregateChartActivePoint.seriesLabel }} 금액은 {{ formatCurrency(aggregateChartActivePoint.amount) }}이고, 직전 날짜 대비 증가분은 {{ formatCurrency(aggregateChartActivePoint.dailyAmount) }}입니다.</p>
+          <aside class="household-aggregate-chart-modal__selected" aria-label="그래프 지점 정보">
+            <span class="aggregate-readout__date">{{ aggregateChartActivePoint ? `${formatShortDate(aggregateChartActivePoint.date)} · ${aggregateChartActivePoint.seriesLabel}` : '지점에 마우스를 올리거나 터치하세요' }}</span>
+            <strong class="aggregate-readout__amount">{{ aggregateChartActivePoint ? formatLedgerAmount(aggregateChartActivePoint.amount) : '—' }}</strong>
+            <span class="aggregate-readout__change">{{ aggregateChartActivePoint ? `당일 변동 ${formatLedgerAmount(aggregateChartActivePoint.dailyAmount)}` : '선택하면 지출 내역을 볼 수 있습니다' }}</span>
           </aside>
           <section v-if="aggregateChartSelectedPoint" class="household-aggregate-chart-modal__transactions">
             <header class="household-aggregate-chart-modal__transactions-header">
               <div>
-                <span class="household-aggregate-chart-modal__eyebrow">EXPENSES</span>
+                <span class="household-aggregate-chart-modal__eyebrow">거래 내역</span>
                 <strong>{{ formatShortDate(aggregateChartSelectedPoint.date) }} · 지출 내역</strong>
               </div>
-              <span class="household-aggregate-chart-modal__transactions-count">{{ aggregateChartSelectedExpenseEntries.length }}건</span>
+              <button type="button" class="button button--secondary" @click="selectAggregateChartPoint(null)">선택 해제</button>
             </header>
             <ul v-if="aggregateChartSelectedExpenseEntries.length" class="household-aggregate-chart-modal__transactions-list">
               <li v-for="(entry, entryIndex) in aggregateChartSelectedExpenseEntries" :key="entry.id || entryIndex">

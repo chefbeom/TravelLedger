@@ -6,6 +6,46 @@ const day = (page, date) => month(page).locator(`[data-date="${date}"]`)
 const income = target => target.locator('.ledger-calendar__amount[data-kind="income"]')
 const expense = target => target.locator('.ledger-calendar__amount[data-kind="expense"]')
 
+test('recurring rules, calendar and transaction sheet preserve the stored won amount', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-22T03:00:00Z'))
+  const date = '2026-10-22'
+  const title = '월간 정기결제 검증'
+  const amount = 4899.99
+  await mockPersonalization(page, {
+    dashboardCalendar: [{ date, income: 0, expense: amount, entryCount: 1 }],
+    entryOverrides: { entryDate: date, title, amount },
+  })
+
+  await expect(expense(day(page, date))).toContainText('4,899.99')
+  await page.getByRole('button', { name: '거래 시트 열기', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: /거래 시트/ })
+  await expect(sheet.getByText('₩4,899.99', { exact: true })).toBeVisible()
+  await sheet.getByRole('button', { name: '닫기', exact: true }).click()
+
+  let rule = { id: 1, title, amount, entryType: 'EXPENSE', mode: 'CONFIRM', active: true,
+    startDate: date, dayOfMonth: 22, categoryGroupId: 101, paymentMethodId: 103 }
+  await page.route('**/api/recurring-ledger/rules', route => route.fulfill({ json: [rule] }))
+  await page.route('**/api/recurring-ledger/rules/1', route => {
+    rule = { ...rule, ...route.request().postDataJSON() }
+    return route.fulfill({ json: rule })
+  })
+  await page.route('**/api/recurring-ledger/occurrences/pending', route => route.fulfill({
+    json: [{ id: 2, ruleId: 1, title, amount, scheduledDate: date, entryType: 'EXPENSE' }],
+  }))
+  await page.getByRole('button', { name: '정기결제', exact: true }).click()
+  await expect(page.getByTestId('recurring-pending')).toContainText('₩4,899.99')
+  const item = page.locator('.recurring-ledger-list .recurring-ledger-item').filter({ hasText: title })
+  await expect(item).toContainText('₩4,899.99')
+
+  await item.getByRole('button', { name: '수정', exact: true }).click()
+  const amountInput = page.getByTestId('recurring-ledger-form').getByLabel('금액', { exact: true })
+  await expect(amountInput).toHaveValue('4899.99')
+  await amountInput.fill('4900')
+  await page.getByTestId('recurring-rule-save').click()
+  await expect(item).toContainText(/₩4,900 ·/)
+  expect(rule.amount).toBe(4900)
+})
+
 test('ledger calendar highlights activity without zeros and connects selection to transactions and quick entry', async ({ page }, info) => {
   await page.clock.setFixedTime(new Date('2026-10-22T03:00:00Z'))
   const mobile = info.project.name === 'chromium-mobile'

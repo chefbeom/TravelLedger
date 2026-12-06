@@ -45,6 +45,11 @@ export function formatCurrencyByCode(value, currencyCode = 'KRW', maximumFractio
   return getCurrencyFormatter(code, digits).format(Number(value ?? 0))
 }
 
+// Ledger amounts are stored to two decimal places, even for KRW.
+export function formatLedgerAmount(value) {
+  return formatCurrencyByCode(value, 'KRW', 2)
+}
+
 export function formatNumber(value, maximumFractionDigits = 2) {
   return new Intl.NumberFormat('ko-KR', {
     maximumFractionDigits,

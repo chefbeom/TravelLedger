@@ -24,11 +24,15 @@ async function measure(page) {
     const panelRect = panel.getBoundingClientRect()
     const cards = [...grid.querySelectorAll('.calendar-widget')].map(card => {
       const rect = card.getBoundingClientRect()
+      const copy = card.querySelector('.household-aggregate-card__copy').getBoundingClientRect()
+      const amount = card.querySelector('.household-aggregate-card__copy > strong')
       return { x: Number(card.dataset.widgetGridX), y: Number(card.dataset.widgetGridY),
         w: Number(card.dataset.widgetGridColumns), h: Number(card.dataset.widgetGridRows),
         top: rect.top, bottom: rect.bottom, height: rect.height,
         overflowY: Math.max(0, card.scrollHeight - card.clientHeight), scrollMode: getComputedStyle(card).overflowY,
-        overflowX: Math.max(0, card.scrollWidth - card.clientWidth) }
+        overflowX: Math.max(0, card.scrollWidth - card.clientWidth),
+        amountFits: amount.scrollWidth <= amount.clientWidth + 1,
+        copyContained: copy.top >= rect.top && copy.bottom <= rect.bottom + 1 && copy.left - rect.left >= 6 }
     })
     return { outerPitch, innerPitch, panelHeight: panelRect.height,
       panelOverflowY: Math.max(0, panel.scrollHeight - panel.clientHeight), scrollMode: getComputedStyle(panel).overflowY,
@@ -39,8 +43,8 @@ async function measure(page) {
 
 test('two rows of aggregate widgets keep their exact cells in view and edit modes', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Desktop matrix explicitly checks both viewport sizes.')
-  const state = await mockPersonalization(page, { saved: twoRowSettings() })
-  for (const width of [1600, 1366, 1024]) {
+  const state = await mockPersonalization(page, { saved: twoRowSettings(), entryOverrides: { amount: 10841984 } })
+  for (const width of [2560, 1600, 1366, 1024]) {
     await page.setViewportSize({ width, height: 1000 })
     for (const editing of [false, true]) {
       if (editing) {
@@ -56,7 +60,10 @@ test('two rows of aggregate widgets keep their exact cells in view and edit mode
       expect(layout.cards.map(card => card.overflowX), `card width at ${width}`).toEqual([0, 0, 0, 0, 0, 0])
       for (const card of layout.cards) {
         expect(Math.abs(card.height - (card.h * layout.innerPitch - 8))).toBeLessThan(1)
-        if (card.overflowY > 1) expect(card.scrollMode).toBe('auto')
+        expect(card.overflowY).toBeLessThanOrEqual(1)
+        expect(card.scrollMode).toBe('clip')
+        expect(card.copyContained).toBe(true)
+        expect(card.amountFits).toBe(true)
       }
       if (editing) {
         await page.locator('.calendar-draft-toolbar').getByRole('button', { name: '취소', exact: true }).click()
@@ -141,4 +148,21 @@ test('long text stays within one row before and after a width-only resize', asyn
   await expect(page.locator('.calendar-draft-toolbar')).toHaveCount(0)
   expect(state.saved.widgets[0]).toMatchObject({ cardColumns: 3, cardRows: 1 })
   expect(state.errors).toEqual([])
+})
+
+test('one-row goal cards keep the title, amount and progress inside the card', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium-desktop')
+  const saved = twoRowSettings()
+  saved.widgets[0] = { ...saved.widgets[0], kind: 'MONTHLY_GOAL', monthlyExpenseTarget: 12000000,
+    singleExpenseLimit: 1000000, textSize: 'LARGE', showDetails: true }
+  await mockPersonalization(page, { saved, entryOverrides: { amount: 10841984 } })
+  const card = page.locator('.calendar-widget[data-aggregate-index="0"]')
+  await expect(card.locator('.household-aggregate-goal__stats')).toBeVisible()
+  for (const width of [2560, 1480, 1024]) {
+    await page.setViewportSize({ width, height: 1000 })
+    const [first] = (await measure(page)).cards
+    expect(first.copyContained).toBe(true)
+    expect(first.amountFits).toBe(true)
+    expect(first.overflowY).toBeLessThanOrEqual(1)
+  }
 })

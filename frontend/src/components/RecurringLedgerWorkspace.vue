@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { formatLedgerAmount } from '../lib/format'
 import { sortRecurringRulesNearToday } from '../lib/recurringRuleOrder.js'
 import {
   approveRecurringLedgerOccurrence,
@@ -23,14 +24,6 @@ const props = defineProps({
   prefill: {
     type: Object,
     default: null,
-  },
-  formatCurrency: {
-    type: Function,
-    default: (value) => new Intl.NumberFormat('ko-KR', {
-      style: 'currency',
-      currency: 'KRW',
-      maximumFractionDigits: 0,
-    }).format(Number(value || 0)),
   },
 })
 
@@ -491,10 +484,6 @@ function modeLabel(mode) {
   return mode === 'AUTO' ? '자동 등록' : '확인 후 등록'
 }
 
-function formatAmount(value) {
-  return props.formatCurrency(value)
-}
-
 function formatDate(value) {
   return value ? String(value).replaceAll('-', '.') : '-'
 }
@@ -688,7 +677,7 @@ function formatRuleSchedule(rule) {
                   <strong>{{ occurrence.ruleTitle }}</strong>
                   <span :class="['chip', occurrence.entryType === 'INCOME' ? 'chip--income' : 'chip--expense']">{{ entryTypeLabel(occurrence.entryType) }}</span>
                 </div>
-                <p>{{ formatDate(occurrence.scheduledDate) }} 예정 · {{ formatAmount(occurrence.amount) }}</p>
+                <p>{{ formatDate(occurrence.scheduledDate) }} 예정 · {{ formatLedgerAmount(occurrence.amount) }}</p>
               </div>
               <div class="recurring-ledger-item__actions">
                 <button class="button button--primary" type="button" :disabled="isSubmitting" @click="approveOccurrence(occurrence)">등록</button>
@@ -710,12 +699,12 @@ function formatRuleSchedule(rule) {
           <div class="recurring-ledger-totals" data-testid="recurring-rule-totals" aria-label="정기 입출금 등록 금액 합계">
             <article class="recurring-ledger-total-card recurring-ledger-total-card--income">
               <span>정기 입금 총액</span>
-              <strong>{{ formatAmount(recurringTotals.income) }}</strong>
+              <strong>{{ formatLedgerAmount(recurringTotals.income) }}</strong>
               <small>등록된 입금 규칙 금액 합계</small>
             </article>
             <article class="recurring-ledger-total-card recurring-ledger-total-card--expense">
               <span>정기 출금 총액</span>
-              <strong>{{ formatAmount(recurringTotals.expense) }}</strong>
+              <strong>{{ formatLedgerAmount(recurringTotals.expense) }}</strong>
               <small>등록된 출금 규칙 금액 합계</small>
             </article>
           </div>
@@ -764,7 +753,7 @@ function formatRuleSchedule(rule) {
                   <span :class="['chip', rule.entryType === 'INCOME' ? 'chip--income' : 'chip--expense']">{{ entryTypeLabel(rule.entryType) }}</span>
                   <span v-if="!rule.active" class="chip chip--neutral">일시정지</span>
                 </div>
-                <p :title="`${formatAmount(rule.amount)} · ${formatRuleSchedule(rule)} · ${formatCategory(rule)}`">{{ formatAmount(rule.amount) }} · {{ formatRuleSchedule(rule) }} · {{ formatCategory(rule) }}</p>
+                <p :title="`${formatLedgerAmount(rule.amount)} · ${formatRuleSchedule(rule)} · ${formatCategory(rule)}`">{{ formatLedgerAmount(rule.amount) }} · {{ formatRuleSchedule(rule) }} · {{ formatCategory(rule) }}</p>
                 <small v-if="rule.active && rule.nextDueDate" class="recurring-ledger-item__due">다음 예정 {{ formatDate(rule.nextDueDate) }}</small>
               </div>
               <div class="recurring-ledger-item__actions">

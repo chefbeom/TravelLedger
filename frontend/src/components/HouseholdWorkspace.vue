@@ -5944,7 +5944,6 @@ async function activatePayment(paymentId) {
       v-else-if="householdTab === 'recurring-ledger'"
       :category-groups="categories"
       :payment-methods="paymentMethods"
-      :format-currency="formatCurrency"
       :prefill="recurringLedgerPrefill"
       @entries-changed="refreshLedgerViews"
       @prefill-applied="consumeRecurringLedgerPrefill"

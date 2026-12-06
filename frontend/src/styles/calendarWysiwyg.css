@@ -1,7 +1,7 @@
 /* Direct tools preserve identical palette/widget geometry in view and edit modes. */
-/* Reserve grip space in both modes so the edit overlay never covers the first title characters. */
 html body .app-shell.app-shell .calendar-dashboard .panel__header > div:first-child { padding-left: 12px; }
-.calendar-widget-heading { --widget-grip-width: 16px; position: relative; min-width: 0; padding-inline: var(--widget-grip-width) 38px; }
+.calendar-widget-heading { --widget-grip-width: 16px; position: relative; min-width: 0; }
+.calendar-widget-heading:has(.calendar-widget-move-handle) { padding-inline: var(--widget-grip-width) 38px; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-palette-tools { position: absolute; top: 6px; right: 8px; z-index: 8; display: flex; gap: 4px; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-palette-tools .button { min-height: 32px; padding: 5px 8px; font-size: 12px; white-space: nowrap; box-shadow: none !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-aggregate-tools { position: static; flex-wrap: nowrap; min-width: 0; }
@@ -40,10 +40,10 @@ html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .h
   width: 100% !important; min-width: 0 !important; max-width: 100% !important;
   height: var(--calendar-widget-height, auto) !important; min-height: var(--calendar-widget-min-height, 160px) !important;
   max-height: none !important; align-self: flex-start !important;
-  align-content: start !important; justify-content: flex-start !important;
-  overflow: auto !important; scroll-margin-top: 120px; box-shadow: none !important; transform: none !important; transition: none !important;
+  align-content: stretch !important; justify-content: center !important;
+  overflow: clip !important; scroll-margin-top: 120px; box-shadow: none !important; transform: none !important; transition: none !important;
 }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel { scrollbar-gutter: stable; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel { scrollbar-gutter: auto; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .household-aggregate-grid {
   position: relative; isolation: isolate; grid-template-rows: none !important; align-items: start !important;
   height: auto !important; min-height: 0 !important; max-height: none !important; padding: 0 !important; overflow: visible !important;
@@ -63,17 +63,15 @@ html body .app-shell.app-shell .calendar-dashboard .calendar-widget[data-widget-
 .calendar-widget-resize-hint { position: fixed; z-index: 1700; display: grid; gap: 4px; width: 200px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 10px 12px; border: 2px solid var(--brand-readable-strong); background: var(--surface-panel); color: var(--text); pointer-events: none; box-shadow: 0 6px 20px #0003; }
 .calendar-widget-resize-hint strong { font-size: 14px; }
 .calendar-widget-resize-hint small { font-size: 11px; color: var(--text-soft); }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .household-aggregate-grid > .calendar-widget.household-aggregate-card--chart { display: grid !important; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) !important; grid-template-rows: auto minmax(0, 1fr) !important; gap: 8px 12px !important; }
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget.household-aggregate-card--chart .household-aggregate-card__copy { grid-column: 1; grid-row: 1; align-self: start; }
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget.household-aggregate-card--chart .household-aggregate-card__meta { grid-column: 1; grid-row: 2; margin-top: 0; }
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget.household-aggregate-card--chart .household-aggregate-chart-preview-button { grid-column: 2 !important; grid-row: 1 / span 2 !important; display: flex !important; flex-direction: column; min-height: 0 !important; height: 100% !important; padding: 0 !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .household-aggregate-grid > .calendar-widget.household-aggregate-card--chart { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) !important; grid-template-rows: minmax(0, 1fr) !important; gap: 10px !important; }
+html body .app-shell.app-shell .calendar-dashboard .calendar-widget.household-aggregate-card--chart .household-aggregate-chart-preview-button { grid-column: 2 !important; grid-row: 1 !important; display: grid !important; grid-template-rows: minmax(0, 1fr) auto !important; gap: 4px !important; min-height: 0 !important; height: 100% !important; padding: 0 !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-chart-preview-button__hint { display: none; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-chart-preview-button { flex: 1 1 auto !important; height: auto !important; min-height: 80px; overflow: hidden !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-chart--preview,
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-chart--preview svg { height: 100% !important; min-height: 80px; max-height: none !important; }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget.household-aggregate-card--chart .household-aggregate-chart--preview,
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget.household-aggregate-card--chart .household-aggregate-chart--preview svg { flex: 1 1 auto; min-height: 0 !important; }
-html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-chart__legend { display: flex !important; flex-wrap: wrap; gap: 8px; font-size: 11px; }
+html body .app-shell.app-shell .calendar-dashboard .calendar-widget .household-aggregate-chart__legend { display: flex !important; flex-wrap: wrap; justify-content: flex-start !important; gap: 3px 8px !important; font-size: 11px; }
 .calendar-widget [contenteditable='plaintext-only'] { cursor: text; outline-offset: 3px; }
 .calendar-widget [contenteditable='plaintext-only']:focus { outline: 1px dashed var(--brand-readable-strong); }
 html body .app-shell.app-shell .calendar-dashboard .calendar-widget-edit { position: absolute; top: 3px; right: 3px; z-index: 3; min-height: 28px; padding: 3px 7px; font-size: 11px; opacity: 0; }
@@ -112,7 +110,7 @@ html[data-theme='toss'] :is(.calendar-widget[data-aggregate-text-color='GOLD'], 
 html[data-theme='toss'] :is(.calendar-widget[data-aggregate-text-color='PINK'], .personalization-preview[data-text-color='PINK']) { --calendar-widget-color: #f9a8d4; }
 
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget .household-aggregate-card__copy {
-  flex: none; align-content: start !important; align-self: stretch !important; gap: 4px !important;
+  flex: none; min-width: 0; align-content: center !important; align-self: stretch !important; gap: 4px !important;
 }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget .household-aggregate-card__eyebrow {
   display: block; padding: 0 !important;
@@ -140,27 +138,39 @@ html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .c
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget .household-aggregate-card__chart-caption span { display: inline !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget :is(.household-aggregate-card__meta, .household-aggregate-goal__stats) {
   display: flex !important; flex: none; flex-wrap: wrap !important; align-items: flex-start !important;
-  align-self: stretch !important; justify-content: flex-start !important;
-  margin: 0 !important; width: 100%; min-height: 0 !important; max-height: none !important; gap: 4px 12px !important; padding-right: 12px;
-}
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget.household-aggregate-card--chart .household-aggregate-card__meta { align-self: start !important; }
-/* Footer information follows the amount instead of creating a large forced spacer. */
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget:not(.household-aggregate-card--chart) { gap: 10px !important; }
-/* Preserve the same grid size and text sizes while reducing wasted space in
-   one-row cards on narrower desktop screens. */
-@media (min-width: 761px) and (max-width: 1450px) {
-  html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget[data-widget-grid-rows='1'] { --calendar-widget-padding: 6px; gap: 2px !important; }
-  html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget[data-widget-grid-rows='1'] .household-aggregate-card__copy { gap: 2px !important; }
-  html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel .calendar-widget[data-widget-grid-rows='1'] :is(.household-aggregate-card__copy small, .household-aggregate-card__meta, .household-aggregate-goal__stats) { line-height: 1.2 !important; }
+  grid-area: auto !important; align-self: stretch !important; justify-content: flex-start !important;
+  margin: 0 !important; width: 100%; min-height: 0 !important; max-height: none !important; gap: 3px 10px !important; padding: 0;
 }
 /* The title and padding are part of the same two palette rows as the cards. */
 html body .app-shell.app-shell .calendar-dashboard .calendar-dashboard-panel > .household-aggregate-panel[data-aggregate-compact='true'] { padding: 8px 10px !important; }
 html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .household-aggregate-header { margin-bottom: 4px !important; }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget { --calendar-widget-padding: 4px; row-gap: 2px !important; }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__copy { gap: 2px !important; }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__eyebrow { line-height: 1.15 !important; }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget .household-aggregate-card__copy strong { line-height: 1.1 !important; }
-html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget :is(.household-aggregate-card__copy small, .household-aggregate-card__meta, .household-aggregate-goal__stats) { line-height: 1.15 !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget { --calendar-widget-padding: 12px; }
+/* One desktop row stays one row. Prioritize the amount and fit secondary copy
+   without a scrolling region; full truncated labels remain available on the card. */
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] { --calendar-widget-padding: 6px 10px; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] .household-aggregate-card__copy { gap: 2px !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] :is(.household-aggregate-card__eyebrow, .household-aggregate-card__copy > strong, .household-aggregate-card__copy > small, .household-aggregate-card__meta > span) {
+  display: block !important; min-width: 0; margin: 0 !important; line-height: 1.15 !important;
+  white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] .household-aggregate-card__copy > strong {
+  font-size: min(var(--calendar-widget-amount-size), max(13px, 15cqi)) !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] :is(.household-aggregate-card__meta, .household-aggregate-goal__stats) {
+  flex-wrap: nowrap !important; gap: 6px !important; line-height: 1.15 !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] .household-aggregate-goal { gap: 2px !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] .household-aggregate-goal__bar { height: 4px !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget[data-widget-grid-rows='1'] .household-aggregate-goal__stats > span { white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+/* A short goal card shows goal-specific figures rather than repeating the
+   expense total in a generic income/expense footer. */
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget.household-aggregate-card--goal[data-widget-grid-rows='1'] .household-aggregate-card__meta { display: none !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget.household-aggregate-card--goal[data-widget-grid-rows='1'] .household-aggregate-card__copy > strong {
+  font-size: min(var(--calendar-widget-amount-size), 23px, max(13px, 15cqi)) !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[data-aggregate-compact='true'] .calendar-widget.household-aggregate-card--goal[data-widget-grid-rows='1'] :is(.household-aggregate-card__copy > small, .household-aggregate-goal__stats) {
+  font-size: min(var(--calendar-widget-detail-size), 11px) !important;
+}
 .personalization-preview > strong { font-size: var(--calendar-widget-title-size); }
 .personalization-preview b { font-size: var(--calendar-widget-amount-size); }
 .personalization-preview > :is(strong, b, small, span) { color: var(--calendar-widget-color, var(--text)); -webkit-text-fill-color: currentColor; }

@@ -1,0 +1,56 @@
+import { expect, test } from '@playwright/test'
+import { mockPersonalization } from './fixtures/calendarPersonalization.js'
+
+test('menu visibility is saved to the account, can be restored, and handles save failures', async ({ page, browser, baseURL }) => {
+  const menuStore = { payload: null }
+  await mockPersonalization(page, { menuStore })
+  const open = page.getByRole('button', { name: '메뉴 표시 설정', exact: true })
+  const panel = page.getByRole('region', { name: '메뉴 표시 설정', exact: true })
+  const menu = page.locator('.household-primary-tabs')
+  const tools = page.getByRole('navigation', { name: '가계부 빠른 이동' })
+  await open.click()
+  await panel.getByLabel('검색', { exact: true }).uncheck()
+  await panel.getByLabel('Data', { exact: true }).uncheck()
+  await panel.getByLabel('변경 이력', { exact: true }).uncheck()
+  await panel.getByRole('button', { name: '취소', exact: true }).click()
+  await expect(menu.getByRole('button', { name: '검색', exact: true })).toBeVisible()
+  await open.click()
+  await expect(panel.getByLabel('검색', { exact: true })).toBeChecked()
+  await panel.getByLabel('검색', { exact: true }).uncheck()
+  await panel.getByLabel('Data', { exact: true }).uncheck()
+  await panel.getByLabel('변경 이력', { exact: true }).uncheck()
+  menuStore.failSave = true
+  await panel.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText('저장하지 못했습니다')
+  await expect(menu.getByRole('button', { name: '검색', exact: true })).toBeVisible()
+  menuStore.failSave = false
+  await panel.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  expect(menuStore.payload.hidden).toEqual(['stats-search', 'import', 'history'])
+  await expect(menu.getByRole('button', { name: '검색', exact: true })).toHaveCount(0)
+  await expect(menu.getByRole('button', { name: 'Data', exact: true })).toHaveCount(0)
+  await expect(tools.getByRole('button', { name: '변경 이력', exact: true })).toHaveCount(0)
+
+  const other = await browser.newPage({ baseURL, viewport: page.viewportSize() })
+  try {
+    await mockPersonalization(other, { menuStore })
+    const otherMenu = other.locator('.household-primary-tabs')
+    await expect(otherMenu.getByRole('button', { name: '검색', exact: true })).toHaveCount(0)
+    await other.getByRole('button', { name: '메뉴 표시 설정', exact: true }).click()
+    const otherPanel = other.getByRole('region', { name: '메뉴 표시 설정' })
+    await expect(otherPanel.getByLabel('검색', { exact: true })).not.toBeChecked()
+    await otherPanel.getByRole('button', { name: '모두 표시' }).click()
+    await otherPanel.getByRole('button', { name: '저장', exact: true }).click()
+    await expect(otherMenu.getByRole('button', { name: '검색', exact: true })).toBeVisible()
+    expect(menuStore.payload.hidden).toEqual([])
+    await other.getByRole('button', { name: '메뉴 표시 설정', exact: true }).click()
+    for (const checkbox of await otherPanel.getByRole('checkbox').all()) await checkbox.uncheck()
+    await otherPanel.getByRole('button', { name: '저장', exact: true }).click()
+    await expect(otherMenu.getByRole('button')).toHaveCount(0)
+    await expect(other.getByRole('button', { name: '메뉴 표시 설정', exact: true })).toBeVisible()
+    await other.getByRole('button', { name: '메뉴 표시 설정', exact: true }).click()
+    await otherPanel.getByRole('button', { name: '모두 표시' }).click()
+    await otherPanel.getByRole('button', { name: '저장', exact: true }).click()
+    await expect(otherMenu.getByRole('button', { name: '달력 가계부', exact: true })).toBeVisible()
+  } finally { await other.close() }
+})

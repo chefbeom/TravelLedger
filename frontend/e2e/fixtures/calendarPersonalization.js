@@ -38,7 +38,7 @@ export async function serveCalendarStaticBuild(page) {
   })
 }
 
-export async function mockPersonalization(page, { saved = calendarSettings(), failSave = false, conflict = false, layoutUpdatedAt = null, sharedStore = null, entryOverrides = {}, entries = null, dashboardCalendar = [] } = {}) {
+export async function mockPersonalization(page, { saved = calendarSettings(), failSave = false, conflict = false, layoutUpdatedAt = null, sharedStore = null, menuStore = null, entryOverrides = {}, entries = null, dashboardCalendar = [] } = {}) {
   const state = sharedStore || { saved, writes: [], reads: [], failSave, conflict, errors: [] }
   await serveCalendarStaticBuild(page)
   const entry = { id: 7, entryDate: '2026-10-22', entryTime: '12:30', entryType: 'EXPENSE', amount: 15000, title: '검증용 식사', categoryGroupId: 101, categoryDetailId: 102, paymentMethodId: 103, ...entryOverrides }
@@ -61,6 +61,12 @@ export async function mockPersonalization(page, { saved = calendarSettings(), fa
         state.saved = { ...payload, revision: `revision-${state.writes.length + 1}` }
       }
       json = state.saved
+    } else if (path.endsWith('/layout-settings/household-menu-visibility') && menuStore) {
+      if (request.method() === 'PUT') {
+        if (menuStore.failSave) return route.fulfill({ status: 500, json: { message: '저장 실패' } })
+        menuStore.payload = request.postDataJSON().payload
+      }
+      json = { version: 1, payload: menuStore.payload ?? null }
     } else if (path === '/api/account/preferences/household-aggregates') json = { widgets: state.saved.widgets }
     else if (path.endsWith('/layout-settings/household-calendar-view')) json = { version: 3, payload: state.saved.preferences }
     else if (path.endsWith('/layout-settings/household-calendar')) json = { version: 3, payload: state.saved.layout, updatedAt: layoutUpdatedAt }

@@ -166,3 +166,27 @@ test('one-row goal cards keep the title, amount and progress inside the card', a
     expect(first.overflowY).toBeLessThanOrEqual(1)
   }
 })
+
+test('compact large-text cards have no internal scrollbars at different zoom levels', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium-desktop')
+  const saved = twoRowSettings()
+  saved.widgets = saved.widgets.map(widget => ({ ...widget, textSize: 'LARGE' }))
+  await mockPersonalization(page, { saved, entryOverrides: { amount: 10897324 } })
+  for (const width of [1024, 1600, 2560]) {
+    await page.setViewportSize({ width, height: 1000 })
+    for (const zoom of [1, 1.25, 1.5]) {
+      await page.evaluate(value => { document.body.style.zoom = value }, zoom)
+      await expect.poll(async () => {
+        return page.locator('.calendar-widget').evaluateAll(cards => cards.map(card => {
+          const style = getComputedStyle(card)
+          const copy = card.querySelector('.household-aggregate-card__copy').getBoundingClientRect()
+          const rect = card.getBoundingClientRect()
+          return {
+            hasScrollbar: ['auto', 'scroll'].includes(style.overflowY) && card.scrollHeight > card.clientHeight,
+            copyFits: copy.top >= rect.top - 1 && copy.bottom <= rect.bottom + 1,
+          }
+        }))
+      }).toEqual(Array(6).fill({ hasScrollbar: false, copyFits: true }))
+    }
+  }
+})

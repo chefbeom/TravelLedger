@@ -96,6 +96,7 @@ import {
   shiftRange,
 } from '../lib/analytics'
 import PaletteContainer from '../features/palette/components/PaletteContainer.vue'
+import HouseholdMenuSettings from './HouseholdMenuSettings.vue'
 const loadCalendarWorkspace = () => import('./CalendarWorkspace.vue')
 const CalendarWorkspace = defineAsyncComponent(loadCalendarWorkspace)
 const RecurringLedgerWorkspace = defineAsyncComponent(() => import('./RecurringLedgerWorkspace.vue'))
@@ -258,6 +259,8 @@ const householdDirectTabKeys = [
   'import',
   'management',
 ]
+const hiddenHouseholdMenus = ref([])
+const isHouseholdMenuVisible = key => !hiddenHouseholdMenus.value.includes(key)
 const householdAnalysisTabs = [
   { key: 'stats-overview', label: '통계 요약' },
   { key: 'stats-insights', label: '인사이트' },
@@ -1034,6 +1037,9 @@ const dataActionMenuRef = ref(null)
 const dataActionMenuOpen = ref(false)
 const csvExportPin = ref('')
 watch(dataActionMenuOpen, open => { if (!open) csvExportPin.value = '' })
+watch(hiddenHouseholdMenus, hidden => {
+  if (hidden.includes('import')) dataActionMenuOpen.value = false
+})
 const ledgerChangeHistoryPageLabel = computed(() => Math.max(ledgerChangeHistory.totalPages || 0, 1))
 
 function normalizeTitleSuggestionText(value) {
@@ -5871,15 +5877,15 @@ async function activatePayment(paymentId) {
       </div>
 
       <div class="scope-toggle scope-toggle--wrap household-primary-tabs">
-        <button class="button" :class="{ 'button--primary': householdTab === 'dashboard' }" @click="setHouseholdTab('dashboard')">대시보드</button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'calendar' }" @click="setHouseholdTab('calendar')">달력 가계부</button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'recurring-ledger' }" @click="setHouseholdTab('recurring-ledger')">정기결제</button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'record-shares' }" @click="setHouseholdTab('record-shares')">기록 공유<span v-if="shareCounts.ledger" class="record-share-badge" :aria-label="`승인 대기 ${shareCounts.ledger}건`">{{ shareCounts.ledger }}</span></button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'travel-ledger' }" @click="setHouseholdTab('travel-ledger')">여행 가계부</button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'ledger-analysis' }" @click="setHouseholdTab('ledger-analysis')">가계부 분석</button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'stats-search' }" @click="setHouseholdTab('stats-search')">검색</button>
-        <button class="button" :class="{ 'button--primary': householdTab === 'stats-trash' }" @click="setHouseholdTab('stats-trash')">휴지통</button>
-        <div ref="dataActionMenuRef" class="household-data-actions">
+        <button v-if="isHouseholdMenuVisible('dashboard')" class="button" :class="{ 'button--primary': householdTab === 'dashboard' }" @click="setHouseholdTab('dashboard')">대시보드</button>
+        <button v-if="isHouseholdMenuVisible('calendar')" class="button" :class="{ 'button--primary': householdTab === 'calendar' }" @click="setHouseholdTab('calendar')">달력 가계부</button>
+        <button v-if="isHouseholdMenuVisible('recurring-ledger')" class="button" :class="{ 'button--primary': householdTab === 'recurring-ledger' }" @click="setHouseholdTab('recurring-ledger')">정기결제</button>
+        <button v-if="isHouseholdMenuVisible('record-shares')" class="button" :class="{ 'button--primary': householdTab === 'record-shares' }" @click="setHouseholdTab('record-shares')">기록 공유<span v-if="shareCounts.ledger" class="record-share-badge" :aria-label="`승인 대기 ${shareCounts.ledger}건`">{{ shareCounts.ledger }}</span></button>
+        <button v-if="isHouseholdMenuVisible('travel-ledger')" class="button" :class="{ 'button--primary': householdTab === 'travel-ledger' }" @click="setHouseholdTab('travel-ledger')">여행 가계부</button>
+        <button v-if="isHouseholdMenuVisible('ledger-analysis')" class="button" :class="{ 'button--primary': householdTab === 'ledger-analysis' }" @click="setHouseholdTab('ledger-analysis')">가계부 분석</button>
+        <button v-if="isHouseholdMenuVisible('stats-search')" class="button" :class="{ 'button--primary': householdTab === 'stats-search' }" @click="setHouseholdTab('stats-search')">검색</button>
+        <button v-if="isHouseholdMenuVisible('stats-trash')" class="button" :class="{ 'button--primary': householdTab === 'stats-trash' }" @click="setHouseholdTab('stats-trash')">휴지통</button>
+        <div v-if="isHouseholdMenuVisible('import')" ref="dataActionMenuRef" class="household-data-actions">
           <button
             class="button"
             :class="{ 'button--primary': householdTab === 'import' || dataActionMenuOpen }"
@@ -5918,13 +5924,14 @@ async function activatePayment(paymentId) {
             <small>취소·되돌린 기록과 금액 0원 기록은 CSV에서 제외됩니다. 환불은 수입으로 내보내며 원거래 연결은 CSV에 포함되지 않습니다.</small>
           </div>
         </div>
-        <button class="button" :class="{ 'button--primary': householdTab === 'management' }" @click="setHouseholdTab('management')">분류 관리</button>
+        <button v-if="isHouseholdMenuVisible('management')" class="button" :class="{ 'button--primary': householdTab === 'management' }" @click="setHouseholdTab('management')">분류 관리</button>
       </div>
       <nav class="household-inline-tools" aria-label="가계부 빠른 이동">
-        <button class="button button--ghost" type="button" @click="scrollHouseholdToTop">위로</button>
-        <button class="button button--ghost" type="button" @click="scrollHouseholdToBottom">아래로</button>
-        <button class="button button--ghost" type="button" @click="openLedgerChangeHistoryModal">변경 이력</button>
+        <button v-if="isHouseholdMenuVisible('scroll-top')" class="button button--ghost" type="button" @click="scrollHouseholdToTop">위로</button>
+        <button v-if="isHouseholdMenuVisible('scroll-bottom')" class="button button--ghost" type="button" @click="scrollHouseholdToBottom">아래로</button>
+        <button v-if="isHouseholdMenuVisible('history')" class="button button--ghost" type="button" @click="openLedgerChangeHistoryModal">변경 이력</button>
       </nav>
+      <HouseholdMenuSettings @change="hiddenHouseholdMenus = $event" />
     </section>
 
     <PaletteContainer

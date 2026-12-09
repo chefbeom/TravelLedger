@@ -10,6 +10,10 @@
   --ledger-muted: #526b5e;
   --ledger-income: #087a50;
   --ledger-expense: #b83c42;
+  --ledger-status: #e4f3e8;
+  --ledger-text: #183528;
+  --ledger-warning: #fff1dc;
+  --ledger-warning-text: #704607;
 }
 html[data-theme='toss'] .household-workspace {
   --ledger-surface: #101915;
@@ -21,6 +25,48 @@ html[data-theme='toss'] .household-workspace {
   --ledger-muted: #a5b9ac;
   --ledger-income: #85dea6;
   --ledger-expense: #ff9a8d;
+  --ledger-status: #1a3023;
+  --ledger-text: #e9f4ed;
+  --ledger-warning: #372a16;
+  --ledger-warning-text: #ffda94;
+}
+
+/* Legacy dark translucent cards otherwise remain gray in the light theme. */
+html body #household-workspace #ledger-ai-launch-panel .ai-analysis-launch-grid > article {
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 12px !important;
+  background: var(--ledger-inner) !important;
+  box-shadow: none !important;
+}
+html body #household-workspace #ledger-ai-launch-panel .ai-analysis-launch-grid :is(span, small) {
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+html body #household-workspace #ledger-ai-launch-panel .ai-analysis-launch-grid strong {
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body #household-workspace #ledger-ai-launch-panel .ai-analysis-status {
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 10px !important;
+  background: var(--ledger-warning) !important;
+  color: var(--ledger-warning-text) !important;
+  -webkit-text-fill-color: var(--ledger-warning-text) !important;
+}
+html body #household-workspace #ledger-ai-launch-panel .ai-analysis-status.ai-analysis-status--ready {
+  background: var(--ledger-status) !important;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body #household-workspace #ledger-ai-launch-panel .ai-analysis-status :is(strong, span) {
+  color: inherit !important;
+  -webkit-text-fill-color: inherit !important;
+}
+html body #household-workspace .button.button--primary:not(:disabled) {
+  background: var(--ledger-accent) !important;
+  border-color: var(--ledger-accent) !important;
+  color: var(--ledger-accent-text) !important;
+  -webkit-text-fill-color: var(--ledger-accent-text) !important;
 }
 
 html body .app-shell .household-workspace :is(.panel, .record-share-card, .insight-card, .recurring-ledger-total-card) {

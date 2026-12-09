@@ -21760,6 +21760,16 @@ html body .app-shell.app-shell.app-shell .admin-ops-modal__dialog .admin-ai-rout
   opacity: 1 !important;
 }
 
+/* color-scheme: dark already makes Chromium's native date/time glyph light.
+   Inverting it again makes the icon black on a dark input. */
+:root[data-theme='toss'] input[type='date']::-webkit-calendar-picker-indicator,
+:root[data-theme='toss'] input[type='datetime-local']::-webkit-calendar-picker-indicator,
+:root[data-theme='toss'] input[type='month']::-webkit-calendar-picker-indicator,
+:root[data-theme='toss'] input[type='time']::-webkit-calendar-picker-indicator,
+:root[data-theme='toss'] input[type='week']::-webkit-calendar-picker-indicator {
+  filter: none;
+}
+
 :root:not([data-theme='toss']) input[type='file']::file-selector-button {
   background: #e8f8ee !important;
   border: 1px solid rgba(14, 93, 69, 0.24) !important;

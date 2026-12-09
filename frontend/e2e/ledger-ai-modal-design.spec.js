@@ -32,3 +32,81 @@ test('AI ledger analysis retains navigation and input controls in both themes', 
   await modal.getByRole('button', { name: '닫기', exact: true }).click()
   expect(state.errors).toEqual([])
 })
+
+test('analysis elapsed time advances, survives closing the modal, and resets after failure', async ({ page }) => {
+  const state = await mockPersonalization(page)
+  let finishAnalysis
+  let finishLatest
+  const analysisGate = new Promise(resolve => { finishAnalysis = resolve })
+  const latestGate = new Promise(resolve => { finishLatest = resolve })
+  await page.route('**/api/statistics/ai-analysis/status', route => route.fulfill({ json: { configured: true } }))
+  await page.route('**/api/statistics/ai-analysis/latest', async route => {
+    await latestGate
+    await route.fulfill({ json: {} })
+  })
+  await page.route('**/api/statistics/ai-analysis', async route => {
+    await analysisGate
+    await route.fulfill({ status: 503, json: { message: '테스트 분석 실패' } })
+  })
+  await page.getByRole('button', { name: '가계부 분석', exact: true }).click()
+  await page.getByRole('button', { name: 'AI 분석', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'AI 분석 및 기록 관리', exact: true })
+  await modal.getByRole('button', { name: 'AI 분석하기', exact: true }).click()
+  await modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
+  const timer = modal.locator('.ai-progress-card time')
+  await expect(timer).toHaveText('경과 00:00')
+  await expect(modal.getByRole('progressbar', { name: 'AI 분석 진행 중' })).not.toHaveAttribute('aria-valuenow')
+  await expect(timer).not.toHaveText('경과 00:00', { timeout: 5000 })
+  await modal.getByRole('button', { name: '닫기', exact: true }).click()
+  await page.getByRole('button', { name: 'AI 분석', exact: true }).click()
+  await modal.getByRole('button', { name: 'AI 분석하기', exact: true }).click()
+  await expect(timer).not.toHaveText('경과 00:00')
+  finishAnalysis()
+  await expect(modal.getByText('테스트 분석 실패')).toBeVisible()
+  await expect(modal.locator('.ai-progress-card')).toHaveCount(0)
+  await modal.getByRole('button', { name: '기존 결과 불러오기', exact: true }).click()
+  await expect(modal.getByText('기존 분석 결과 불러오는 중')).toBeVisible()
+  await expect(timer).toHaveText('경과 00:00')
+  finishLatest()
+  await expect(modal.locator('.ai-progress-card')).toHaveCount(0)
+  expect(state.errors).toEqual([])
+})
+
+test('successful analysis stops the timer and presents its result', async ({ page }) => {
+  const state = await mockPersonalization(page)
+  let finish
+  const gate = new Promise(resolve => { finish = resolve })
+  await page.route('**/api/statistics/ai-analysis/status', route => route.fulfill({ json: { configured: true } }))
+  await page.route('**/api/statistics/ai-analysis/history?*', route => route.fulfill({ json: { content: [], totalElements: 0, totalPages: 0, page: 0 } }))
+  await page.route('**/api/statistics/ai-analysis', async route => {
+    await gate
+    await route.fulfill({ json: { history: { id: 1, status: 'COMPLETED' }, result: { historyId: 1, mode: 'PERIOD', from: '2026-01-01', to: '2026-01-31', totalExpense: 100, averageDailyExpense: 3, summary: '검증용 분석 결과' } } })
+  })
+  await page.getByRole('button', { name: '가계부 분석', exact: true }).click()
+  await page.getByRole('button', { name: 'AI 분석', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'AI 분석 및 기록 관리', exact: true })
+  await modal.getByRole('button', { name: 'AI 분석하기', exact: true }).click()
+  await modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
+  await expect(modal.locator('.ai-progress-card time')).not.toHaveText('경과 00:00', { timeout: 5000 })
+  finish()
+  await expect(page.locator('.ai-progress-card')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'AI 소비 분석 상세 결과' }).getByText('검증용 분석 결과')).toBeVisible()
+  expect(state.errors).toEqual([])
+})
+
+test('unconfigured analysis displays a readable warning in both themes', async ({ page }) => {
+  await mockPersonalization(page)
+  await page.route('**/api/statistics/ai-analysis/status', route => route.fulfill({ json: { configured: false } }))
+  await page.getByRole('button', { name: '가계부 분석', exact: true }).click()
+  await page.getByRole('button', { name: 'AI 분석', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'AI 분석 및 기록 관리' })
+  await modal.getByRole('button', { name: 'AI 분석하기', exact: true }).click()
+  for (const theme of ['default', 'toss']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value }, theme)
+    const status = modal.locator('.ai-analysis-status')
+    await expect(status).toContainText('설정 필요')
+    await expect(status).toHaveCSS('background-color', theme === 'toss' ? 'rgb(55, 42, 22)' : 'rgb(255, 241, 220)')
+    await expectTextContrast(status.locator('strong'))
+    await expect(modal.getByRole('button', { name: '분석 요청하기' })).toBeDisabled()
+  }
+})

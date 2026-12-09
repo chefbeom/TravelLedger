@@ -515,6 +515,18 @@ const aiAnalysisStatus = ref(null)
 const aiAnalysis = ref(null)
 const aiAnalysisModalRequestKey = ref(0)
 const aiAnalysisLoading = ref(false)
+const aiAnalysisOperation = ref('')
+const aiAnalysisStartedAt = ref(0)
+function beginAiAnalysisOperation(operation) {
+  aiAnalysisOperation.value = operation
+  aiAnalysisStartedAt.value = Date.now()
+  aiAnalysisLoading.value = true
+}
+function endAiAnalysisOperation() {
+  aiAnalysisLoading.value = false
+  aiAnalysisOperation.value = ''
+  aiAnalysisStartedAt.value = 0
+}
 const aiAnalysisError = ref('')
 const aiAnalysisStale = ref(false)
 const aiAnalysisHistoryPage = ref({
@@ -2674,7 +2686,7 @@ async function loadAiAnalysisHistory(page = 0) {
 }
 
 async function loadLatestAiAnalysis() {
-  aiAnalysisLoading.value = true
+  beginAiAnalysisOperation('load')
   aiAnalysisError.value = ''
   setFeedback()
   try {
@@ -2699,7 +2711,7 @@ async function loadLatestAiAnalysis() {
   } catch (error) {
     aiAnalysisError.value = error.message || '기존 AI 분석 결과를 불러오지 못했습니다.'
   } finally {
-    aiAnalysisLoading.value = false
+    endAiAnalysisOperation()
   }
 }
 
@@ -2707,7 +2719,7 @@ async function openAiAnalysisHistory(historyId) {
   if (!historyId) {
     return
   }
-  aiAnalysisLoading.value = true
+  beginAiAnalysisOperation('history')
   aiAnalysisError.value = ''
   try {
     const detail = await fetchLedgerAiAnalysisHistory(historyId)
@@ -2723,13 +2735,13 @@ async function openAiAnalysisHistory(historyId) {
   } catch (error) {
     aiAnalysisError.value = error.message || 'AI 분석 기록을 열지 못했습니다.'
   } finally {
-    aiAnalysisLoading.value = false
+    endAiAnalysisOperation()
   }
 }
 
 async function requestAiAnalysis() {
   const hadPreviousResult = Boolean(aiAnalysis.value)
-  aiAnalysisLoading.value = true
+  beginAiAnalysisOperation('analysis')
   aiAnalysisError.value = ''
   aiAnalysisStale.value = hadPreviousResult
   setFeedback()
@@ -2756,7 +2768,7 @@ async function requestAiAnalysis() {
       aiAnalysisError.value = message
     }
   } finally {
-    aiAnalysisLoading.value = false
+    endAiAnalysisOperation()
   }
 }
 
@@ -2787,7 +2799,7 @@ async function rerunAiAnalysis(historyId) {
     return
   }
   const hadPreviousResult = Boolean(aiAnalysis.value)
-  aiAnalysisLoading.value = true
+  beginAiAnalysisOperation('analysis')
   aiAnalysisError.value = ''
   aiAnalysisStale.value = hadPreviousResult
   setFeedback()
@@ -2810,7 +2822,7 @@ async function rerunAiAnalysis(historyId) {
       aiAnalysisError.value = message
     }
   } finally {
-    aiAnalysisLoading.value = false
+    endAiAnalysisOperation()
   }
 }
 function queueSearchResultsReload() {
@@ -5842,7 +5854,7 @@ async function activatePayment(paymentId) {
 </script>
 
 <template>
-  <div class="workspace-stack household-workspace">
+  <div id="household-workspace" class="workspace-stack household-workspace">
     <RecordShareDialog v-if="entryToShare" kind="LEDGER" :source="entryToShare" @close="entryToShare = null" @shared="entryToShare = null; setFeedback('가계부 공유 요청을 보냈습니다.')" />
     <LedgerAdjustmentDialog v-if="adjustmentDialog.entry" :entry="adjustmentDialog.entry" :mode="adjustmentDialog.mode"
       :categories="categories" :payment-methods="paymentMethods" :busy="adjustmentDialog.busy" :error="adjustmentDialog.error"
@@ -6132,6 +6144,8 @@ async function activatePayment(paymentId) {
       :ai-analysis-status="aiAnalysisStatus"
       :ai-analysis="aiAnalysis"
       :ai-analysis-loading="aiAnalysisLoading"
+      :ai-analysis-operation="aiAnalysisOperation"
+      :ai-analysis-started-at="aiAnalysisStartedAt"
       :ai-analysis-error="aiAnalysisError"
       :ai-analysis-stale="aiAnalysisStale"
       :ai-analysis-history-page="aiAnalysisHistoryPage"

@@ -8,6 +8,9 @@
   --analysis-muted: #506c60;
   --analysis-accent: #137548;
   --analysis-accent-ink: #fff;
+  --analysis-status: #e4f3e8;
+  --analysis-warning: #fff1dc;
+  --analysis-warning-text: #704607;
 }
 html[data-theme='toss'] :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) {
   --analysis-surface: #0b120f;
@@ -18,6 +21,33 @@ html[data-theme='toss'] :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-mod
   --analysis-muted: #abc1b4;
   --analysis-accent: #82dda4;
   --analysis-accent-ink: #10261a;
+  --analysis-status: #1a3023;
+  --analysis-warning: #372a16;
+  --analysis-warning-text: #ffda94;
+}
+html body #ledger-ai-analysis-dialog :is(.ai-analysis-controls, .ledger-ai-modal__empty),
+html body #ledger-ai-result-dialog :is(.ai-result-card, .ai-result-section, .ai-analysis-advisory) {
+  border: 1px solid var(--analysis-border) !important;
+  border-radius: 12px !important;
+  background: var(--analysis-card) !important;
+  color: var(--analysis-text) !important;
+  box-shadow: none !important;
+}
+html body #ledger-ai-analysis-dialog .ai-analysis-status {
+  border: 1px solid var(--analysis-border) !important;
+  border-radius: 10px !important;
+  background: var(--analysis-warning) !important;
+  color: var(--analysis-warning-text) !important;
+  -webkit-text-fill-color: var(--analysis-warning-text) !important;
+}
+html body #ledger-ai-analysis-dialog .ai-analysis-status.ai-analysis-status--ready {
+  background: var(--analysis-status) !important;
+  color: var(--analysis-text) !important;
+  -webkit-text-fill-color: var(--analysis-text) !important;
+}
+html body #ledger-ai-analysis-dialog .ai-analysis-status :is(strong, span) {
+  color: inherit !important;
+  -webkit-text-fill-color: inherit !important;
 }
 html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) {
   background: rgba(4, 12, 8, .72) !important;

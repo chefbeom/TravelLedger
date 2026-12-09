@@ -158,6 +158,14 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  aiAnalysisOperation: {
+    type: String,
+    default: 'analysis',
+  },
+  aiAnalysisStartedAt: {
+    type: Number,
+    default: 0,
+  },
   aiAnalysisError: {
     type: String,
     default: '',
@@ -409,33 +417,15 @@ const aiProgressStartedAt = ref(0)
 const aiProgressTick = ref(Date.now())
 let aiProgressTimerId = null
 
-const aiProgressSteps = [
-  { key: 'queued', label: '요청 접수', detail: '분석 요청을 등록하고 입력 조건을 확인합니다.' },
-  { key: 'dataset', label: '데이터 정리', detail: '선택한 기간의 거래 데이터를 분석용으로 정리합니다.' },
-  { key: 'provider', label: 'AI 응답 대기', detail: 'LM Studio 또는 n8n 응답을 기다립니다. 로컬 모델은 시간이 걸릴 수 있습니다.' },
-  { key: 'save', label: '결과 저장', detail: '분석 결과를 저장하고 화면에 표시할 준비를 합니다.' },
-]
+const aiProgressDescription = computed(() => {
+  if (props.aiAnalysisOperation === 'load') return { title: '기존 분석 결과 불러오는 중', detail: '저장된 분석 결과를 확인하고 있습니다.' }
+  if (props.aiAnalysisOperation === 'history') return { title: '분석 기록 불러오는 중', detail: '선택한 분석 기록을 확인하고 있습니다.' }
+  return { title: 'AI 분석 진행 중', detail: '분석 요청을 처리하고 있습니다. 완료되면 결과가 표시됩니다.' }
+})
 
 const aiProgressElapsedSeconds = computed(() => {
   if (!props.aiAnalysisLoading || !aiProgressStartedAt.value) return 0
   return Math.max(0, Math.floor((aiProgressTick.value - aiProgressStartedAt.value) / 1000))
-})
-
-const aiProgressStepIndex = computed(() => {
-  const seconds = aiProgressElapsedSeconds.value
-  if (seconds < 4) return 0
-  if (seconds < 10) return 1
-  if (seconds < 55) return 2
-  return 3
-})
-
-const aiProgressPercent = computed(() => {
-  if (!props.aiAnalysisLoading) return 100
-  const seconds = aiProgressElapsedSeconds.value
-  if (seconds < 4) return Math.min(22, 8 + seconds * 4)
-  if (seconds < 10) return Math.min(42, 24 + (seconds - 4) * 3)
-  if (seconds < 55) return Math.min(88, 44 + Math.floor((seconds - 10) * 0.95))
-  return Math.min(94, 89 + Math.floor((seconds - 55) * 0.2))
 })
 
 const aiProgressElapsedLabel = computed(() => {
@@ -446,7 +436,18 @@ const aiProgressElapsedLabel = computed(() => {
 })
 
 const aiProgressVisible = computed(() => Boolean(props.aiAnalysisLoading))
-const aiProgressCurrentStep = computed(() => aiProgressSteps[aiProgressStepIndex.value] ?? aiProgressSteps[0])
+
+watch(() => [props.aiAnalysisLoading, props.aiAnalysisStartedAt], ([loading, startedAt]) => {
+  if (aiProgressTimerId !== null) clearInterval(aiProgressTimerId)
+  aiProgressTimerId = null
+  if (!loading) {
+    aiProgressStartedAt.value = 0
+    return
+  }
+  aiProgressStartedAt.value = startedAt || Date.now()
+  aiProgressTick.value = Date.now()
+  aiProgressTimerId = setInterval(() => { aiProgressTick.value = Date.now() }, 1000)
+}, { immediate: true })
 
 const aiHistoryCompletedCount = computed(() => aiAnalysisHistoryItems.value.filter((history) => history.status === 'COMPLETED').length)
 const aiHistoryFailedCount = computed(() => aiAnalysisHistoryItems.value.filter((history) => history.status === 'FAILED').length)
@@ -1218,6 +1219,7 @@ if (typeof window !== 'undefined') {
 }
 
 onBeforeUnmount(() => {
+  if (aiProgressTimerId !== null) clearInterval(aiProgressTimerId)
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', handleAiResultEscape)
   }
@@ -1801,7 +1803,16 @@ watch(
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, var(--ai-mint), var(--ai-mint-strong), #34d399);
-  transition: width 0.45s ease;
+  width: 30%;
+  animation: ai-progress-indeterminate 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes ai-progress-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(335%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-progress-bar span { animation: none; }
 }
 
 .ai-progress-steps {
@@ -2836,7 +2847,7 @@ watch(
 </template>
 
     <template v-else-if="route === 'stats-ai'">
-      <section class="panel ai-analysis-panel ai-analysis-launch-panel">
+      <section id="ledger-ai-launch-panel" class="panel ai-analysis-panel ai-analysis-launch-panel">
         <div class="panel__header">
           <div>
             <h2>가계부 AI 분석</h2>
@@ -2846,7 +2857,7 @@ watch(
 
         <div class="ai-analysis-status" :class="{ 'ai-analysis-status--ready': aiAnalysisStatus?.configured }">
           <strong>{{ aiAnalysisStatus?.configured ? '준비됨' : '설정 필요' }}</strong>
-          <span>{{ aiAnalysisStatus?.message || 'AI 분석 실행 전 provider 설정을 확인해주세요.' }}</span>
+          <span>{{ aiAnalysisStatus?.message || (aiAnalysisStatus?.configured ? 'AI 분석을 사용할 수 있습니다.' : 'AI 분석 실행 전 제공자 설정을 확인해 주세요.') }}</span>
         </div>
 
         <div class="ai-analysis-launch-grid">
@@ -2963,7 +2974,7 @@ watch(
           <button type="button" :class="['ledger-ai-modal__nav-button', { 'is-active': aiAnalysisModalView === 'focus' }]" @click="setAiAnalysisModalView('focus')">분석 초점 정하기</button>
         </nav>
         <section v-if="aiAnalysisModalView === 'analyze'" class="ledger-ai-workspace">
-          <div class="ai-analysis-status" :class="{ 'ai-analysis-status--ready': aiAnalysisStatus?.configured }"><strong>{{ aiAnalysisStatus?.configured ? '준비됨' : '설정 필요' }}</strong><span>{{ aiAnalysisStatus?.message || 'AI 분석 실행 전 provider 설정을 확인해주세요.' }}</span></div>
+          <div class="ai-analysis-status" :class="{ 'ai-analysis-status--ready': aiAnalysisStatus?.configured }"><strong>{{ aiAnalysisStatus?.configured ? '준비됨' : '설정 필요' }}</strong><span>{{ aiAnalysisStatus?.message || (aiAnalysisStatus?.configured ? 'AI 분석을 사용할 수 있습니다.' : 'AI 분석 실행 전 제공자 설정을 확인해 주세요.') }}</span></div>
           <div class="ledger-ai-request-grid">
             <div class="ai-analysis-controls">
               <div class="scope-toggle scope-toggle--wrap"><button class="button" :class="{ 'button--primary': aiAnalysisControls.mode === 'PERIOD' }" type="button" @click="aiAnalysisControls.mode = 'PERIOD'">기간 분석</button><button class="button" :class="{ 'button--primary': aiAnalysisControls.mode === 'COMPARISON' }" type="button" @click="aiAnalysisControls.mode = 'COMPARISON'">비교 분석</button></div>
@@ -2974,10 +2985,10 @@ watch(
           </div>
           <div class="ai-analysis-actions"><button class="button" type="button" :disabled="aiAnalysisLoading" @click="loadLatestAiAnalysisFromModal">기존 결과 불러오기</button><button class="button button--primary" type="button" :disabled="aiAnalysisLoading || aiAnalysisStatus?.configured === false" @click="requestAiAnalysisFromModal">{{ aiAnalysisLoading ? '분석 중...' : '분석 요청하기' }}</button></div>
           <div v-if="aiAnalysisError" class="feedback feedback--error">{{ aiAnalysisError }}</div>
-          <div v-if="aiProgressVisible" class="ai-progress-card" role="status" aria-live="polite"><div class="ai-progress-card__header"><div><strong>AI 분석 진행 중</strong><span>{{ aiProgressCurrentStep.detail }}</span></div><time>{{ aiProgressElapsedLabel }}</time></div><div class="ai-progress-bar" role="progressbar" :aria-valuenow="aiProgressPercent" aria-valuemin="0" aria-valuemax="100" :aria-label="'AI 분석 진행률 ' + aiProgressPercent + '%'"><span :style="{ width: aiProgressPercent + '%' }"></span></div></div>
+          <div v-if="aiProgressVisible" class="ai-progress-card"><div class="ai-progress-card__header"><div role="status"><strong>{{ aiProgressDescription.title }}</strong><span>{{ aiProgressDescription.detail }}</span></div><time aria-label="경과 시간" aria-live="off">경과 {{ aiProgressElapsedLabel }}</time></div><div class="ai-progress-bar" role="progressbar" :aria-label="aiProgressDescription.title"><span></span></div></div>
           <div v-if="aiHasResult" class="ledger-ai-result-preview"><div><strong>{{ aiReportKeySummary || 'AI 분석 결과가 준비되었습니다.' }}</strong><small>{{ formatAiRange(aiAnalysis?.from, aiAnalysis?.to) }} · {{ formatAiMode(aiAnalysis?.mode) }}</small></div><button class="button" type="button" @click="openAiResultModal">상세 보기</button></div><div v-else class="empty-state ai-analysis-empty"><strong>아직 AI 분석 결과가 없습니다.</strong></div>
         </section>
-        <section v-else-if="aiAnalysisModalView === 'history'" class="ledger-ai-workspace"><div class="ai-history-summary-grid"><article><span>전체 기록</span><strong>{{ aiAnalysisHistoryPage?.totalElements ?? 0 }}건</strong></article><article><span>현재 페이지 완료</span><strong>{{ aiHistoryCompletedCount }}건</strong></article><article><span>현재 페이지 실패</span><strong>{{ aiHistoryFailedCount }}건</strong></article></div><div class="field-grid field-grid--five ai-history-filter-grid"><label class="field"><span class="field__label">유형</span><select v-model="aiAnalysisHistoryFilters.mode"><option v-for="option in aiModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label><label class="field"><span class="field__label">분석 기간</span><select v-model="aiAnalysisHistoryFilters.periodType"><option value="">전체</option><option v-for="option in aiPeriodOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label><label class="field"><span class="field__label">생성 시작일</span><input v-model="aiAnalysisHistoryFilters.createdFrom" type="date" /></label><label class="field"><span class="field__label">생성 종료일</span><input v-model="aiAnalysisHistoryFilters.createdTo" type="date" /></label><label class="field"><span class="field__label">비교 여부</span><select v-model="aiAnalysisHistoryFilters.comparisonOnly"><option v-for="option in aiComparisonOnlyOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label></div><div class="ai-analysis-actions"><button class="button" type="button" :disabled="aiAnalysisHistoryLoading" @click="loadAiHistoryPage(0)">{{ aiAnalysisHistoryLoading ? '불러오는 중...' : '기록 새로고침' }}</button></div><div v-if="aiAnalysisHistoryError" class="feedback feedback--error">{{ aiAnalysisHistoryError }}</div><div class="ai-history-list ai-history-list--modal"><article v-if="aiAnalysisLoading" class="ai-history-item ai-history-item--pending"><div><strong>현재 AI 분석 요청 처리 중</strong><small>완료되면 결과 이력에 저장됩니다. {{ aiProgressElapsedLabel }} 경과</small></div><span class="ai-history-status ai-history-status--running">분석 중</span></article><article v-for="history in aiAnalysisHistoryItems" :key="history.id" class="ai-history-item"><div><div class="ai-history-item__titleline"><strong>{{ history.title }}</strong><span :class="['ai-history-status', 'ai-history-status--' + String(history.status || '').toLowerCase()]">{{ formatAiStatus(history.status) }}</span></div><span>{{ formatAiMode(history.mode) }} · {{ formatAiPeriod(history.periodType) }}</span><small>{{ formatAiRange(history.from, history.to) }}<template v-if="history.compareFrom"> vs {{ formatAiRange(history.compareFrom, history.compareTo) }}</template></small><p>{{ history.summary || history.errorMessage || '저장된 요약이 없습니다.' }}</p><small>{{ formatAiCreatedAt(history.createdAt) }}</small></div><div class="ai-history-item__actions"><button class="button" type="button" @click="emit('open-ai-analysis-history', history.id)">내용 보기</button><button class="button button--secondary" type="button" :disabled="aiAnalysisLoading || history.status !== 'COMPLETED'" @click="printAiHistory(history.id)">PDF 저장</button><button class="button button--secondary" type="button" :disabled="aiAnalysisLoading || aiAnalysisStatus?.configured === false" @click="emit('rerun-ai-analysis', history.id)">재분석</button><button class="button button--danger" type="button" :disabled="aiAnalysisLoading" @click="deleteAiHistoryFromModal(history)">삭제</button></div></article><div v-if="!aiAnalysisHistoryLoading && !aiAnalysisHistoryItems.length" class="empty-state ai-analysis-empty"><strong>저장된 AI 분석 기록이 없습니다.</strong></div></div><div class="pagination-row"><button class="button" type="button" :disabled="(aiAnalysisHistoryPage?.page ?? 0) <= 0" @click="loadAiHistoryPage((aiAnalysisHistoryPage?.page ?? 0) - 1)">이전</button><span>{{ (aiAnalysisHistoryPage?.page ?? 0) + 1 }} / {{ aiHistoryTotalPages }}</span><button class="button" type="button" :disabled="(aiAnalysisHistoryPage?.page ?? 0) >= aiHistoryTotalPages - 1" @click="loadAiHistoryPage((aiAnalysisHistoryPage?.page ?? 0) + 1)">다음</button></div></section>
+        <section v-else-if="aiAnalysisModalView === 'history'" class="ledger-ai-workspace"><div class="ai-history-summary-grid"><article><span>전체 기록</span><strong>{{ aiAnalysisHistoryPage?.totalElements ?? 0 }}건</strong></article><article><span>현재 페이지 완료</span><strong>{{ aiHistoryCompletedCount }}건</strong></article><article><span>현재 페이지 실패</span><strong>{{ aiHistoryFailedCount }}건</strong></article></div><div class="field-grid field-grid--five ai-history-filter-grid"><label class="field"><span class="field__label">유형</span><select v-model="aiAnalysisHistoryFilters.mode"><option v-for="option in aiModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label><label class="field"><span class="field__label">분석 기간</span><select v-model="aiAnalysisHistoryFilters.periodType"><option value="">전체</option><option v-for="option in aiPeriodOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label><label class="field"><span class="field__label">생성 시작일</span><input v-model="aiAnalysisHistoryFilters.createdFrom" type="date" /></label><label class="field"><span class="field__label">생성 종료일</span><input v-model="aiAnalysisHistoryFilters.createdTo" type="date" /></label><label class="field"><span class="field__label">비교 여부</span><select v-model="aiAnalysisHistoryFilters.comparisonOnly"><option v-for="option in aiComparisonOnlyOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label></div><div class="ai-analysis-actions"><button class="button" type="button" :disabled="aiAnalysisHistoryLoading" @click="loadAiHistoryPage(0)">{{ aiAnalysisHistoryLoading ? '불러오는 중...' : '기록 새로고침' }}</button></div><div v-if="aiAnalysisHistoryError" class="feedback feedback--error">{{ aiAnalysisHistoryError }}</div><div class="ai-history-list ai-history-list--modal"><article v-if="aiAnalysisLoading && aiAnalysisOperation === 'analysis'" class="ai-history-item ai-history-item--pending"><div><strong>현재 AI 분석 요청 처리 중</strong><small>완료되면 결과 이력에 저장됩니다. {{ aiProgressElapsedLabel }} 경과</small></div><span class="ai-history-status ai-history-status--running">분석 중</span></article><article v-for="history in aiAnalysisHistoryItems" :key="history.id" class="ai-history-item"><div><div class="ai-history-item__titleline"><strong>{{ history.title }}</strong><span :class="['ai-history-status', 'ai-history-status--' + String(history.status || '').toLowerCase()]">{{ formatAiStatus(history.status) }}</span></div><span>{{ formatAiMode(history.mode) }} · {{ formatAiPeriod(history.periodType) }}</span><small>{{ formatAiRange(history.from, history.to) }}<template v-if="history.compareFrom"> vs {{ formatAiRange(history.compareFrom, history.compareTo) }}</template></small><p>{{ history.summary || history.errorMessage || '저장된 요약이 없습니다.' }}</p><small>{{ formatAiCreatedAt(history.createdAt) }}</small></div><div class="ai-history-item__actions"><button class="button" type="button" @click="emit('open-ai-analysis-history', history.id)">내용 보기</button><button class="button button--secondary" type="button" :disabled="aiAnalysisLoading || history.status !== 'COMPLETED'" @click="printAiHistory(history.id)">PDF 저장</button><button class="button button--secondary" type="button" :disabled="aiAnalysisLoading || aiAnalysisStatus?.configured === false" @click="emit('rerun-ai-analysis', history.id)">재분석</button><button class="button button--danger" type="button" :disabled="aiAnalysisLoading" @click="deleteAiHistoryFromModal(history)">삭제</button></div></article><div v-if="!aiAnalysisHistoryLoading && !aiAnalysisHistoryItems.length" class="empty-state ai-analysis-empty"><strong>저장된 AI 분석 기록이 없습니다.</strong></div></div><div class="pagination-row"><button class="button" type="button" :disabled="(aiAnalysisHistoryPage?.page ?? 0) <= 0" @click="loadAiHistoryPage((aiAnalysisHistoryPage?.page ?? 0) - 1)">이전</button><span>{{ (aiAnalysisHistoryPage?.page ?? 0) + 1 }} / {{ aiHistoryTotalPages }}</span><button class="button" type="button" :disabled="(aiAnalysisHistoryPage?.page ?? 0) >= aiHistoryTotalPages - 1" @click="loadAiHistoryPage((aiAnalysisHistoryPage?.page ?? 0) + 1)">다음</button></div></section>
         <section v-else-if="aiAnalysisModalView === 'focus'" class="ledger-ai-workspace ledger-ai-workspace--focus"><div class="ledger-ai-focus-editor"><label class="ledger-ai-switch"><input v-model="aiAnalysisControls.focusEnabled" type="checkbox" /><span>분석 요청 초점 사용</span></label><label class="field"><span class="field__label">요청 초점</span><select v-model="aiAnalysisControls.focusPreset" :disabled="!aiAnalysisControls.focusEnabled"><option v-for="option in aiFocusPresetOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label><textarea v-if="aiAnalysisControls.focusPreset === 'CUSTOM'" v-model="aiAnalysisControls.focusCustomText" :disabled="!aiAnalysisControls.focusEnabled" maxlength="500" placeholder="예: 지난달보다 늘어난 구독비와 줄일 수 있는 결제수단 중심으로 봐줘."></textarea></div><div class="ledger-ai-focus-presets"><article v-for="option in aiFocusPresetOptions" :key="option.value" :class="{ 'is-selected': aiAnalysisControls.focusPreset === option.value }" @click="aiAnalysisControls.focusPreset = option.value"><strong>{{ option.label }}</strong></article></div></section>
         <div v-else class="ledger-ai-modal__empty"><strong>원하는 작업을 선택하세요.</strong></div>
       </section>

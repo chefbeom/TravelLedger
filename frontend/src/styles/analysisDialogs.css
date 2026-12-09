@@ -1,0 +1,201 @@
+/* Shared appearance for image review, AI analysis and the AI result report. */
+:is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) {
+  --analysis-surface: #fafcf9;
+  --analysis-card: #f1f6f1;
+  --analysis-field: #fff;
+  --analysis-border: #d4e3d8;
+  --analysis-text: #183328;
+  --analysis-muted: #506c60;
+  --analysis-accent: #137548;
+  --analysis-accent-ink: #fff;
+}
+html[data-theme='toss'] :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) {
+  --analysis-surface: #0b120f;
+  --analysis-card: #111c16;
+  --analysis-field: #0b120f;
+  --analysis-border: #2b4033;
+  --analysis-text: #edf8f1;
+  --analysis-muted: #abc1b4;
+  --analysis-accent: #82dda4;
+  --analysis-accent-ink: #10261a;
+}
+html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) {
+  background: rgba(4, 12, 8, .72) !important;
+}
+html body .receipt-ocr-modal.receipt-ocr-modal .receipt-ocr-modal__dialog,
+html body .ledger-ai-modal.ledger-ai-modal .ledger-ai-modal__dialog,
+html body .ai-result-modal.ai-result-modal .ai-result-modal__dialog {
+  background: var(--analysis-surface) !important;
+  border: 1px solid var(--analysis-border) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 22px 70px #0006 !important;
+  color: var(--analysis-text) !important;
+  -webkit-text-fill-color: var(--analysis-text) !important;
+}
+html body :is(#receipt-analysis-dialog, #ledger-ai-analysis-dialog, #ledger-ai-result-dialog) {
+  background: var(--analysis-surface) !important;
+  border-color: var(--analysis-border) !important;
+  border-radius: 16px !important;
+  color: var(--analysis-text) !important;
+  -webkit-text-fill-color: var(--analysis-text) !important;
+}
+html body :is(.receipt-ocr-modal__header, .ledger-ai-modal__header, .ai-result-modal__header) {
+  align-items: flex-start;
+  gap: 16px;
+}
+html body :is(.receipt-ocr-modal__eyebrow, .ledger-ai-modal__eyebrow, .ai-result-modal__eyebrow) {
+  color: var(--analysis-accent) !important;
+  -webkit-text-fill-color: var(--analysis-accent) !important;
+  font-weight: 800;
+}
+html body :is(.receipt-ocr-modal__header h2, .ledger-ai-modal__header h2, .ai-result-modal__header h2) {
+  color: var(--analysis-text) !important;
+  -webkit-text-fill-color: var(--analysis-text) !important;
+}
+html body :is(.receipt-ocr-modal__nav, .ledger-ai-modal__nav) {
+  display: flex !important;
+  gap: 4px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--analysis-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  overflow-x: auto;
+}
+html body :is(.receipt-ocr-modal__nav-button, .ledger-ai-modal__nav-button) {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 10px 16px !important;
+  border: 0 !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--analysis-muted) !important;
+  -webkit-text-fill-color: currentColor !important;
+  box-shadow: none !important;
+}
+html body .receipt-ocr-modal .receipt-ocr-modal__nav-button.is-active,
+html body .ledger-ai-modal .ledger-ai-modal__nav-button.is-active {
+  border-bottom-color: var(--analysis-accent) !important;
+  color: var(--analysis-text) !important;
+  font-weight: 800;
+}
+html body .receipt-ocr-modal.receipt-ocr-modal .receipt-ocr-modal__nav-button.is-active { border-bottom: 2px solid var(--analysis-accent) !important; }
+html body .receipt-ocr-modal.receipt-ocr-modal .receipt-ocr-modal__nav-button {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+:root:root:root body .receipt-ocr-modal .receipt-ocr-modal__nav-button.is-active {
+  border-bottom: 2px solid var(--analysis-accent) !important;
+}
+html body #receipt-analysis-tabs .receipt-ocr-modal__nav-button {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important;
+  color: var(--analysis-muted) !important;
+  -webkit-text-fill-color: var(--analysis-muted) !important;
+}
+html body #receipt-analysis-tabs .receipt-ocr-modal__nav-button.is-active {
+  border-bottom-color: var(--analysis-accent) !important;
+  color: var(--analysis-text) !important;
+  -webkit-text-fill-color: var(--analysis-text) !important;
+}
+html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) :is(.button, button.button) {
+  border-radius: 9px !important;
+}
+html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) .button--primary {
+  background: var(--analysis-accent) !important;
+  border-color: var(--analysis-accent) !important;
+  color: var(--analysis-accent-ink) !important;
+  -webkit-text-fill-color: var(--analysis-accent-ink) !important;
+}
+html body :is(#receipt-analysis-dialog, #ledger-ai-analysis-dialog, #ledger-ai-result-dialog) .button--primary {
+  background: var(--analysis-accent) !important;
+  border-color: var(--analysis-accent) !important;
+  color: var(--analysis-accent-ink) !important;
+  -webkit-text-fill-color: var(--analysis-accent-ink) !important;
+}
+html body #ledger-ai-analysis-dialog .ledger-ai-modal__nav-button:not(.is-active) {
+  background: transparent !important;
+  color: var(--analysis-muted) !important;
+  -webkit-text-fill-color: var(--analysis-muted) !important;
+}
+html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) :is(input:not([type='file']):not([type='checkbox']):not([type='radio']), select, textarea),
+html body :is(#receipt-analysis-dialog, #ledger-ai-analysis-dialog, #ledger-ai-result-dialog) :is(input:not([type='file']):not([type='checkbox']):not([type='radio']), select, textarea) {
+  min-width: 0;
+  border: 1px solid var(--analysis-border) !important;
+  border-radius: 8px !important;
+  background: var(--analysis-field) !important;
+  color: var(--analysis-text) !important;
+  -webkit-text-fill-color: var(--analysis-text) !important;
+}
+html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--analysis-accent) !important;
+  outline-offset: 2px;
+}
+html body :is(.receipt-ocr-modal__toolbar, .receipt-ocr-review-card, .receipt-ocr-review-entry,
+  .receipt-ocr-history__request-group, .receipt-history-tile, .receipt-ocr-prompt-box,
+  .receipt-ocr-welcome, .receipt-ocr-welcome__steps article, .receipt-ocr-batch-progress,
+  .ledger-ai-request-grid, .ledger-ai-focus-summary, .ledger-ai-focus-editor,
+  .ledger-ai-focus-presets article, .ledger-ai-result-preview, .ai-history-item,
+  .ai-history-summary-grid article, .ai-progress-card, .ai-result-modal__body) {
+  border: 1px solid var(--analysis-border) !important;
+  border-radius: 12px !important;
+  background: var(--analysis-card) !important;
+  box-shadow: none !important;
+}
+html body :is(.receipt-ocr-review-card__preview, .receipt-ocr-text-panel, .receipt-history-thumbnail) {
+  border: 1px solid var(--analysis-border) !important;
+  border-radius: 10px !important;
+  background: var(--analysis-field) !important;
+  overflow: hidden;
+}
+html body :is(.receipt-ocr-review-card__message, .receipt-ocr-history__date-header,
+  .receipt-ocr-history__request-header time, .receipt-ocr-control-label,
+  .ledger-ai-workspace small, .ai-result-modal__body p) {
+  color: var(--analysis-muted) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body .receipt-ocr-modal__type-button {
+  border-radius: 999px !important;
+  border-color: var(--analysis-border) !important;
+}
+html body .receipt-ocr-modal__type-button.is-active {
+  background: var(--analysis-accent) !important;
+  color: var(--analysis-accent-ink) !important;
+  -webkit-text-fill-color: var(--analysis-accent-ink) !important;
+}
+html body #receipt-analysis-dialog .receipt-ocr-modal__type-button.is-active {
+  background: var(--analysis-accent) !important;
+  border-color: var(--analysis-accent) !important;
+  color: var(--analysis-accent-ink) !important;
+  -webkit-text-fill-color: var(--analysis-accent-ink) !important;
+}
+html body .receipt-ocr-modal__empty--compact {
+  border: 1px dashed var(--analysis-border) !important;
+  border-radius: 10px;
+  background: transparent !important;
+  padding: 12px 16px;
+}
+html body .receipt-ocr-history__date-header strong { color: var(--analysis-accent) !important; -webkit-text-fill-color: var(--analysis-accent) !important; }
+html body .receipt-ocr-history__request-group { padding: 12px 16px !important; }
+html body .receipt-ocr-history__item { border-color: var(--analysis-border) !important; }
+html body .receipt-ocr-review-entry.is-approved,
+html body .receipt-ocr-review-entry.is-applied { border-color: var(--analysis-accent) !important; }
+html body .ledger-ai-workspace { gap: 14px; }
+html body .ledger-ai-request-grid { padding: 16px; gap: 16px; }
+html body .ledger-ai-focus-summary, html body .ledger-ai-focus-editor { padding: 14px; }
+html body .ai-history-item { padding: 14px; }
+html body .ai-history-summary-grid article { padding: 14px; }
+
+@media (max-width: 720px) {
+  html body :is(.receipt-ocr-modal__dialog, .ledger-ai-modal__dialog, .ai-result-modal__dialog) {
+    border-radius: 12px !important;
+    max-width: calc(100vw - 16px) !important;
+  }
+  html body :is(.receipt-ocr-modal__nav-button, .ledger-ai-modal__nav-button) { padding-inline: 10px !important; }
+  html body :is(.receipt-ocr-review-card, .receipt-ocr-review-entry, .receipt-ocr-history__request-group) { padding: 12px !important; }
+  html body :is(.receipt-ocr-modal, .ledger-ai-modal, .ai-result-modal) :is(.button, button.button) { min-height: 44px; }
+}

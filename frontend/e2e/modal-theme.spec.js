@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
+import { serveCalendarStaticBuild } from './fixtures/calendarPersonalization.js'
 
 const modalFixtures = [
   ['travel-modal', 'travel-modal__dialog'],
@@ -25,6 +26,11 @@ async function renderModalFixture(page, overlayClass, panelClass) {
 
     const panelElement = document.createElement('section')
     panelElement.className = panel
+    panelElement.id = ({
+      'receipt-ocr-modal': 'receipt-analysis-dialog',
+      'ledger-ai-modal': 'ledger-ai-analysis-dialog',
+      'ai-result-modal': 'ledger-ai-result-dialog',
+    })[overlay] || ''
     panelElement.innerHTML = `
       <h2>Theme contract</h2>
       <label class="field__label" for="modal-theme-input">Field</label>
@@ -77,27 +83,29 @@ function expectReadable(colors) {
 }
 
 test('representative modal surfaces follow light and dark theme tokens', async ({ page }) => {
+  await serveCalendarStaticBuild(page)
   await page.goto('/')
   await expect(page.locator('#app')).toBeVisible()
 
   for (const [overlayClass, panelClass] of modalFixtures) {
     await renderModalFixture(page, overlayClass, panelClass)
+    const analysisModal = ['receipt-ocr-modal', 'ledger-ai-modal', 'ai-result-modal'].includes(overlayClass)
 
     await page.evaluate(() => document.documentElement.removeAttribute('data-theme'))
     await expect.poll(() => modalColors(page, panelClass), { message: panelClass }).toMatchObject({
-      panelBackground: 'rgb(244, 241, 232)',
-      inputBackground: 'rgb(250, 248, 242)',
+      panelBackground: analysisModal ? 'rgb(250, 252, 249)' : 'rgb(244, 241, 232)',
+      inputBackground: analysisModal ? 'rgb(255, 255, 255)' : 'rgb(250, 248, 242)',
       mediaBackground: 'rgb(52, 78, 65)',
-      panelRadius: '0px',
+      panelRadius: analysisModal ? '16px' : '0px',
     })
     expectReadable(await modalColors(page, panelClass))
 
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'toss'))
     await expect.poll(() => modalColors(page, panelClass), { message: panelClass }).toMatchObject({
-      panelBackground: 'rgb(23, 31, 34)',
-      inputBackground: 'rgb(27, 35, 37)',
+      panelBackground: analysisModal ? 'rgb(11, 18, 15)' : 'rgb(23, 31, 34)',
+      inputBackground: analysisModal ? 'rgb(11, 18, 15)' : 'rgb(27, 35, 37)',
       mediaBackground: 'rgb(32, 42, 45)',
-      panelRadius: '0px',
+      panelRadius: analysisModal ? '16px' : '0px',
     })
     expectReadable(await modalColors(page, panelClass))
   }
@@ -111,6 +119,7 @@ test('AI result window stays above the analysis manager modal', () => {
   expect(resultLayer).toBeGreaterThan(managerLayer)
 })
 test('global Escape closes the topmost accessible modal', async ({ page }) => {
+  await serveCalendarStaticBuild(page)
   await page.goto('/')
   await expect(page.locator('#app')).toBeVisible()
 

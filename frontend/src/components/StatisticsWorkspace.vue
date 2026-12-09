@@ -2949,7 +2949,7 @@ watch(
 
   <Teleport to="body">
     <div v-if="aiAnalysisModalOpen" v-show="!aiResultModalOpen" class="ledger-ai-modal" @keydown.esc="closeAiAnalysisModal" @wheel.stop>
-      <section class="ledger-ai-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-ai-modal-title">
+      <section id="ledger-ai-analysis-dialog" class="ledger-ai-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-ai-modal-title">
         <header class="ledger-ai-modal__header">
           <div>
             <p class="ledger-ai-modal__eyebrow">가계부 AI 분석</p>
@@ -2985,7 +2985,7 @@ watch(
   </Teleport>
   <Teleport to="body">
     <div v-if="aiResultModalOpen && aiHasResult" class="ai-result-modal" @keydown.esc="closeAiResultModal">
-      <section class="ai-result-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ai-result-modal-title">
+      <section id="ledger-ai-result-dialog" class="ai-result-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ai-result-modal-title">
         <header class="ai-result-modal__header">
           <div>
             <span class="ai-result-modal__eyebrow">AI ANALYSIS REPORT</span>

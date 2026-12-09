@@ -188,9 +188,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="workspace-stack">
-    <section class="panel">
+  <div :id="kind === 'LEDGER' ? 'ledger-sharing-workspace' : undefined" :class="['workspace-stack', 'record-sharing-workspace', { 'record-sharing-workspace--ledger': kind === 'LEDGER' }]">
+    <section class="panel record-sharing-overview">
       <div class="panel__header"><div><h2>{{ kind === 'LEDGER' ? '가계부 기록 공유' : '공유받은 여행' }}</h2><p>{{ kind === 'LEDGER' ? '승인한 기록만 내 가계부에 등록됩니다. 가져오기 전에 내용을 수정할 수 있습니다.' : '그룹에서 공유받은 여행을 수락하고 사진·지도·경로를 읽기 전용으로 감상하세요.' }}</p></div><button class="button button--ghost" :disabled="loading || busy" @click="load">새로고침</button></div>
+      <div class="record-share-inbox">
       <div class="record-share-toolbar"><div class="scope-toggle"><button class="button" :class="{ 'button--primary': !sent }" :disabled="busy" @click="switchList(false)">받은 기록</button><button class="button" :class="{ 'button--primary': sent }" :disabled="busy" @click="switchList(true)">보낸 기록</button></div><label class="field"><span>처리 상태</span><select v-model="status" :disabled="busy" @change="page = 0; load()"><option value="">전체</option><option v-for="(label, value) in statusLabels" :key="value" :value="value">{{ label }}</option></select></label><span>{{ result.totalElements }}건</span></div>
       <p v-if="error" role="alert" class="record-share-error">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
       <p v-if="loading" aria-live="polite">공유 기록을 불러오는 중…</p>
@@ -206,16 +207,17 @@ onMounted(async () => {
         <p v-if="!result.items.length" class="panel__empty">해당 조건의 공유 기록이 없습니다.</p>
       </div>
       <div v-if="result.totalPages > 1" class="panel__actions"><button class="button" :disabled="page === 0 || loading || busy" @click="page--; load()">이전</button><span>{{ page + 1 }} / {{ result.totalPages }}</span><button class="button" :disabled="page + 1 >= result.totalPages || loading || busy" @click="page++; load()">다음</button></div>
+      </div>
     </section>
 
     <details class="panel record-share-groups" open>
       <summary>공유 그룹 관리 · {{ groups.length }}개</summary>
-      <p class="record-share-hint">그룹은 공유할 사람을 관리하는 목록입니다. 그룹에 추가해도 기록이 자동으로 공유되지는 않으며, 공유할 때 받는 사람을 선택합니다.</p>
       <p v-if="groupError" class="record-share-error" role="alert">{{ groupError }}</p>
       <p v-if="groupMessage" role="status">{{ groupMessage }}</p>
       <div class="record-share-group-layout">
         <section class="record-share-section" aria-labelledby="saved-share-groups-title">
           <div class="record-share-section__header"><h3 id="saved-share-groups-title">저장된 공유 그룹</h3><span class="record-share-state">{{ groups.length }}개</span></div>
+          <p class="record-share-hint">그룹에 추가해도 기록이 자동으로 공유되지는 않으며, 공유할 때 받는 사람을 선택합니다.</p>
           <p v-if="!groups.length" class="panel__empty">아직 그룹이 없습니다. 새 그룹 이름을 입력하고 검색 결과에서 멤버를 추가한 뒤 저장해 주세요.</p>
           <div class="record-share-list">
             <article v-for="group in groups" :key="group.id" class="record-share-group-card" :data-editing="groupForm.editing && String(groupForm.id) === String(group.id) ? 'true' : null" :aria-label="`${group.name} 공유 그룹`">
@@ -223,7 +225,7 @@ onMounted(async () => {
               <details class="record-share-group-card__members" :open="group.members.length <= 3">
                 <summary>멤버 {{ group.members.length }}명</summary>
                 <ul class="record-share-group-members">
-                  <li v-for="member in group.members" :key="member.userId"><div><strong>{{ member.displayName }}{{ member.self ? ' (나)' : '' }}</strong><small>{{ member.loginId }}</small></div><span class="record-share-state">{{ String(member.userId) === String(group.ownerId) ? '관리자' : '멤버' }}</span></li>
+                  <li v-for="member in group.members" :key="member.userId"><span class="record-share-avatar" aria-hidden="true">{{ (member.displayName || member.loginId || '?').slice(0, 1) }}</span><div><strong>{{ member.displayName }}{{ member.self ? ' (나)' : '' }}</strong><small>{{ member.loginId }}</small></div><span class="record-share-state">{{ String(member.userId) === String(group.ownerId) ? '관리자' : '멤버' }}</span></li>
                 </ul>
               </details>
               <div v-if="ownsGroup(group)" class="record-share-card__actions"><button class="button button--ghost" :disabled="busy" @click="editGroup(group)">멤버 수정</button><button class="button button--danger" :disabled="busy" @click="removeGroup(group)">그룹 삭제</button></div>

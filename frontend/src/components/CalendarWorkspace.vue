@@ -4293,7 +4293,7 @@ defineExpose({
       data-no-drag="true" @keydown.esc="closeReceiptOcrModal"
       @wheel="handleReceiptOcrModalWheel"
     >
-      <section :class="['receipt-ocr-modal__dialog', { 'receipt-ocr-modal__dialog--batch-progress': receiptBatchProgress?.total, 'receipt-ocr-modal__dialog--review-list': receiptOcrView !== 'rules' && receiptVisibleReviewItems.length, 'receipt-ocr-modal__dialog--history-detail': isReceiptHistoryDetailOpen }]" role="dialog" aria-modal="true" aria-labelledby="receipt-ocr-modal-title">
+      <section id="receipt-analysis-dialog" :class="['receipt-ocr-modal__dialog', { 'receipt-ocr-modal__dialog--batch-progress': receiptBatchProgress?.total, 'receipt-ocr-modal__dialog--review-list': receiptOcrView !== 'rules' && receiptVisibleReviewItems.length, 'receipt-ocr-modal__dialog--history-detail': isReceiptHistoryDetailOpen }]" role="dialog" aria-modal="true" aria-labelledby="receipt-ocr-modal-title">
         <header class="receipt-ocr-modal__header">
           <div>
             <p class="receipt-ocr-modal__eyebrow">거래 이미지 AI 분석</p>
@@ -4302,7 +4302,7 @@ defineExpose({
           <button type="button" class="button button--ghost" data-modal-close @click="closeReceiptOcrModal">닫기</button>
         </header>
 
-        <nav class="receipt-ocr-modal__nav" aria-label="이미지 분석 메뉴">
+        <nav id="receipt-analysis-tabs" class="receipt-ocr-modal__nav" aria-label="이미지 분석 메뉴">
           <button
             type="button"
             :class="['receipt-ocr-modal__nav-button', { 'is-active': receiptOcrView === 'analyze' }]"

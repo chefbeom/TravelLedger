@@ -552,19 +552,17 @@ function formatRuleSchedule(rule) {
         </div>
 
         <div class="stack-form">
+          <fieldset class="recurring-ledger-type">
+            <legend class="field__label">구분</legend>
+            <label><input v-model="form.entryType" type="radio" value="EXPENSE" /><span>지출</span></label>
+            <label><input v-model="form.entryType" type="radio" value="INCOME" /><span>수입</span></label>
+          </fieldset>
           <label class="field">
             <span class="field__label">제목</span>
             <input v-model="form.title" type="text" maxlength="120" placeholder="예: 넷플릭스 구독료, 월급" />
           </label>
 
           <div class="recurring-ledger-field-grid">
-            <label class="field">
-              <span class="field__label">구분</span>
-              <select v-model="form.entryType">
-                <option value="EXPENSE">지출</option>
-                <option value="INCOME">수입</option>
-              </select>
-            </label>
             <label class="field">
               <span class="field__label">금액</span>
               <input v-model="form.amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0" />
@@ -707,6 +705,9 @@ function formatRuleSchedule(rule) {
               <strong>{{ formatLedgerAmount(recurringTotals.expense) }}</strong>
               <small>등록된 출금 규칙 금액 합계</small>
             </article>
+            <article class="recurring-ledger-total-card">
+              <span>등록 건수</span><strong>{{ rules.length }}건</strong><small>일시정지 포함</small>
+            </article>
           </div>
           <p class="recurring-ledger-totals__hint">일시정지된 규칙을 포함한 등록 금액 합계이며, 반복 주기에 따른 월 환산값은 아닙니다.</p>
 
@@ -753,8 +754,12 @@ function formatRuleSchedule(rule) {
                   <span :class="['chip', rule.entryType === 'INCOME' ? 'chip--income' : 'chip--expense']">{{ entryTypeLabel(rule.entryType) }}</span>
                   <span v-if="!rule.active" class="chip chip--neutral">일시정지</span>
                 </div>
-                <p :title="`${formatLedgerAmount(rule.amount)} · ${formatRuleSchedule(rule)} · ${formatCategory(rule)}`">{{ formatLedgerAmount(rule.amount) }} · {{ formatRuleSchedule(rule) }} · {{ formatCategory(rule) }}</p>
-                <small v-if="rule.active && rule.nextDueDate" class="recurring-ledger-item__due">다음 예정 {{ formatDate(rule.nextDueDate) }}</small>
+                <p :title="formatCategory(rule)">{{ formatRuleSchedule(rule) }} · {{ formatCategory(rule) }}</p>
+              </div>
+              <div class="recurring-ledger-item__details">
+                <span class="recurring-ledger-item__due">{{ rule.active && rule.nextDueDate ? `다음 예정 ${formatDate(rule.nextDueDate)}` : '예정일 없음' }}</span>
+                <span class="recurring-ledger-item__mode">{{ modeLabel(rule.mode) }}</span>
+                <strong :class="rule.entryType === 'INCOME' ? 'recurring-ledger-amount--income' : 'recurring-ledger-amount--expense'">{{ formatLedgerAmount(rule.amount) }}</strong>
               </div>
               <div class="recurring-ledger-item__actions">
                 <button class="button button--secondary" type="button" :disabled="isSubmitting" @click="editRule(rule)">수정</button>

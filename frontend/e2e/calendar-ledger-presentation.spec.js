@@ -42,7 +42,7 @@ test('recurring rules, calendar and transaction sheet preserve the stored won am
   await expect(amountInput).toHaveValue('4899.99')
   await amountInput.fill('4900')
   await page.getByTestId('recurring-rule-save').click()
-  await expect(item).toContainText(/₩4,900 ·/)
+  await expect(item.locator('.recurring-ledger-item__details strong')).toHaveText('₩4,900')
   expect(rule.amount).toBe(4900)
 })
 

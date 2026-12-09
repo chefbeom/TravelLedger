@@ -9,6 +9,9 @@ import './styles/calendarAggregateCharts.css'
 import './styles/loginExperience.css'
 import './styles/quickEntry.css'
 import './styles/ledgerCalendar.css'
+import './styles/householdDesign.css'
+import './styles/analysisDialogs.css'
+import './styles/recordSharingDesign.css'
 import App from './App.vue'
 
 createApp(App).use(createPinia()).mount('#app')

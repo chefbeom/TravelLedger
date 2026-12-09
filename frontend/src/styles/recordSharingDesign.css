@@ -1,0 +1,77 @@
+/* The ledger sharing workspace has its own surfaces; travel sharing keeps its layout. */
+.record-sharing-workspace--ledger {
+  --share-surface: #f2f7f3;
+  --share-inner: #fff;
+  --share-line: #d2e2d6;
+  --share-text: #183528;
+  --share-muted: #506d5d;
+  --share-accent: #126f46;
+  --share-accent-text: #fff;
+  --share-soft: #e1f1e5;
+}
+html[data-theme='toss'] .record-sharing-workspace--ledger {
+  --share-surface: #111a15;
+  --share-inner: #0b120f;
+  --share-line: #283b30;
+  --share-text: #e9f4ed;
+  --share-muted: #a7bdb0;
+  --share-accent: #83dda5;
+  --share-accent-text: #10271a;
+  --share-soft: #1a3023;
+}
+html body .app-shell .record-sharing-workspace--ledger :is(.record-sharing-overview, .record-share-groups) {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+.record-sharing-workspace--ledger .record-sharing-overview > .panel__header { margin: 0 0 24px; gap: 16px; }
+.record-sharing-workspace--ledger .record-sharing-overview h2 { margin: 0 0 8px; font-size: clamp(1.3rem, 1.5vw, 1.65rem); }
+html body .app-shell .record-sharing-workspace--ledger :is(.record-share-inbox, .record-share-section) {
+  min-width: 0;
+  padding: clamp(18px, 2vw, 24px) !important;
+  border: 1px solid var(--share-line) !important;
+  border-radius: 15px !important;
+  background: var(--share-surface) !important;
+  color: var(--share-text) !important;
+}
+.record-sharing-workspace--ledger .record-share-inbox > .record-share-toolbar { gap: 14px; }
+.record-sharing-workspace--ledger .record-share-inbox .record-share-toolbar .field { flex: 0 1 180px; }
+.record-sharing-workspace--ledger .scope-toggle { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--share-line); border-radius: 10px; background: var(--share-inner); }
+html body .app-shell .record-sharing-workspace--ledger :is(.button, .scope-toggle .button) { border-radius: 9px !important; }
+html body .app-shell .record-sharing-workspace--ledger .scope-toggle .button:not(.button--primary) { border-color: transparent !important; background: transparent !important; color: var(--share-muted) !important; -webkit-text-fill-color: var(--share-muted) !important; }
+html body .app-shell .record-sharing-workspace--ledger .button--primary { background: var(--share-accent) !important; border-color: var(--share-accent) !important; color: var(--share-accent-text) !important; -webkit-text-fill-color: var(--share-accent-text) !important; }
+html body #ledger-sharing-workspace .button.button--primary { background: var(--share-accent) !important; border-color: var(--share-accent) !important; color: var(--share-accent-text) !important; -webkit-text-fill-color: var(--share-accent-text) !important; }
+html body .app-shell .record-sharing-workspace--ledger :is(input:not([type='checkbox']), select, textarea) { width: 100%; min-width: 0; border: 1px solid var(--share-line) !important; border-radius: 9px !important; background: var(--share-inner) !important; color: var(--share-text) !important; -webkit-text-fill-color: var(--share-text) !important; }
+html body #ledger-sharing-workspace :is(input:not([type='checkbox']), select, textarea) { border-color: var(--share-line) !important; border-radius: 9px !important; background: var(--share-inner) !important; color: var(--share-text) !important; -webkit-text-fill-color: var(--share-text) !important; }
+.record-sharing-workspace--ledger :is(.record-share-hint, .record-share-group-members small, .record-share-inbox > .record-share-toolbar > span) { color: var(--share-muted) !important; -webkit-text-fill-color: var(--share-muted) !important; }
+.record-sharing-workspace--ledger .record-share-inbox > .record-share-list > .panel__empty { padding: 30px 12px; text-align: center; color: var(--share-muted); }
+.record-sharing-workspace--ledger .record-share-groups > summary { width: fit-content; margin: 0 0 12px; color: var(--share-muted); }
+.record-sharing-workspace--ledger .record-share-group-layout { grid-template-columns: minmax(240px, 0.75fr) minmax(0, 1.25fr); align-items: stretch; gap: 24px; margin-top: 0; }
+.record-sharing-workspace--ledger .record-share-section__header { gap: 10px; }
+.record-sharing-workspace--ledger .record-share-section__header h3 { font-size: 1.05rem; }
+.record-sharing-workspace--ledger .record-share-section > .record-share-hint { margin: 8px 0 18px; }
+html body .app-shell .record-sharing-workspace--ledger :is(.record-share-card, .record-share-group-card) { border: 1px solid var(--share-line) !important; border-radius: 12px !important; background: var(--share-inner) !important; padding: 16px !important; }
+.record-sharing-workspace--ledger .record-share-group-card[data-editing='true'] { box-shadow: inset 3px 0 var(--share-accent); }
+.record-sharing-workspace--ledger .record-share-state { border: 0; border-radius: 6px; background: var(--share-soft); color: var(--share-accent); -webkit-text-fill-color: currentColor; }
+.record-sharing-workspace--ledger .record-share-group-card__members > summary { padding: 4px 0; color: var(--share-muted); }
+.record-sharing-workspace--ledger .record-share-group-card__members .record-share-group-members > li { justify-content: flex-start; gap: 12px; padding: 12px 0; border-color: var(--share-line); }
+.record-sharing-workspace--ledger .record-share-group-card__members .record-share-group-members > li > div { flex: 1; }
+.record-share-avatar { display: grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: var(--share-soft, var(--panel-bg)); color: var(--share-accent, var(--accent)); font-weight: 700; }
+html body #ledger-sharing-workspace .record-share-avatar { border-radius: 50% !important; color: var(--share-accent) !important; -webkit-text-fill-color: var(--share-accent) !important; }
+.record-sharing-workspace--ledger .record-share-group-form { display: grid; gap: 18px; align-content: start; }
+.record-sharing-workspace--ledger .record-share-group-step { padding-top: 20px; border-color: var(--share-line); }
+.record-sharing-workspace--ledger .record-share-group-step .record-share-toolbar { margin-bottom: 8px; }
+.record-sharing-workspace--ledger .record-share-group-step .panel__empty { padding: 20px 12px; border: 1px dashed var(--share-line); border-radius: 10px; text-align: center; color: var(--share-muted); }
+.record-sharing-workspace--ledger .record-share-group-form > .panel__actions { justify-content: flex-end; }
+.record-sharing-workspace--ledger :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--share-accent); outline-offset: 2px; }
+@media (max-width: 850px) {
+  .record-sharing-workspace--ledger .record-share-group-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .record-sharing-workspace--ledger .record-sharing-overview > .panel__header { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .record-sharing-workspace--ledger .record-share-inbox > .record-share-toolbar { align-items: flex-end; }
+  .record-sharing-workspace--ledger .record-share-inbox > .record-share-toolbar .field { flex: 1 1 140px; }
+  .record-sharing-workspace--ledger .record-share-card__actions { width: 100%; }
+  .record-sharing-workspace--ledger .record-share-card__actions .button { flex: 1 1 auto; }
+}

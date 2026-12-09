@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { calendarSettings } from './fixtures/calendarPersonalization.js'
+import { calendarSettings, serveCalendarStaticBuild } from './fixtures/calendarPersonalization.js'
 
 const snapshot = { id: 100, entryDate: '2026-10-03', title: '공유한 저녁 식사', memo: '가족 카드 사용', amount: 10000, entryType: 'EXPENSE', categoryGroupId: 10, categoryGroupName: '식비', categoryDetailId: 11, categoryDetailName: '외식', paymentMethodId: 12, paymentMethodName: '가족 카드', travelPlanId: 999, travelRecordId: 888 }
 const group = { id: 5, name: '가족', ownerId: 1, members: [{ userId: 1, loginId: 'test-sender', displayName: '보낸 사람', self: false }, { userId: 2, loginId: 'test-receiver', displayName: '받는 사람', self: true }] }
 
 async function fixture(page, kind = 'LEDGER', root = false, options = {}) {
+  if (root) await serveCalendarStaticBuild(page)
   const state = { status: 'PENDING', writes: [], reads: [], groups: options.groups ?? [group], layouts: {}, personalization: calendarSettings(), entries: options.entries ?? [], shareMemo: options.shareMemo ?? null,
     sharedSnapshot:{...snapshot}, categories:options.categories ?? [{ id: 101, name: '식비', entryType: 'EXPENSE', active: true, details: [{ id: 102, name: '외식', active: true }] }],
     payments:options.payments ?? [{ id: 103, name: '가족 카드', active: true }] }
@@ -85,6 +86,28 @@ async function fixture(page, kind = 'LEDGER', root = false, options = {}) {
   }, kind)
   return state
 }
+
+test('ledger sharing reference layout remains usable in light and dark themes', async ({ page }, testInfo) => {
+  const state = await fixture(page, 'LEDGER', true)
+  await page.getByRole('button', { name: /기록 공유/ }).click()
+  const workspace = page.locator('.record-sharing-workspace--ledger')
+  await expect(workspace.getByRole('heading', { name: '가계부 기록 공유', exact: true })).toBeVisible()
+  await expect(workspace.getByRole('article', { name: '가족 공유 그룹' })).toContainText('받는 사람 (나)')
+  for (const theme of ['toss', 'default']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value }, theme)
+    const selected = workspace.getByRole('button', { name: '받은 기록', exact: true })
+    await expect(selected).toHaveCSS('background-color', theme === 'toss' ? 'rgb(131, 221, 165)' : 'rgb(18, 111, 70)')
+    await expect(workspace.locator('.record-share-inbox')).toHaveCSS('border-radius', '15px')
+    await expect(workspace.getByLabel('새 그룹 이름')).toBeVisible()
+    await workspace.screenshot({ path: testInfo.outputPath(`sharing-${theme}.png`) })
+  }
+  await workspace.getByRole('button', { name: '보낸 기록', exact: true }).click()
+  await expect(workspace.getByText(/받는 사람 받는 사람/)).toBeVisible()
+  await workspace.getByRole('button', { name: '받은 기록', exact: true }).click()
+  await workspace.getByLabel('처리 상태').selectOption('ACCEPTED')
+  await expect(workspace.getByText('해당 조건의 공유 기록이 없습니다.')).toBeVisible()
+  expect(state.writes).toHaveLength(0)
+})
 
 test('ledger confirmation edits and imports only receiver-owned classification', async ({ page }, testInfo) => {
   const state = await fixture(page)

@@ -1,0 +1,163 @@
+/* Shared ledger design language. The calendar's editable grid keeps its own
+   geometry; these rules only style ordinary controls and panel surfaces. */
+.household-workspace {
+  --ledger-surface: #f8faf7;
+  --ledger-inner: #ffffff;
+  --ledger-border: #d9e4dc;
+  --ledger-control: #f4f8f5;
+  --ledger-accent: #176e48;
+  --ledger-accent-text: #ffffff;
+  --ledger-muted: #526b5e;
+  --ledger-income: #087a50;
+  --ledger-expense: #b83c42;
+}
+html[data-theme='toss'] .household-workspace {
+  --ledger-surface: #101915;
+  --ledger-inner: #0b110e;
+  --ledger-border: #263b30;
+  --ledger-control: #111f18;
+  --ledger-accent: #85dea6;
+  --ledger-accent-text: #10251a;
+  --ledger-muted: #a5b9ac;
+  --ledger-income: #85dea6;
+  --ledger-expense: #ff9a8d;
+}
+
+html body .app-shell .household-workspace :is(.panel, .record-share-card, .insight-card, .recurring-ledger-total-card) {
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 14px !important;
+  background: var(--ledger-surface) !important;
+  box-shadow: none !important;
+}
+html body .app-shell .household-workspace :is(.panel__header p, .panel__eyebrow, .field__hint, .recurring-ledger-totals__hint) {
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body .app-shell .household-workspace :is(.household-primary-tabs, .household-inline-tools) {
+  gap: 8px;
+}
+html body .app-shell .household-workspace :is(.button, button.button) {
+  border-radius: 9px !important;
+}
+html body .app-shell .household-workspace :is(.button--primary, .household-primary-tabs > .button--primary) {
+  background: var(--ledger-accent) !important;
+  border-color: var(--ledger-accent) !important;
+  color: var(--ledger-accent-text) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body .app-shell .household-workspace :is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+  border-radius: 8px !important;
+  border-color: var(--ledger-border) !important;
+  background-color: var(--ledger-inner) !important;
+}
+html body .app-shell .household-workspace :is(.field__label, legend.field__label) {
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body .app-shell .household-workspace :is(.panel__badge, .chip) { border-radius: 999px !important; }
+html body .app-shell .household-workspace :is(.scope-toggle--wrap, .panel__actions) { row-gap: 8px; }
+html body .app-shell .household-workspace :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--ledger-accent) !important;
+  outline-offset: 2px;
+}
+
+/* Reference layout: entry controls on the left, readable rule list on right. */
+.household-workspace .recurring-ledger-layout {
+  display: grid !important;
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr) !important;
+  gap: 18px;
+  align-items: start;
+}
+.household-workspace .recurring-ledger-results { min-width: 0; }
+.household-workspace .recurring-ledger-form,
+.household-workspace .recurring-ledger-rules,
+.household-workspace .recurring-ledger-pending { padding: clamp(16px, 2vw, 22px) !important; }
+.household-workspace .recurring-ledger-form .stack-form { gap: 14px; }
+.household-workspace .recurring-ledger-field-grid,
+.household-workspace .recurring-ledger-field-grid--schedule { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.household-workspace .recurring-ledger-field-grid .field { min-width: 0; }
+.household-workspace .recurring-ledger-field-grid :is(input, select) { min-width: 0; width: 100%; }
+.household-workspace .recurring-ledger-field-grid--schedule .field:has(input[type='date']) { grid-column: 1 / -1; }
+.household-workspace .recurring-ledger-form__actions .button--primary { width: 100%; justify-content: center; }
+html[data-theme='toss'] body .app-shell .household-workspace .recurring-ledger-form__actions .button--primary {
+  background: var(--ledger-accent) !important;
+  color: var(--ledger-accent-text) !important;
+  -webkit-text-fill-color: var(--ledger-accent-text) !important;
+}
+.recurring-ledger-type {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--ledger-border);
+  border-radius: 9px;
+  background: var(--ledger-inner);
+}
+.recurring-ledger-type legend { padding: 0 0 6px; }
+.recurring-ledger-type label { position: relative; min-width: 0; cursor: pointer; }
+.recurring-ledger-type input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.recurring-ledger-type span { display: grid; min-height: 38px; place-items: center; border-radius: 6px; color: var(--ledger-muted); font-weight: 700; }
+.recurring-ledger-type input:checked + span { background: var(--ledger-accent); color: var(--ledger-accent-text) !important; -webkit-text-fill-color: var(--ledger-accent-text) !important; }
+.recurring-ledger-type input:focus-visible + span { outline: 2px solid var(--ledger-accent); outline-offset: 2px; }
+.household-workspace .recurring-ledger-mode { border: 0; padding: 0; gap: 8px; }
+.household-workspace .recurring-ledger-mode__option {
+  border: 1px solid var(--ledger-border);
+  border-radius: 9px;
+  background: var(--ledger-inner);
+  padding: 10px;
+}
+.household-workspace .recurring-ledger-mode__option input { width: 18px !important; height: 18px !important; min-width: 18px !important; min-height: 18px !important; flex: none; accent-color: var(--ledger-accent); }
+.household-workspace .recurring-ledger-mode__option:has(input:checked) {
+  border-color: var(--ledger-accent);
+  background: var(--ledger-control);
+}
+.household-workspace .recurring-ledger-totals { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 10px; }
+.household-workspace .recurring-ledger-total-card { min-width: 0; padding: 14px !important; background: var(--ledger-inner) !important; }
+.household-workspace .recurring-ledger-total-card strong { overflow-wrap: anywhere; }
+.household-workspace .recurring-ledger-total-card--income strong,
+.household-workspace .recurring-ledger-amount--income { color: var(--ledger-income) !important; -webkit-text-fill-color: currentColor !important; }
+.household-workspace .recurring-ledger-total-card--expense strong,
+.household-workspace .recurring-ledger-amount--expense { color: var(--ledger-expense) !important; -webkit-text-fill-color: currentColor !important; }
+.household-workspace .recurring-ledger-filter-bar { align-items: center; border: 0; background: transparent; padding: 8px 0; }
+.household-workspace .recurring-ledger-filter { border-radius: 999px !important; }
+.household-workspace .recurring-ledger-sort { margin-left: auto; white-space: nowrap; }
+.household-workspace .recurring-ledger-list--compact { grid-template-columns: minmax(0, 1fr) !important; }
+.household-workspace .recurring-ledger-list--compact .recurring-ledger-item {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(190px, .8fr) auto !important;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-bottom: 1px solid var(--ledger-border);
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 2px;
+}
+.household-workspace .recurring-ledger-item__copy { min-width: 0; }
+.household-workspace .recurring-ledger-item__details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: .8rem;
+}
+.household-workspace .recurring-ledger-item__details strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.household-workspace .recurring-ledger-item__due { color: var(--ledger-muted); }
+.household-workspace .recurring-ledger-item__mode { padding: 4px 7px; border-radius: 6px; background: var(--ledger-control); white-space: nowrap; }
+.household-workspace .recurring-ledger-item__actions { flex-wrap: wrap; justify-content: flex-end; }
+.household-workspace .recurring-ledger-item--inactive { opacity: .7; }
+.household-workspace .recurring-ledger-pagination { justify-content: center; padding-top: 12px; }
+@media (max-width: 1100px) {
+  .household-workspace .recurring-ledger-list--compact .recurring-ledger-item { grid-template-columns: minmax(0, 1fr) !important; }
+  .household-workspace .recurring-ledger-item__actions { justify-content: flex-start; }
+}
+@media (max-width: 760px) {
+  .household-workspace .recurring-ledger-layout { grid-template-columns: minmax(0, 1fr) !important; }
+  .household-workspace .recurring-ledger-totals { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .household-workspace .recurring-ledger-sort { margin-left: 0; }
+  .household-workspace .recurring-ledger-item__details { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .household-workspace .recurring-ledger-item__actions .button { min-height: 44px !important; }
+}

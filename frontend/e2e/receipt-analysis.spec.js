@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { createReceiptBatchRequestIds, parseReceiptBatchRequestId } from '../src/lib/receiptHistoryGroups.js'
+import { serveCalendarStaticBuild } from './fixtures/calendarPersonalization.js'
+import { expectTextContrast } from './fixtures/contrast.js'
 
 const image = { name: 'same-name.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=', 'base64') }
 
 async function setup(page, { entryCount = 1, holdFourth = false, initialHistories = [], landing = false,
   holdRequests = [], failRequests = [], holdFinalRefresh = 0, failRefreshOnce = false, holdInitialSummary = false, brokenImages = [],
   asyncResponses = false, holdHistoryIds = [], distinctResults = false, maxConcurrent = 6, failSettings = false, admin = false, failReruns = [] } = {}) {
+  await serveCalendarStaticBuild(page)
   const policy = { maxConcurrent, fail: failSettings }
   const requests = [], reruns = [], histories = [...initialHistories], errors = [], reads = [], imageReads = []
   const requestGates = new Map(holdRequests.map(number => {
@@ -133,6 +136,31 @@ async function setup(page, { entryCount = 1, holdFourth = false, initialHistorie
   return { modal, requests, reruns, histories, policy, errors, reads, imageReads, releaseFourth, releaseRefresh, releaseInitialSummary,
     releaseRequest: number => requestGates.get(number)?.release(), releaseHistory: id => historyGates.get(id)?.release() }
 }
+
+test('reference styling preserves image selection, review, history and theme contrast', async ({ page }, testInfo) => {
+  const { modal, errors } = await setup(page)
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'toss' })
+  const tab = modal.getByRole('button', { name: '이미지 분석하기', exact: true })
+  await expect(tab).toHaveCSS('border-bottom-color', 'rgb(130, 221, 164)')
+  await expectTextContrast(tab)
+  await modal.locator('input[type=file][multiple]').setInputFiles(image)
+  await expect(modal.locator('.receipt-ocr-review-card')).toContainText('same-name.png')
+  await modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
+  await expect(modal.locator('.receipt-ocr-review-entry')).toHaveCount(1)
+  await expectTextContrast(modal.getByRole('button', { name: '입력칸에 적용', exact: true }).first())
+  await modal.screenshot({ path: testInfo.outputPath('image-review-dark.png') })
+  await modal.getByRole('button', { name: '분석 내용 확인 및 불러오기', exact: true }).click()
+  await expect(modal.locator('.receipt-ocr-history__item')).toHaveCount(1)
+  await modal.screenshot({ path: testInfo.outputPath('image-history-dark.png') })
+  await modal.locator('.receipt-ocr-history__item').getByRole('button', { name: '내용 보기', exact: true }).click()
+  await expect(modal.locator('.receipt-ocr-review-entry')).toHaveCount(1)
+  await expect(modal.getByRole('button', { name: '입력칸에 적용', exact: true })).toBeVisible()
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'default' })
+  await expect(modal.locator('.receipt-ocr-review-entry').first()).toHaveCSS('border-radius', '12px')
+  await expectTextContrast(modal.getByRole('button', { name: '입력칸에 적용', exact: true }).first())
+  await modal.screenshot({ path: testInfo.outputPath('image-review-light.png') })
+  expect(errors).toEqual([])
+})
 
 test('ten image requests show zero, incremental and full progress then refresh without reloading the page', async ({ page }, testInfo) => {
   const { modal, requests, errors, reads, releaseRequest, releaseRefresh } = await setup(page, { holdRequests: Array.from({ length: 10 }, (_, index) => index + 1), holdFinalRefresh: 10 })

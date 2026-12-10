@@ -61,8 +61,15 @@ class LedgerAnalysisAdmissionDifferentialTest {
         var primary = new LedgerAnalysisAdmissionLegacyOracle.DateRange(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31));
         var compare = seed % 3 == 0 ? null : new LedgerAnalysisAdmissionLegacyOracle.DateRange(LocalDate.of(2025, 12, 1), LocalDate.of(2025, 12, 31));
         String focus = new String[]{null, "", " \u2003 ", "fixture focus", "여행📍\nA|B"}[seed % 5];
+        // Digest matching deliberately isolates WEEKLY_DIGEST from legacy manual histories;
+        // cover it independently rather than comparing to the old unscoped query.
+        var legacyPeriods = new LedgerAiAnalysisPeriod[] { LedgerAiAnalysisPeriod.WEEK, LedgerAiAnalysisPeriod.MONTH,
+                LedgerAiAnalysisPeriod.QUARTER, LedgerAiAnalysisPeriod.HALF_YEAR, LedgerAiAnalysisPeriod.YEAR, LedgerAiAnalysisPeriod.CUSTOM };
+        var legacyPresets = new LedgerAiComparisonPreset[] { LedgerAiComparisonPreset.PREVIOUS_WEEK,
+                LedgerAiComparisonPreset.CURRENT_MONTH_VS_PREVIOUS_MONTH, LedgerAiComparisonPreset.MONTH_VS_PREVIOUS_3_MONTHS,
+                LedgerAiComparisonPreset.YEAR_VS_PREVIOUS_YEAR, LedgerAiComparisonPreset.CUSTOM };
         return new LedgerAnalysisAdmissionLegacyOracle.AnalysisPlan(seed % 11 == 0 ? null : LedgerAiAnalysisMode.values()[seed % 2],
-                LedgerAiAnalysisPeriod.values()[seed % 6], LedgerAiComparisonPreset.values()[seed % 6], primary, compare, focus);
+                legacyPeriods[seed % legacyPeriods.length], legacyPresets[seed % legacyPresets.length], primary, compare, focus);
     }
     private static LedgerAnalysisAdmissionData.AnalysisPlan modern(LedgerAnalysisAdmissionLegacyOracle.AnalysisPlan p) {
         var compare = p.comparisonRange();

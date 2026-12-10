@@ -20,6 +20,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface LedgerAiAnalysisHistoryRepository extends JpaRepository<LedgerAiAnalysisHistory, Long> {
 
+    @Query("select h from LedgerAiAnalysisHistory h where h.owner.id = :owner and h.status = :status and h.executionMatchKey = :key and (:since is null or h.createdAt >= :since) order by h.createdAt desc, h.id desc")
+    Optional<LedgerAiAnalysisHistory> findByExecutionKey(@Param("owner") Long owner, @Param("status") LedgerAiAnalysisStatus status,
+            @Param("key") String key, @Param("since") LocalDateTime since, Limit limit);
+
+    @Query("select h from LedgerAiAnalysisHistory h where h.owner.id = :owner and h.status = :status and h.executionMatchKey is null and h.comparisonPreset = com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST and h.provider = :provider and h.model = :model and h.fromDate = :fromDate and h.toDate = :toDate and h.compareFromDate = :compareFrom and h.compareToDate = :compareTo and (:since is null or h.createdAt >= :since) order by h.createdAt desc, h.id desc")
+    Optional<LedgerAiAnalysisHistory> findDigestMatch(@Param("owner") Long owner, @Param("status") LedgerAiAnalysisStatus status,
+            @Param("provider") String provider, @Param("model") String model, @Param("fromDate") LocalDate from, @Param("toDate") LocalDate to,
+            @Param("compareFrom") LocalDate compareFrom, @Param("compareTo") LocalDate compareTo, @Param("since") LocalDateTime since, Limit limit);
+
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "owner")
     java.util.List<LedgerAiAnalysisHistory> findAllByStatusAndCreatedAtBeforeAndIdGreaterThanOrderByIdAsc(
             LedgerAiAnalysisStatus status, LocalDateTime before, Long afterId, Pageable pageable);
@@ -71,6 +80,9 @@ public interface LedgerAiAnalysisHistoryRepository extends JpaRepository<LedgerA
     );
 
     Optional<LedgerAiAnalysisHistory> findByIdAndOwnerId(Long id, Long ownerId);
+
+    java.util.List<LedgerAiAnalysisHistory> findTop5ByOwnerIdAndStatusAndPeriodTypeAndToDateLessThanAndExecutionMatchKeyIsNotNullOrderByToDateDescCreatedAtDescIdDesc(
+            Long ownerId, LedgerAiAnalysisStatus status, LedgerAiAnalysisPeriod periodType, LocalDate before);
 
     // A fresh transaction also allows recovery to finalize jobs from a read-only scan.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -145,6 +157,7 @@ public interface LedgerAiAnalysisHistoryRepository extends JpaRepository<LedgerA
             from LedgerAiAnalysisHistory history
             where history.owner.id = :ownerId
               and history.status = :status
+              and history.executionMatchKey is null
               and history.provider = :provider
               and history.model = :model
               and history.mode = :mode
@@ -177,6 +190,7 @@ public interface LedgerAiAnalysisHistoryRepository extends JpaRepository<LedgerA
             from LedgerAiAnalysisHistory history
             where history.owner.id = :ownerId
               and history.status = :status
+              and history.executionMatchKey is null
               and history.provider = :provider
               and history.model = :model
               and history.mode = :mode

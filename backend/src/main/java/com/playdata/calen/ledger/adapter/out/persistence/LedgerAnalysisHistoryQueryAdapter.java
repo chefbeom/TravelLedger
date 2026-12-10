@@ -31,13 +31,20 @@ public class LedgerAnalysisHistoryQueryAdapter implements LedgerAnalysisHistoryS
     @Override public int delete(Long owner, Long id) { return histories.deleteByIdAndOwnerId(id, owner); }
     @Override public int deleteAll(Long owner) { return histories.deleteAllByOwnerId(owner); }
     @Override public Optional<StoredHistory> completed(MatchKey key) {
+        if (key.executionMatchKey() != null) return histories.findByExecutionKey(key.owner(), LedgerAiAnalysisStatus.COMPLETED, key.executionMatchKey(), key.createdAfter(), Limit.of(1)).map(LedgerAnalysisHistoryMapper::stored);
+        if (key.comparisonPreset() == com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST) return digest(key, LedgerAiAnalysisStatus.COMPLETED);
         return histories.findLatestMatchingCompletedAnalysis(key.owner(), LedgerAiAnalysisStatus.COMPLETED, key.provider(),
                 key.model(), key.mode(), key.periodType(), key.from(), key.to(), key.compareFrom(), key.compareTo(),
                 key.createdAfter(), Limit.of(1)).map(LedgerAnalysisHistoryMapper::stored);
     }
     @Override public Optional<StoredHistory> processing(MatchKey key) {
+        if (key.executionMatchKey() != null) return histories.findByExecutionKey(key.owner(), LedgerAiAnalysisStatus.PROCESSING, key.executionMatchKey(), key.createdAfter(), Limit.of(1)).map(LedgerAnalysisHistoryMapper::stored);
+        if (key.comparisonPreset() == com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST) return digest(key, LedgerAiAnalysisStatus.PROCESSING);
         return histories.findLatestMatchingProcessingAnalysis(key.owner(), LedgerAiAnalysisStatus.PROCESSING, key.provider(),
                 key.model(), key.mode(), key.periodType(), key.from(), key.to(), key.compareFrom(), key.compareTo(),
                 key.createdAfter(), Limit.of(1)).map(LedgerAnalysisHistoryMapper::stored);
+    }
+    private Optional<StoredHistory> digest(MatchKey key, LedgerAiAnalysisStatus status) {
+        return histories.findDigestMatch(key.owner(), status, key.provider(), key.model(), key.from(), key.to(), key.compareFrom(), key.compareTo(), key.createdAfter(), Limit.of(1)).map(LedgerAnalysisHistoryMapper::stored);
     }
 }

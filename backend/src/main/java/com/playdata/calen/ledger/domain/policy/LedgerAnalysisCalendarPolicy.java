@@ -29,6 +29,7 @@ public final class LedgerAnalysisCalendarPolicy {
 
     public static DateRange resolvePeriodRange(LedgerAiAnalysisPeriod periodType, LocalDate anchor, LocalDate customFrom, LocalDate customTo) {
         return switch (periodType) {
+            case DAY -> new DateRange(anchor, anchor);
             case WEEK -> {
                 LocalDate start = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
                 yield new DateRange(start, start.plusDays(6));
@@ -54,6 +55,15 @@ public final class LedgerAnalysisCalendarPolicy {
 
     public static ComparisonRanges resolveComparisonRanges(LedgerAiComparisonPreset preset, LocalDate anchor, Draft request) {
         return switch (preset) {
+            case PREVIOUS_PERIOD -> {
+                LedgerAiAnalysisPeriod type = request.periodType() == null ? LedgerAiAnalysisPeriod.MONTH : request.periodType();
+                DateRange primary = resolvePeriodRange(type, anchor, request.from(), request.to());
+                LocalDate priorEnd = primary.from().minusDays(1);
+                DateRange prior = type == LedgerAiAnalysisPeriod.CUSTOM
+                        ? new DateRange(priorEnd.minusDays(ChronoUnit.DAYS.between(primary.from(), primary.to())), priorEnd)
+                        : resolvePeriodRange(type, priorEnd, null, null);
+                yield new ComparisonRanges(type, primary, prior);
+            }
             case PREVIOUS_WEEK, WEEKLY_DIGEST -> {
                 LocalDate thisWeekStart = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
                 LocalDate primaryStart = thisWeekStart.minusWeeks(1);

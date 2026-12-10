@@ -25,7 +25,7 @@ public final class LedgerAnalysisBoundaryMapper {
                         value.payloadMinimization().expenseEntrySentCount(),value.payloadMinimization().expenseEntryOverflowCount(),
                         value.payloadMinimization().comparisonExpenseEntryTotalCount(),value.payloadMinimization().comparisonExpenseEntrySentCount(),
                         value.payloadMinimization().comparisonExpenseEntryOverflowCount(),value.payloadMinimization().textLimit(),value.payloadMinimization().memoLimit()),
-                value.outputContract());
+                value.outputContract(), value.standardSnapshot());
     }
 
     private static String code(Enum<?> value) { return value == null ? null : value.name(); }

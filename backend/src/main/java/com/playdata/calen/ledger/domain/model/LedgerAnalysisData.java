@@ -1,6 +1,7 @@
 package com.playdata.calen.ledger.domain.model;
 
 import com.playdata.calen.ledger.domain.PaymentMethodKind;
+import com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -34,8 +35,23 @@ public final class LedgerAnalysisData {
             List<ExpenseEntryPayload> comparisonExpenseEntries,
             String focusPrompt,
             PayloadMinimizationSummary payloadMinimization,
-            String outputContract
+            String outputContract,
+            StandardAnalysisSnapshot.Snapshot standardSnapshot
     ) {
+        public Request(String schemaVersion, String language, String model, String mode, String periodType,
+                String comparisonPreset, LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo,
+                Overview overview, List<CategoryBreakdown> categoryBreakdown, List<PaymentBreakdown> paymentBreakdown,
+                List<PaymentSummaryPayload> expensePaymentBreakdown, List<PeriodComparison> periodComparison,
+                List<ExpenseEntryPayload> expenseEntries, List<ExpenseEntryPayload> topExpenses,
+                List<RecurringExpenseCandidatePayload> recurringExpenseCandidates, Overview comparisonOverview,
+                List<CategoryBreakdown> comparisonCategoryBreakdown, List<PaymentBreakdown> comparisonPaymentBreakdown,
+                List<ExpenseEntryPayload> comparisonExpenseEntries, String focusPrompt,
+                PayloadMinimizationSummary payloadMinimization, String outputContract) {
+            this(schemaVersion, language, model, mode, periodType, comparisonPreset, from, to, compareFrom, compareTo,
+                    overview, categoryBreakdown, paymentBreakdown, expensePaymentBreakdown, periodComparison, expenseEntries,
+                    topExpenses, recurringExpenseCandidates, comparisonOverview, comparisonCategoryBreakdown,
+                    comparisonPaymentBreakdown, comparisonExpenseEntries, focusPrompt, payloadMinimization, outputContract, null);
+        }
     }
 
     public record PayloadMinimizationSummary(
@@ -102,8 +118,19 @@ public final class LedgerAnalysisData {
             List<String> fixedCostInsights,
             String nextPeriodForecast,
             String habitAssessment,
-            Report report
+            Report report,
+            List<StandardAnalysisSnapshot.Finding> standardFindings
     ) {
+        public Result(Boolean ok, String error, String summary, List<String> highlights, List<String> warnings,
+                List<String> risks, List<String> recommendations, List<String> categoryInsights,
+                List<String> paymentInsights, List<String> trendInsights, List<String> unusualSpendingInsights,
+                List<String> fixedCostInsights, String nextPeriodForecast, String habitAssessment, Report report) {
+            this(ok, error, summary, highlights, warnings, risks, recommendations, categoryInsights, paymentInsights,
+                    trendInsights, unusualSpendingInsights, fixedCostInsights, nextPeriodForecast, habitAssessment, report, List.of());
+        }
+        public Result {
+            standardFindings = standardFindings == null ? List.of() : List.copyOf(standardFindings);
+        }
     }
 
     public record Report(

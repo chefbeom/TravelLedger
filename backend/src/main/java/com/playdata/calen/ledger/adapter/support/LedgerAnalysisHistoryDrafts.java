@@ -26,6 +26,10 @@ public final class LedgerAnalysisHistoryDrafts {
         }
         history.setModel(properties.getModel());
         history.setProvider(aiMetrics.providerLabel());
+        if (plan.manualScope() != null) {
+            history.setExecutionPlanJson(LedgerAnalysisPlanCodec.write(plan));
+            history.setExecutionMatchKey(LedgerAnalysisPlanCodec.key(owner.getId(), aiMetrics.providerLabel(), properties.getModel(), plan));
+        }
         history.setTitle(LedgerAnalysisAdmissionPolicy.buildTitle(plan));
         return history;
     }

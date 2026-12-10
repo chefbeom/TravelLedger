@@ -4,16 +4,35 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
 import com.playdata.calen.common.exception.BadRequestException;
 import com.playdata.calen.ledger.ai.*;
+import com.playdata.calen.ledger.config.LedgerAnalysisJacksonConfiguration;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Result;
-import lombok.RequiredArgsConstructor;
+import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Request;
+import com.playdata.calen.ledger.domain.policy.LedgerAiRemoteResponseValidator;
+import com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 /** Provider JSON aliases/envelopes and the existing safe plain-text fallback; not business orchestration. */
 @Component
-@RequiredArgsConstructor
 public class LedgerAnalysisResponseCodec {
     private final ObjectMapper objectMapper;
     private final LedgerAiAnalysisProperties properties;
+    private final ObjectWriter webhookWriter;
+
+    public LedgerAnalysisResponseCodec(ObjectMapper objectMapper, LedgerAiAnalysisProperties properties) {
+        this.objectMapper = objectMapper;
+        this.properties = properties;
+        this.webhookWriter = LedgerAnalysisJacksonConfiguration.webhookWriter(objectMapper);
+    }
+
+    String webhookBody(Request request) {
+        try {
+            return webhookWriter.writeValueAsString(request);
+        } catch (JsonProcessingException invalid) {
+            throw new IllegalStateException("Cannot serialize ledger analysis webhook request.", invalid);
+        }
+    }
 
     Result fromWire(LedgerAnalysisWireResponse value) {
         return value == null ? null : new Result(value.ok(),value.error(),value.summary(),value.highlights(),value.warnings(),value.risks(),value.recommendations(),
@@ -70,10 +89,62 @@ public class LedgerAnalysisResponseCodec {
             }
         }
 
-        if (root.has("report") || root.has("summary") || root.has("highlights") || root.has("recommendations")) {
+        if (root.has("standardFindings") || root.has("report") || root.has("summary") || root.has("highlights") || root.has("recommendations")) {
             return responseBody;
         }
         throw new BadRequestException(providerLabel() + " AI response could not be parsed as JSON analysis. Check that the model returns JSON only.");
+    }
+
+    static boolean isStandard(com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Request request) {
+        return "travelledger.ledger-ai-standard.v1".equals(request.schemaVersion());
+    }
+
+    /** Invalid shapes become an empty result; all text is safety checked before discarding it. */
+    Result parseStandard(String content, String provider) {
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(extractJsonObject(content));
+        } catch (BadRequestException | JsonProcessingException exception) {
+            checkStandardText(content, provider);
+            return emptyStandard();
+        }
+        if (root == null || !root.isObject()) return emptyStandard();
+        checkStandardNode(root, provider, 0);
+        if ((root.path("ok").isBoolean() && !root.path("ok").booleanValue())
+                || (root.hasNonNull("error") && ((root.path("error").isTextual() && hasText(root.path("error").textValue())) || root.path("error").isObject()))) {
+            throw new BadRequestException(provider + " AI analysis request failed.");
+        }
+        JsonNode findings = root.path("standardFindings");
+        if (!findings.isArray()) return emptyStandard();
+        if (findings.size() > 20) throw new BadRequestException(provider + " AI analysis response exceeded safe response bounds.");
+        List<StandardAnalysisSnapshot.Finding> parsed = new ArrayList<>();
+        for (JsonNode finding : findings) {
+            JsonNode ids = finding.path("evidenceIds");
+            if (!finding.isObject() || !finding.path("kind").isTextual() || !ids.isArray()
+                    || !finding.path("interpretation").isTextual() || !finding.path("nextAction").isTextual()) return emptyStandard();
+            if (ids.size() > 20) throw new BadRequestException(provider + " AI analysis response exceeded safe response bounds.");
+            List<String> evidenceIds = new ArrayList<>();
+            for (JsonNode id : ids) { if (!id.isTextual()) return emptyStandard(); evidenceIds.add(id.textValue()); }
+            parsed.add(new StandardAnalysisSnapshot.Finding(finding.path("kind").textValue(), evidenceIds,
+                    finding.path("interpretation").textValue(), finding.path("nextAction").textValue(),
+                    finding.path("horizon").isTextual() ? finding.path("horizon").textValue() : null));
+        }
+        return new Result(true, null, null, null, null, null, null, null, null, null, null, null, null, null, null, parsed);
+    }
+
+    private void checkStandardNode(JsonNode node, String provider, int depth) {
+        if (depth > 20 || node.size() > 100) throw new BadRequestException(provider + " AI analysis response exceeded safe response bounds.");
+        if (node.isTextual()) checkStandardText(node.textValue(), provider);
+        else if (node.isContainerNode()) node.elements().forEachRemaining(child -> checkStandardNode(child, provider, depth + 1));
+    }
+
+    private void checkStandardText(String value, String provider) {
+        LedgerAiRemoteResponseValidator.requireSafeStandard(new Result(true, null, value, null, null, null, null,
+                null, null, null, null, null, null, null, null), provider);
+    }
+
+    private Result emptyStandard() {
+        return new Result(true, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     Result parseAssistantContent(String content) throws JsonProcessingException {

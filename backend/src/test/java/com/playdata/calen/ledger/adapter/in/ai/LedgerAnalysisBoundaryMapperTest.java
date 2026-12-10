@@ -3,6 +3,7 @@ package com.playdata.calen.ledger.adapter.in.ai;
 import static org.assertj.core.api.Assertions.*;
 import com.fasterxml.jackson.databind.*;
 import com.playdata.calen.ledger.adapter.in.ai.LedgerAnalysisPreparedData.LedgerAiN8nPayload;
+import com.playdata.calen.ledger.config.LedgerAnalysisJacksonConfiguration;
 import com.playdata.calen.ledger.domain.*;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Report;
 import com.playdata.calen.ledger.dto.LedgerAiAnalysisReportResponse;
@@ -11,11 +12,18 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 class LedgerAnalysisBoundaryMapperTest {
+    private static ObjectMapper wireMapper() {
+        var builder = Jackson2ObjectMapperBuilder.json();
+        LedgerAnalysisJacksonConfiguration.ledgerAnalysisWireShapes().customize(builder);
+        return builder.build();
+    }
+
     @ParameterizedTest @ValueSource(booleans={true,false})
     void everyNestedFieldRetainsJsonBytesScalesDatesAndPersistedV2Compatibility(boolean timestampDates) throws Exception {
-        var json = new ObjectMapper().findAndRegisterModules().configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS,timestampDates);
+        var json = wireMapper().configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS,timestampDates);
         var legacy = LedgerAnalysisFixtures.legacy(); var request = LedgerAnalysisBoundaryMapper.toRequest(legacy);
         String before = json.writeValueAsString(legacy);
         assertThat(json.writeValueAsString(request)).isEqualTo(before).doesNotContain("ownerId","clientRequestId","apiKey");
@@ -26,7 +34,7 @@ class LedgerAnalysisBoundaryMapperTest {
     }
 
     @Test void allExistingEnumCodesPreserveTheirWireNames() throws Exception {
-        var json = new ObjectMapper().findAndRegisterModules();
+        var json = wireMapper();
         for (var mode : LedgerAiAnalysisMode.values()) for (var period : LedgerAiAnalysisPeriod.values()) for (var preset : LedgerAiComparisonPreset.values()) {
             var node = (com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(LedgerAnalysisFixtures.INPUT);
             node.put("mode",mode.name()).put("periodType",period.name()).put("comparisonPreset",preset.name());
@@ -36,7 +44,7 @@ class LedgerAnalysisBoundaryMapperTest {
     }
 
     @Test void nullOptionalValuesAndEmptyListsAreNotInventedOrNormalized() throws Exception {
-        var json = new ObjectMapper().findAndRegisterModules();
+        var json = wireMapper();
         var legacy = json.readValue("{\"expenseEntries\":[],\"comparisonExpenseEntries\":[null]}",LedgerAiN8nPayload.class);
         assertThat(LedgerAnalysisBoundaryMapper.toRequest(null)).isNull();
         assertThat(json.writeValueAsString(LedgerAnalysisBoundaryMapper.toRequest(legacy))).isEqualTo(json.writeValueAsString(legacy));

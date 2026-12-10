@@ -51,11 +51,16 @@ public class LedgerAiN8nClient {
                 request.header(properties.getApiKeyHeader(), properties.getApiKey());
             }
 
-            Result response = responses.fromWire(request.body(payload)
-                    .retrieve()
-                    .body(LedgerAnalysisWireResponse.class));
-
-            Result validated = LedgerAiRemoteResponseValidator.requireUsable(response, "n8n");
+            var body = request.body(responses.webhookBody(payload));
+            Result validated;
+            if (LedgerAnalysisResponseCodec.isStandard(payload)) {
+                String json = body.retrieve().body(String.class);
+                Result response = responses.parseStandard(json, "n8n");
+                validated = LedgerAiRemoteResponseValidator.requireSafeStandard(response, "n8n");
+            } else {
+                Result response = responses.fromWire(body.retrieve().body(LedgerAnalysisWireResponse.class));
+                validated = LedgerAiRemoteResponseValidator.requireUsable(response, "n8n");
+            }
             recordExternalWorkflow(workflowTimer, "ledger-ai-n8n", "success");
             return validated;
 

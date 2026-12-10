@@ -1,6 +1,7 @@
 package com.playdata.calen.ledger.domain;
 
 public enum LedgerAiComparisonPreset {
+    PREVIOUS_PERIOD,
     PREVIOUS_WEEK,
     WEEKLY_DIGEST,
     CURRENT_MONTH_VS_PREVIOUS_MONTH,

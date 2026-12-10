@@ -494,6 +494,8 @@ const statsReady = ref(false)
 const aiAnalysisControls = reactive({
   mode: 'PERIOD',
   periodType: 'MONTH',
+  analysisLevel: 'STANDARD',
+  monthlyGoalKrw: '',
   comparisonPreset: 'CURRENT_MONTH_VS_PREVIOUS_MONTH',
   anchorDate: today,
   from: today,
@@ -2549,14 +2551,28 @@ function buildAiAnalysisPayload() {
   const focusPrompt = buildAiAnalysisFocusPrompt()
   const payload = {
     mode,
+    analysisLevel: aiAnalysisControls.analysisLevel,
+    comparisonPolicy: 'MATCH_ELAPSED',
     anchorDate: aiAnalysisControls.anchorDate || statsControls.anchorDate || today,
   }
   if (focusPrompt) {
     payload.focusPrompt = focusPrompt
   }
+  if (payload.analysisLevel === 'DEEP' && aiAnalysisControls.monthlyGoalKrw !== '') {
+    const goal = Number(aiAnalysisControls.monthlyGoalKrw)
+    if (!Number.isInteger(goal) || goal < 1 || goal > 1000000000) throw new Error('월 지출 목표는 1원부터 10억원 사이의 정수로 입력해 주세요.')
+    payload.monthlyGoalKrw = goal
+  }
 
   if (mode === 'COMPARISON') {
     payload.comparisonPreset = aiAnalysisControls.comparisonPreset || 'CURRENT_MONTH_VS_PREVIOUS_MONTH'
+    if (payload.comparisonPreset === 'PREVIOUS_PERIOD') {
+      payload.periodType = aiAnalysisControls.periodType || 'MONTH'
+      if (payload.periodType === 'CUSTOM') {
+        payload.from = normalizeAiOptionalDate(aiAnalysisControls.from)
+        payload.to = normalizeAiOptionalDate(aiAnalysisControls.to)
+      }
+    }
     if (payload.comparisonPreset === 'CUSTOM') {
       payload.periodType = aiAnalysisControls.periodType || 'CUSTOM'
       payload.from = normalizeAiOptionalDate(aiAnalysisControls.from)
@@ -2575,7 +2591,7 @@ function buildAiAnalysisPayload() {
   return payload
 }
 
-function syncAiAnalysisControls(history) {
+function syncAiAnalysisControls(history, report) {
   if (!history) {
     return
   }
@@ -2583,10 +2599,12 @@ function syncAiAnalysisControls(history) {
   aiAnalysisControls.periodType = history.periodType || aiAnalysisControls.periodType
   aiAnalysisControls.comparisonPreset = history.comparisonPreset || aiAnalysisControls.comparisonPreset
   aiAnalysisControls.anchorDate = history.to || aiAnalysisControls.anchorDate
-  aiAnalysisControls.from = history.from || aiAnalysisControls.from
-  aiAnalysisControls.to = history.to || aiAnalysisControls.to
+  aiAnalysisControls.from = report?.selectedPeriod?.from || history.from || aiAnalysisControls.from
+  aiAnalysisControls.to = report?.selectedPeriod?.to || history.to || aiAnalysisControls.to
   aiAnalysisControls.compareFrom = history.compareFrom || ''
   aiAnalysisControls.compareTo = history.compareTo || ''
+  aiAnalysisControls.analysisLevel = ['SUMMARY', 'DEEP'].includes(report?.analysisLevel) ? report.analysisLevel : 'STANDARD'
+  aiAnalysisControls.monthlyGoalKrw = report?.deepContext?.scenario?.monthlyGoalKrw ?? ''
 }
 
 function buildAiAnalysisHistoryParams(page = 0) {
@@ -2698,7 +2716,7 @@ async function loadLatestAiAnalysis() {
     if (status === 'COMPLETED' && detail?.result) {
       aiAnalysis.value = detail.result
       aiAnalysisStale.value = false
-      syncAiAnalysisControls(detail.history)
+      syncAiAnalysisControls(detail.history, aiAnalysis.value?.standardReport)
     } else if (status === 'PROCESSING') {
       aiAnalysis.value = null
       aiAnalysisError.value = 'AI analysis is still processing. Check the analysis history again later.'
@@ -2726,7 +2744,7 @@ async function openAiAnalysisHistory(historyId) {
     const status = normalizeLedgerAiAnalysisStatus(detail?.history?.status)
     aiAnalysis.value = status === 'COMPLETED' ? detail?.result ?? null : null
     aiAnalysisStale.value = false
-    syncAiAnalysisControls(detail?.history)
+    syncAiAnalysisControls(detail?.history, aiAnalysis.value?.standardReport)
     if (status === 'PROCESSING') {
       aiAnalysisError.value = 'AI analysis is still processing. Check the analysis history again later.'
     } else if (status === 'FAILED') {

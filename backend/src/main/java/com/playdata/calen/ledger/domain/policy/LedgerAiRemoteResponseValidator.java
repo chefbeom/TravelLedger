@@ -70,6 +70,18 @@ public final class LedgerAiRemoteResponseValidator {
         return response;
     }
 
+    /** Validate standard responses before filtering unknown evidence IDs in the report assembler. */
+    public static Result requireSafeStandard(Result response, String providerName) {
+        String provider = hasText(providerName) ? providerName : "AI provider";
+        if (response == null) throw new BadRequestException(provider + EMPTY_RESPONSE_MESSAGE);
+        if (Boolean.FALSE.equals(response.ok())) throw new BadRequestException(provider + PROVIDER_FAILURE_MESSAGE);
+        if (response.standardFindings().size() > MAX_COLLECTION_SIZE) throw new BadRequestException(provider + SAFE_BOUNDS_MESSAGE);
+        rejectMalformedTextCollections(response, provider);
+        rejectOversizedContent(response, provider);
+        rejectUnsafeContent(response, provider);
+        return response;
+    }
+
     private static void rejectUnsafeContent(Result response, String provider) {
         for (String value : allTextValues(response)) {
             if (!hasText(value)) {
@@ -166,6 +178,14 @@ public final class LedgerAiRemoteResponseValidator {
         addAll(values, response.unusualSpendingInsights());
         addAll(values, response.fixedCostInsights());
         addReport(values, response.report());
+        for (StandardAnalysisSnapshot.Finding finding : response.standardFindings()) {
+            if (finding != null) {
+                add(values, finding.kind());
+                addAll(values, finding.evidenceIds());
+                add(values, finding.interpretation());
+                add(values, finding.nextAction());
+            }
+        }
         return values;
     }
 

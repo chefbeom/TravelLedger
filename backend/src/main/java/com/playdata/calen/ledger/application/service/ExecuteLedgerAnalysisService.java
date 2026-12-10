@@ -29,15 +29,15 @@ public final class ExecuteLedgerAnalysisService implements ExecuteLedgerAnalysis
         LedgerAnalysisWorkMonitoring.Sample timer = null;
         boolean recorded = false;
         try {
-            var dataset = datasets.prepare(owner, new LedgerAnalysisPreparationData.AnalysisPlan(plan.mode(), plan.periodType(),
-                    plan.comparisonPreset(), plan.primaryRange(), plan.comparisonRange()));
+            var dataset = datasets.prepare(owner, plan.preparation());
             var prepared = formats.prepare(plan, dataset);
             if (jobs.savePayload(owner, history, prepared.serialize()) == 0) return;
             timer = monitoring.start();
-            var remote = provider.analyze(prepared.request());
+            var remote = plan.manualScope() != null && (dataset.expenseEntries() == null || dataset.expenseEntries().isEmpty())
+                    ? LedgerAnalysisWorkFormats.emptyStandardResult() : provider.analyze(prepared.request());
             if (!ownsLease.getAsBoolean()) return;
             var response = formats.response(history, plan, dataset, remote);
-            String summary = remote.summary();
+            String summary = plan.manualScope() == null ? remote.summary() : response.summary();
             boolean completed = finalizer.complete(new Completion(new AnalysisJob(owner, history),
                     summary == null ? "" : summary, formats.serializeResult(response), null, now.get()));
             monitoring.record(timer, completed ? "success" : "discarded");

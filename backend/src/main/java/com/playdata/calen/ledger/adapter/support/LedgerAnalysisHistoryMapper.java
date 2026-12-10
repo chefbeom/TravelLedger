@@ -68,7 +68,7 @@ public final class LedgerAnalysisHistoryMapper {
                 v.unusualSpendingInsights(),
                 v.fixedCostInsights(),
                 v.nextPeriodForecast(),
-                v.habitAssessment());
+                v.habitAssessment(), v.standardReport());
     }
     public static LedgerAiAnalysisResponse response(AnalysisResult v) {
         return v == null ? null : new LedgerAiAnalysisResponse(
@@ -100,7 +100,7 @@ public final class LedgerAnalysisHistoryMapper {
                 v.unusualSpendingInsights(),
                 v.fixedCostInsights(),
                 v.nextPeriodForecast(),
-                v.habitAssessment());
+                v.habitAssessment(), v.standardReport());
     }
     private static Report reportData(LedgerAiAnalysisReportResponse v) {
         return v == null ? null : new Report(v.keySummary(), v.fullReport(), v.averageAmountInsight(), v.notableSpending(), v.regularSpending(), v.abnormalSpending(), v.topPaymentMethod(), v.subscriptions(), v.fixedExpenses(), v.improvementActions(), v.comparisonFocus());

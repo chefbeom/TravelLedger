@@ -94,6 +94,13 @@ public class LedgerAiAnalysisHistory {
     private String focusPrompt;
 
     @Lob
+    @Column(name = "execution_plan_json", columnDefinition = "LONGTEXT")
+    private String executionPlanJson;
+
+    @Column(name = "execution_match_key", length = 64)
+    private String executionMatchKey;
+
+    @Lob
     @Column(name = "result_json", columnDefinition = "LONGTEXT")
     private String resultJson;
 

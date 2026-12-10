@@ -93,6 +93,7 @@ public class LedgerAiAnalysisController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             @Valid @RequestBody LedgerAiAnalysisRequest request
     ) {
+        requireManualPreset(request);
         return ledgerAiAnalysisService.getLatestMatching(currentUser.userId(), request);
     }
 
@@ -101,6 +102,12 @@ public class LedgerAiAnalysisController {
             @AuthenticationPrincipal AppUserPrincipal currentUser,
             @Valid @RequestBody LedgerAiAnalysisRequest request
     ) {
+        requireManualPreset(request);
         return ledgerAiAnalysisService.startAnalyze(currentUser.userId(), request);
+    }
+
+    private void requireManualPreset(LedgerAiAnalysisRequest request) {
+        if (request.comparisonPreset() == com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST)
+            throw new com.playdata.calen.common.exception.BadRequestException("Weekly digest is not a manual analysis preset.");
     }
 }

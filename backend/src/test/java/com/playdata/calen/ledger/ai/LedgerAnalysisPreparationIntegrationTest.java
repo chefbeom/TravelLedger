@@ -37,6 +37,7 @@ import org.springframework.transaction.support.*;
 class LedgerAnalysisPreparationIntegrationTest {
     @Autowired AppUserRepository users;
     @Autowired LedgerEntryRepository entries;
+    @Autowired LedgerAiAnalysisHistoryRepository histories;
     @Autowired CategoryGroupRepository groups;
     @Autowired PaymentMethodRepository payments;
     @Autowired PrepareLedgerAnalysisDatasetUseCase preparation;
@@ -69,6 +70,64 @@ class LedgerAnalysisPreparationIntegrationTest {
         var result = preparation.prepare(owner, calendar);
         assertThat(result.expenseEntries()).hasSize(25); assertThat(result.topExpenses()).isEmpty(); assertThat(result.comparisonOverview().expense()).isEqualByComparingTo(BigDecimal.ZERO);
         verify(target, never()).topExpenses(any(), any(), anyInt()); verifyNoInteractions(remote);
+    }
+    @Test void summaryProjectionOmitsRawTextAndDeepQueryOnlyReadsOwnerEarlierExpenses() {
+        long owner = fixture();
+        fixture();
+        var summary = preparation.prepare(owner, new AnalysisPlan(LedgerAiAnalysisMode.PERIOD, LedgerAiAnalysisPeriod.WEEK, null,
+                primary, null, LedgerAiAnalysisLevel.SUMMARY));
+        assertThat(summary.expenseEntries()).hasSize(25).allSatisfy(row -> {
+            assertThat(row.title()).isNull();
+            assertThat(row.memo()).isNull();
+        });
+        verify(target, never()).expenses(any(), any());
+        verify(target, never()).historyDailySpend(any(), any());
+        verify(target, never()).topExpenses(any(), any(), anyInt());
+        var deepPeriod = new DateRange(LocalDate.of(2026, 2, 1), LocalDate.of(2026, 2, 28));
+        var deep = preparation.prepare(owner, new AnalysisPlan(LedgerAiAnalysisMode.PERIOD, LedgerAiAnalysisPeriod.MONTH, null,
+                deepPeriod, null, LedgerAiAnalysisLevel.DEEP));
+        assertThat(deep.historyDays()).singleElement().satisfies(day -> {
+            assertThat(day.date()).isEqualTo(LocalDate.of(2026, 1, 6));
+            assertThat(day.amount()).isEqualByComparingTo("25000");
+            assertThat(day.count()).isEqualTo(25);
+        });
+        assertThat(deep.priorReview()).isNull();
+        verifyNoInteractions(remote);
+    }
+    @Test void priorReviewUsesLatestReadableNonOverlappingReportOfTheSameOwnerAndPeriodType() {
+        long owner = fixture(), other = fixture();
+        LocalDate start = LocalDate.of(2026, 2, 1);
+        String report = """
+                {"standardReport":{"metrics":{"totalExpense":25000,"expenseCount":25,"dailyAverage":800},
+                "findings":[{"kind":"RECOMMENDATION","nextAction":"정기 지출 확인"}]}}
+                """;
+        long prior = new TransactionTemplate(transactions).execute(tx -> {
+            long id = savePrior(owner, start.minusDays(5), LedgerAiAnalysisPeriod.MONTH, report);
+            savePrior(other, start.minusDays(1), LedgerAiAnalysisPeriod.MONTH, report);
+            savePrior(owner, start.minusDays(1), LedgerAiAnalysisPeriod.DAY, report);
+            savePrior(owner, start.plusDays(1), LedgerAiAnalysisPeriod.MONTH, report);
+            savePrior(owner, start.minusDays(2), LedgerAiAnalysisPeriod.MONTH, "broken fixture");
+            return id;
+        });
+        var actual = target.priorReview(owner, LedgerAiAnalysisPeriod.MONTH, start);
+        assertThat(actual.historyId()).isEqualTo(prior);
+        assertThat(actual.dailyAverage()).isEqualByComparingTo("800");
+        assertThat(actual.actions()).containsExactly("정기 지출 확인");
+    }
+
+    private long savePrior(long owner, LocalDate end, LedgerAiAnalysisPeriod period, String json) {
+        var history = new LedgerAiAnalysisHistory();
+        history.setOwner(users.getReferenceById(owner));
+        history.setMode(LedgerAiAnalysisMode.PERIOD);
+        history.setPeriodType(period);
+        history.setStatus(LedgerAiAnalysisStatus.COMPLETED);
+        history.setFromDate(end.minusDays(1));
+        history.setToDate(end);
+        history.setModel("fixture");
+        history.setTitle("fixture");
+        history.setExecutionMatchKey("fixture-key");
+        history.setResultJson(json);
+        return histories.save(history).getId();
     }
     @Test void noNewEncompassingTransactionIsOpenedAroundTheStatisticsAndProjectionQueries() {
         long owner = fixture();

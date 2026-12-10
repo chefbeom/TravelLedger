@@ -35,6 +35,9 @@ public class LedgerAiAnalysisSchemaUpdater implements ApplicationRunner {
                 return;
             }
 
+            addColumnIfMissing(connection, "execution_plan_json", "LONGTEXT NULL");
+            addColumnIfMissing(connection, "execution_match_key", "VARCHAR(64) NULL");
+
             addIndexIfMissing(connection, "idx_ledger_ai_history_owner_created",
                     "ALTER TABLE ledger_ai_analysis_histories ADD INDEX idx_ledger_ai_history_owner_created (owner_id, created_at, id)");
             addIndexIfMissing(connection, "idx_ledger_ai_history_owner_range",
@@ -44,6 +47,13 @@ public class LedgerAiAnalysisSchemaUpdater implements ApplicationRunner {
         } catch (SQLException exception) {
             log.warn("Failed to verify ledger AI analysis schema: {}", exception.getMessage());
         }
+    }
+
+    private void addColumnIfMissing(Connection connection, String column, String definition) throws SQLException {
+        try (ResultSet columns = connection.getMetaData().getColumns(connection.getCatalog(), null, "ledger_ai_analysis_histories", column)) {
+            if (columns.next()) return;
+        }
+        executeQuietly("ALTER TABLE ledger_ai_analysis_histories ADD COLUMN " + column + " " + definition);
     }
 
     private void createTableIfMissing(Connection connection) throws SQLException {

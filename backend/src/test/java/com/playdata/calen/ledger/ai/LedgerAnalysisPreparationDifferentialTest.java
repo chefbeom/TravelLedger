@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.*;
 import com.playdata.calen.ledger.adapter.in.ai.LedgerAnalysisDatasetPreparation;
 import com.playdata.calen.ledger.adapter.out.persistence.LedgerAnalysisDatasetQueryAdapter;
 import com.playdata.calen.ledger.adapter.support.LedgerAnalysisPreparationMapper;
+import com.playdata.calen.ledger.config.LedgerAnalysisJacksonConfiguration;
 import com.playdata.calen.ledger.domain.*;
 import com.playdata.calen.ledger.domain.policy.LedgerAnalysisCalendarPolicy;
 import com.playdata.calen.ledger.dto.*;
@@ -17,15 +18,24 @@ import java.time.LocalDate;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 class LedgerAnalysisPreparationDifferentialTest {
-    final ObjectMapper json = new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    final ObjectMapper json = wireMapper();
+    private static ObjectMapper wireMapper() {
+        var builder = Jackson2ObjectMapperBuilder.json().featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        LedgerAnalysisJacksonConfiguration.ledgerAnalysisWireShapes().customize(builder);
+        return builder.build();
+    }
     @Test void calendarDefaultsBoundariesValidationAndFocusNormalizationMatchTheFrozenResolverAcross1764Requests() throws Exception {
         var oracle = new LedgerAnalysisPreparationLegacyOracle(mock(StatisticsService.class), mock(LedgerEntryRepository.class));
         var text = new LedgerAiAnalysisTextSanitizer();
         var modes = new ArrayList<LedgerAiAnalysisMode>(Arrays.asList(LedgerAiAnalysisMode.values())); modes.add(null);
         var periods = new ArrayList<LedgerAiAnalysisPeriod>(Arrays.asList(LedgerAiAnalysisPeriod.values())); periods.add(null);
         var presets = new ArrayList<LedgerAiComparisonPreset>(Arrays.asList(LedgerAiComparisonPreset.values())); presets.add(null);
+        // The frozen oracle predates these features; their semantics are tested separately.
+        periods.remove(LedgerAiAnalysisPeriod.DAY);
+        presets.remove(LedgerAiComparisonPreset.PREVIOUS_PERIOD);
         var anchors = List.of(LocalDate.of(2024, 1, 1), LocalDate.of(2024, 2, 29), LocalDate.of(2024, 3, 31), LocalDate.of(2024, 6, 30),
                 LocalDate.of(2024, 7, 1), LocalDate.of(2024, 12, 31), LocalDate.of(2025, 1, 1), LocalDate.of(2025, 2, 28), LocalDate.of(2026, 1, 4),
                 LocalDate.of(2026, 1, 5), LocalDate.of(2026, 10, 17), LocalDate.of(2026, 12, 31));
@@ -78,5 +88,13 @@ class LedgerAnalysisPreparationDifferentialTest {
                     LedgerAnalysisPreparationMapper.payments(actual.comparisonPaymentBreakdown()), LedgerAnalysisPreparationMapper.expenses(actual.comparisonExpenseEntries())));
         }
     }
-    private void equal(Object expected, Object actual) throws Exception { assertThat(json.writeValueAsString(actual)).isEqualTo(json.writeValueAsString(expected)); }
+    private void equal(Object expected, Object actual) throws Exception {
+        var expectedJson = json.valueToTree(expected);
+        var actualJson = json.valueToTree(actual);
+        if (actualJson instanceof com.fasterxml.jackson.databind.node.ObjectNode object && object.has("capturedAt") && !expectedJson.has("capturedAt")) {
+            assertThat(object.get("capturedAt").isNull()).isFalse();
+            object.remove("capturedAt");
+        }
+        assertThat(actualJson).isEqualTo(expectedJson);
+    }
 }

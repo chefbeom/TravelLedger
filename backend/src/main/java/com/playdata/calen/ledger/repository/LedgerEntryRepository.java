@@ -306,6 +306,49 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
             @Param("to") LocalDate to,
             @Param("entryType") com.playdata.calen.ledger.domain.EntryType entryType
     );
+    interface AiDailySpendAggregate {
+        LocalDate getEntryDate();
+        BigDecimal getAmount();
+        long getExpenseCount();
+        String getCategoryGroupName();
+    }
+
+    interface AiSummaryExpenseProjection {
+        LocalDate getEntryDate();
+        BigDecimal getAmount();
+        String getCategoryGroupName();
+    }
+
+    @Query("""
+            select entry.entryDate as entryDate, entry.amount as amount, categoryGroup.name as categoryGroupName
+            from LedgerEntry entry left join entry.categoryGroup categoryGroup
+            where entry.owner.id = :userId
+              and entry.deletedAt is null
+              and entry.financiallyExcluded = false
+              and entry.entryType = :entryType
+              and entry.entryDate between :from and :to
+            order by entry.entryDate asc, entry.amount desc, entry.id asc
+            """)
+    List<AiSummaryExpenseProjection> findSummaryExpensesForAiAnalysis(
+            @Param("userId") Long userId, @Param("from") LocalDate from, @Param("to") LocalDate to,
+            @Param("entryType") com.playdata.calen.ledger.domain.EntryType entryType);
+
+    @Query("""
+            select entry.entryDate as entryDate, sum(entry.amount) as amount, count(entry) as expenseCount,
+                categoryGroup.name as categoryGroupName
+            from LedgerEntry entry left join entry.categoryGroup categoryGroup
+            where entry.owner.id = :userId
+              and entry.deletedAt is null
+              and entry.financiallyExcluded = false
+              and entry.entryType = :entryType
+              and entry.entryDate between :from and :to
+            group by entry.entryDate, categoryGroup.name
+            order by entry.entryDate asc
+            """)
+    List<AiDailySpendAggregate> findDailySpendForAiAnalysis(
+            @Param("userId") Long userId, @Param("from") LocalDate from, @Param("to") LocalDate to,
+            @Param("entryType") com.playdata.calen.ledger.domain.EntryType entryType);
+
     @Query("""
             select
                 entry.entryDate as entryDate,

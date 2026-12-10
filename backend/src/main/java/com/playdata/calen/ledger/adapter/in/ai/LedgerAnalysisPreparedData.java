@@ -35,8 +35,23 @@ public final class LedgerAnalysisPreparedData {
             List<ExpenseEntryPayload> comparisonExpenseEntries,
             String focusPrompt,
             PayloadMinimizationSummary payloadMinimization,
-            String outputContract
+            String outputContract,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot.Snapshot standardSnapshot
     ) {
+        public LedgerAiN8nPayload(String schemaVersion, String language, String model, LedgerAiAnalysisMode mode,
+            LedgerAiAnalysisPeriod periodType, LedgerAiComparisonPreset comparisonPreset, LocalDate from, LocalDate to,
+            LocalDate compareFrom, LocalDate compareTo, OverviewResponse overview, List<CategoryBreakdownItemResponse> categoryBreakdown,
+            List<PaymentBreakdownItemResponse> paymentBreakdown, List<PaymentSummaryPayload> expensePaymentBreakdown,
+            List<PeriodComparisonItemResponse> periodComparison, List<ExpenseEntryPayload> expenseEntries, List<ExpenseEntryPayload> topExpenses,
+            List<RecurringExpenseCandidatePayload> recurringExpenseCandidates, OverviewResponse comparisonOverview,
+            List<CategoryBreakdownItemResponse> comparisonCategoryBreakdown, List<PaymentBreakdownItemResponse> comparisonPaymentBreakdown,
+            List<ExpenseEntryPayload> comparisonExpenseEntries, String focusPrompt, PayloadMinimizationSummary payloadMinimization, String outputContract) {
+            this(schemaVersion, language, model, mode, periodType, comparisonPreset, from, to, compareFrom, compareTo, overview,
+                categoryBreakdown, paymentBreakdown, expensePaymentBreakdown, periodComparison, expenseEntries, topExpenses,
+                recurringExpenseCandidates, comparisonOverview, comparisonCategoryBreakdown, comparisonPaymentBreakdown,
+                comparisonExpenseEntries, focusPrompt, payloadMinimization, outputContract, null);
+        }
     }
 
     public record PayloadMinimizationSummary(

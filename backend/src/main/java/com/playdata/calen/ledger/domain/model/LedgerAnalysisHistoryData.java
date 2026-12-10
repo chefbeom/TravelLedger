@@ -23,7 +23,13 @@ public final class LedgerAnalysisHistoryData {
     /** Comparison preset is intentionally absent: the existing matching SQL does not filter by it. */
     public record MatchKey(Long owner, String provider, String model, LedgerAiAnalysisMode mode,
             LedgerAiAnalysisPeriod periodType, LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo,
-            LocalDateTime createdAfter) {}
+            LocalDateTime createdAfter, String executionMatchKey, LedgerAiComparisonPreset comparisonPreset) {
+        public MatchKey(Long owner, String provider, String model, LedgerAiAnalysisMode mode,
+                LedgerAiAnalysisPeriod periodType, LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo,
+                LocalDateTime createdAfter) {
+            this(owner, provider, model, mode, periodType, from, to, compareFrom, compareTo, createdAfter, null, null);
+        }
+    }
     public record AnalysisResult(
         Long historyId,
         LedgerAiAnalysisMode mode,
@@ -53,6 +59,21 @@ public final class LedgerAnalysisHistoryData {
         List<String> unusualSpendingInsights,
         List<String> fixedCostInsights,
         String nextPeriodForecast,
-        String habitAssessment
-    ) {}
+        String habitAssessment,
+        com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot.StandardReport standardReport
+    ) {
+        public AnalysisResult(Long historyId, LedgerAiAnalysisMode mode, LedgerAiAnalysisPeriod periodType,
+            LedgerAiComparisonPreset comparisonPreset, LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo,
+            String model, Instant generatedAt, BigDecimal totalExpense, BigDecimal averageDailyExpense, long expenseEntryCount,
+            BigDecimal compareTotalExpense, List<LedgerAnalysisData.CategoryBreakdown> categoryBreakdown,
+            List<LedgerAnalysisData.PaymentBreakdown> paymentBreakdown, List<LedgerAnalysisData.PeriodComparison> periodComparison,
+            Report report, String summary, List<String> highlights, List<String> warnings, List<String> recommendations,
+            List<String> categoryInsights, List<String> paymentInsights, List<String> trendInsights,
+            List<String> unusualSpendingInsights, List<String> fixedCostInsights, String nextPeriodForecast, String habitAssessment) {
+            this(historyId, mode, periodType, comparisonPreset, from, to, compareFrom, compareTo, model, generatedAt,
+                totalExpense, averageDailyExpense, expenseEntryCount, compareTotalExpense, categoryBreakdown, paymentBreakdown,
+                periodComparison, report, summary, highlights, warnings, recommendations, categoryInsights, paymentInsights,
+                trendInsights, unusualSpendingInsights, fixedCostInsights, nextPeriodForecast, habitAssessment, null);
+        }
+    }
 }

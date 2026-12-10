@@ -158,6 +158,7 @@ public class LedgerAnalysisPreparationLegacyOracle {
 
     private DateRange resolvePeriodRange(LedgerAiAnalysisPeriod periodType, LocalDate anchor, LocalDate customFrom, LocalDate customTo) {
         return switch (periodType) {
+            case DAY -> throw new IllegalArgumentException("DAY is not supported by the legacy oracle");
             case WEEK -> {
                 LocalDate start = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
                 yield new DateRange(start, start.plusDays(6));
@@ -183,6 +184,7 @@ public class LedgerAnalysisPreparationLegacyOracle {
 
     private ComparisonRanges resolveComparisonRanges(LedgerAiComparisonPreset preset, LocalDate anchor, LedgerAiAnalysisRequest request) {
         return switch (preset) {
+            case PREVIOUS_PERIOD -> throw new IllegalArgumentException("PREVIOUS_PERIOD is not supported by the legacy oracle");
             case PREVIOUS_WEEK, WEEKLY_DIGEST -> {
                 LocalDate thisWeekStart = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
                 LocalDate primaryStart = thisWeekStart.minusWeeks(1);

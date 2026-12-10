@@ -37,8 +37,23 @@ public record LedgerAiAnalysisResponse(
         List<String> unusualSpendingInsights,
         List<String> fixedCostInsights,
         String nextPeriodForecast,
-        String habitAssessment
+        String habitAssessment,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot.StandardReport standardReport
 ) {
+    public LedgerAiAnalysisResponse(Long historyId, LedgerAiAnalysisMode mode, LedgerAiAnalysisPeriod periodType,
+        LedgerAiComparisonPreset comparisonPreset, LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo,
+        String model, Instant generatedAt, BigDecimal totalExpense, BigDecimal averageDailyExpense, long expenseEntryCount,
+        BigDecimal compareTotalExpense, List<CategoryBreakdownItemResponse> categoryBreakdown, List<PaymentBreakdownItemResponse> paymentBreakdown,
+        List<PeriodComparisonItemResponse> periodComparison, LedgerAiAnalysisReportResponse report, String summary,
+        List<String> highlights, List<String> warnings, List<String> recommendations, List<String> categoryInsights,
+        List<String> paymentInsights, List<String> trendInsights, List<String> unusualSpendingInsights, List<String> fixedCostInsights,
+        String nextPeriodForecast, String habitAssessment) {
+        this(historyId, mode, periodType, comparisonPreset, from, to, compareFrom, compareTo, model, generatedAt, totalExpense,
+            averageDailyExpense, expenseEntryCount, compareTotalExpense, categoryBreakdown, paymentBreakdown, periodComparison,
+            report, summary, highlights, warnings, recommendations, categoryInsights, paymentInsights, trendInsights,
+            unusualSpendingInsights, fixedCostInsights, nextPeriodForecast, habitAssessment, null);
+    }
     public LedgerAiAnalysisResponse {
         totalExpense = totalExpense == null ? BigDecimal.ZERO : totalExpense;
         averageDailyExpense = averageDailyExpense == null ? BigDecimal.ZERO : averageDailyExpense;

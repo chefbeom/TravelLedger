@@ -474,7 +474,8 @@ class BackendArchitectureTest {
         if (feature.equals("sharing") && (dependency.equals(prefix + "domain.RecordShareKind") || dependency.equals(prefix + "domain.RecordShareStatus"))) return true;
         if (feature.equals("ledger") && (dependency.equals(prefix + "domain.EntryType") || dependency.equals(prefix + "domain.PaymentMethodKind"))) return true;
         if (feature.equals("ledger") && (dependency.equals(prefix + "domain.LedgerAiAnalysisMode")
-                || dependency.equals(prefix + "domain.LedgerAiAnalysisPeriod") || dependency.equals(prefix + "domain.LedgerAiComparisonPreset")
+                || dependency.equals(prefix + "domain.LedgerAiAnalysisPeriod") || dependency.equals(prefix + "domain.LedgerAiAnalysisLevel")
+                || dependency.equals(prefix + "domain.LedgerAiComparisonPreset")
                 || dependency.equals(prefix + "domain.ComparisonUnit") || dependency.equals(prefix + "domain.LedgerAiAnalysisStatus"))) return true;
         if (feature.equals("travel") && dependency.equals(prefix + "domain.TravelPlanStatus")) return true;
         if (feature.equals("travel") && dependency.equals(prefix + "domain.TravelRecordType")) return true;

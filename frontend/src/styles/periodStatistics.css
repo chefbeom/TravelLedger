@@ -1,0 +1,96 @@
+/* Overview only: the analysis, comparison and search tabs keep their layouts. */
+.period-stats { container: period-stats / inline-size; gap: 16px; min-width: 0; }
+html body .app-shell .period-stats :is(.panel, .summary-card) {
+  min-width: 0;
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 16px !important;
+  background: var(--ledger-inner) !important;
+  box-shadow: none !important;
+}
+html body .app-shell .period-stats .period-stats__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 0;
+  background: transparent !important;
+  border: 0 !important;
+}
+.period-stats .period-stats__filters > .panel__header { margin: 0; justify-content: flex-start; gap: 12px; }
+.period-stats .stats-toolbar, .period-stats .stats-toolbar__fields { margin: 0; }
+.period-stats .preset-chips {
+  display: flex; flex-wrap: wrap; gap: 3px; padding: 4px;
+  border-radius: 12px; background: var(--ledger-control);
+}
+html body .app-shell .period-stats .preset-chip {
+  min-height: 38px; padding: 6px 11px; border: 1px solid transparent !important;
+  border-radius: 9px !important; background: transparent !important;
+}
+html body .app-shell .period-stats .preset-chip--active {
+  border-color: var(--ledger-border) !important;
+  background: var(--ledger-inner) !important;
+  color: var(--ledger-accent) !important;
+  -webkit-text-fill-color: var(--ledger-accent) !important;
+  font-weight: 750;
+}
+html body .app-shell .period-stats .panel__badge {
+  border-radius: 999px !important; background: var(--ledger-status) !important;
+  color: var(--ledger-text) !important; -webkit-text-fill-color: var(--ledger-text) !important;
+}
+.period-stats .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.period-stats .summary-card { display: grid; align-content: start; gap: 10px; padding: clamp(12px, 2vw, 22px); }
+.period-stats :is(.summary-card__heading, .summary-card__meta) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; }
+.period-stats :is(.summary-card__meta, .summary-card__count, .summary-card__label) { font-size: .82rem; margin: 0; }
+.period-stats .summary-card__balance { font-size: clamp(1.35rem, 2.4vw, 2rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin: 0; }
+html body .app-shell .period-stats .summary-card--selected { background: var(--ledger-accent) !important; border-color: var(--ledger-accent) !important; }
+html body .app-shell .period-stats .summary-card--selected * { color: var(--ledger-accent-text) !important; -webkit-text-fill-color: var(--ledger-accent-text) !important; }
+.period-stats__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+.period-stats__grid > .panel { padding: clamp(14px, 2vw, 24px); }
+.period-stats__grid .panel__header { align-items: center; flex-wrap: wrap; gap: 10px 12px; margin: 0 0 16px; }
+.period-stats__grid .panel__header h3 { font-size: 1.05rem; margin: 0; }
+.period-stats .stats-compare-fields .field { display: flex; align-items: center; gap: 5px; }
+.period-stats .stats-compare-fields select { width: auto; min-width: 48px; min-height: 36px; padding: 4px 6px; }
+.period-stats__grid .bar-chart {
+  display: flex; gap: 6px; padding: 10px 0 8px; overflow-x: auto; min-width: 0;
+}
+.period-stats__grid .bar-chart__item { flex: 1 0 60px; min-width: 0; grid-template-rows: auto auto auto; gap: 4px; }
+.period-stats__grid .bar-chart__track {
+  height: clamp(112px, 16vw, 218px); min-height: 0; padding: 0 6px;
+  background: transparent !important; border: 0; border-bottom: 1px solid var(--ledger-border); border-radius: 0;
+}
+.period-stats__grid .bar-chart__bar { width: 100%; max-width: 58px; border-radius: 8px 8px 0 0 !important; background: color-mix(in srgb, var(--ledger-inner) 64%, var(--ledger-accent)) !important; box-shadow: none; }
+.period-stats__grid .bar-chart__item--highlight .bar-chart__bar { background: var(--ledger-accent) !important; }
+.period-stats__grid .bar-chart__item--highlight :is(.bar-chart__label, .bar-chart__value) { font-weight: 800; }
+.period-stats__grid :is(.bar-chart__value, .bar-chart__label) { overflow-wrap: anywhere; white-space: normal; font-size: .78rem; }
+.period-stats__grid .comparison-table { max-height: 328px; overflow: auto; font-variant-numeric: tabular-nums; }
+.period-stats__grid .comparison-table th { position: sticky; top: 0; background: var(--ledger-control) !important; }
+.period-stats__grid .comparison-table :is(th, td) { padding: 10px 6px; white-space: nowrap; text-align: right; }
+.period-stats__grid .comparison-table :is(th, td):first-child { text-align: left; }
+.period-stats__grid .comparison-table td:nth-child(4):is(.is-expense, .is-income) { font-weight: 750; }
+html body .app-shell .period-stats .comparison-table td:nth-child(4).is-expense { color: var(--ledger-expense) !important; -webkit-text-fill-color: var(--ledger-expense) !important; }
+html body .app-shell .period-stats .comparison-table td:nth-child(4).is-income { color: var(--ledger-income) !important; -webkit-text-fill-color: var(--ledger-income) !important; }
+.period-stats__grid .donut-chart { display: grid; grid-template-columns: minmax(106px, 28%) minmax(0, 1fr); gap: 14px; align-items: center; }
+.period-stats__grid .donut-chart__visual { width: 100%; max-width: 168px; margin-inline: auto; }
+.period-stats__grid .donut-chart__svg { width: 100%; height: auto; }
+.period-stats__grid .donut-chart__center { justify-items: center; align-content: center; gap: 2px; }
+.period-stats__grid .donut-chart__center strong { font-size: clamp(.68rem, 1.12vw, .94rem); }
+.period-stats__grid .donut-chart__center span { grid-row: 1; }
+.period-stats__grid .donut-chart__legend-item { grid-template-columns: 10px minmax(0, 1fr); align-items: start; gap: 7px; }
+.period-stats__grid .donut-chart__swatch { width: 9px; height: 9px; margin-top: 4px; border-radius: 3px; }
+.period-stats__grid .donut-chart__legend-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 6px; min-width: 0; }
+.period-stats__grid .donut-chart__legend-copy strong { overflow-wrap: anywhere; }
+.period-stats__grid .donut-chart__legend-copy p { text-align: right; font-weight: 700; }
+.period-stats__grid .donut-chart__legend-copy small { grid-column: 1 / -1; margin-top: 0; }
+.donut-chart__share-track { display: block; grid-column: 1 / -1; border-radius: 999px; background: var(--ledger-control); height: 5px; overflow: hidden; }
+.donut-chart__share-track > span { display: block; height: 100%; border-radius: inherit; }
+.period-stats__details { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--ledger-border); }
+.period-stats__details > summary { min-height: 32px; cursor: pointer; }
+@container period-stats (max-width: 820px) {
+  .period-stats__grid { grid-template-columns: minmax(0, 1fr); }
+  .period-stats .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container period-stats (max-width: 360px) {
+  .period-stats__grid .donut-chart { grid-template-columns: minmax(0, 1fr); }
+  .period-stats__grid .comparison-table :is(th, td) { padding-inline: 4px; }
+}

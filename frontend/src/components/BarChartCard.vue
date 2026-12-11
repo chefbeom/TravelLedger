@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watchPostEffect } from 'vue'
 
 const props = defineProps({
   title: {
@@ -30,6 +30,14 @@ const props = defineProps({
     type: Function,
     default: null,
   },
+  startAtLatest: Boolean,
+})
+
+const chart = ref(null)
+watchPostEffect(() => {
+  if (props.startAtLatest && props.items.length && chart.value) {
+    chart.value.scrollLeft = chart.value.scrollWidth
+  }
 })
 
 const maxValue = computed(() => {
@@ -68,10 +76,11 @@ function formatDisplayValue(item) {
         <h3>{{ title }}</h3>
         <p v-if="subtitle">{{ subtitle }}</p>
       </div>
+      <slot name="controls" />
     </div>
 
-    <div v-if="items.length" :class="['bar-chart', { 'bar-chart--dense': dense }]">
-      <article v-for="(item, index) in items" :key="`${item.label}-${index}`" class="bar-chart__item">
+    <div v-if="items.length" ref="chart" :class="['bar-chart', { 'bar-chart--dense': dense }]" :tabindex="startAtLatest ? 0 : undefined" :role="startAtLatest ? 'region' : undefined" :aria-label="startAtLatest ? title : undefined">
+      <article v-for="(item, index) in items" :key="`${item.label}-${index}`" class="bar-chart__item" :class="{ 'bar-chart__item--highlight': item.highlight }">
         <div class="bar-chart__value" :title="formatValue(item.value, item)">{{ formatDisplayValue(item) }}</div>
         <div class="bar-chart__track">
           <span

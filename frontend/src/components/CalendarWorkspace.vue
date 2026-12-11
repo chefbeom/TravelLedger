@@ -3585,10 +3585,12 @@ defineExpose({
                 <section ref="quickEntryPanelRef" class="panel household-entry-panel">
         <div :ref="setQuickEntryContentElement" class="household-entry-panel__content">
         <div class="panel__header household-entry-panel__header">
-          <div class="household-entry-panel__heading">
-            <span class="panel__badge household-entry-panel__date-badge">{{ formatIsoDate(entryForm.entryDate) }}</span>
-          </div>
+          <h2>거래 입력</h2>
+          <span class="panel__badge household-entry-panel__date-badge">{{ formatIsoDate(entryForm.entryDate) }}</span>
+        </div>
+        <div class="household-entry-panel__tools" data-no-drag="true">
           <button v-if="isReceiptOcrPanelEnabled" type="button" class="button button--secondary household-entry-panel__receipt-button" data-no-drag="true" @click="openReceiptOcrModal">영수증·거래내역 인식</button>
+          <button type="button" class="button button--secondary entry-recurring-inline-button" :disabled="isSubmitting" @click="requestRecurringLedgerRegistration">정기결제로 등록</button>
         </div>
         <p v-if="isEditingEntry" class="household-entry-panel__editing" role="status">거래 수정 중</p>
         <p v-if="isReceiptOcrPanelEnabled && receiptOcr?.isAnalyzing" class="household-entry-panel__receipt-status" role="status">
@@ -3621,7 +3623,9 @@ defineExpose({
                   수입
                 </button>
               </div>
-
+            </div>
+            <div class="entry-editor__amount-controls entry-editor__currency-row">
+              <label class="field__label" :for="isForeignCurrencyMode ? 'quick-entry-foreign-amount' : 'quick-entry-won-amount'">{{ entryForm.splitMode ? '총 금액' : '금액' }}</label>
               <div class="entry-currency-toggle" role="group" aria-label="통화 입력 방식">
                 <button
                   type="button"
@@ -3642,22 +3646,14 @@ defineExpose({
                 </button>
               </div>
 
-              <button
-                type="button"
-                class="button button--secondary entry-recurring-inline-button"
-                :disabled="isSubmitting"
-                @click="requestRecurringLedgerRegistration"
-              >
-                정기결제로 등록
-              </button>
             </div>
 
             <template v-if="!isForeignCurrencyMode">
-              <label class="field field--amount">
-                <span class="field__label">{{ entryForm.splitMode ? '총 금액' : '금액' }}</span>
+              <div class="field field--amount">
                 <div class="amount-input">
                   <span>₩</span>
                   <input
+                    id="quick-entry-won-amount"
                     :value="formattedAmountInput"
                     type="text"
                     inputmode="numeric"
@@ -3666,7 +3662,7 @@ defineExpose({
                   />
                 </div>
                 <small class="field__hint">현재 입력 금액 {{ formatCurrency(amountPreview) }}</small>
-              </label>
+              </div>
 
               <div class="amount-shortcuts">
                 <button
@@ -3678,10 +3674,10 @@ defineExpose({
                 >
                   {{ formatAmountShortcut(value) }}
                 </button>
-                <button type="button" class="button button--secondary amount-shortcuts__button" @click="emit('add-amount', 5000)">
+                <button type="button" class="button button--secondary amount-shortcuts__button amount-shortcuts__button--increment" @click="emit('add-amount', 5000)">
                   +5천
                 </button>
-                <button type="button" class="button button--secondary amount-shortcuts__button" @click="emit('add-amount', 10000)">
+                <button type="button" class="button button--secondary amount-shortcuts__button amount-shortcuts__button--increment" @click="emit('add-amount', 10000)">
                   +1만
                 </button>
               </div>
@@ -3698,8 +3694,10 @@ defineExpose({
                   </select>
                 </label>
                 <label class="field field--amount">
-                  <span class="field__label">외화 금액</span>
+                  <span class="field__label" aria-hidden="true">외화 금액</span>
                   <input
+                    id="quick-entry-foreign-amount"
+                    aria-label="외화 금액"
                     :value="foreignAmountInput"
                     type="text"
                     inputmode="decimal"

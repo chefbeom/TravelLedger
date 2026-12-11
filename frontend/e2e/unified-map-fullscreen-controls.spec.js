@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
+import { serveCalendarStaticBuild } from './fixtures/calendarPersonalization.js'
 
 async function setup(page) {
+  await serveCalendarStaticBuild(page)
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, route => route.abort())
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname

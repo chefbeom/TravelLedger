@@ -4,31 +4,35 @@ html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__conte
   flex: 0 0 auto;
   width: 100%;
   min-width: 0;
+  container: quick-entry / inline-size;
 }
 
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__header {
   display: flex;
   flex-direction: row !important;
   align-items: center !important;
-  justify-content: flex-start;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
   min-height: 44px;
   margin-bottom: 10px;
-  padding-right: 36px;
+  padding: 0;
+  background: transparent !important;
 }
 
-html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__heading {
-  flex: 0 0 auto;
-  width: auto;
-  gap: 6px;
+.calendar-dashboard .household-entry-panel__header h2 {
+  margin: 0;
+  font-size: 1.2rem;
 }
+
+.calendar-dashboard .household-calendar-layout-grid--editing .household-entry-panel__header { padding-inline: 22px 36px; }
 
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__date-badge {
   flex: none;
   padding: 6px 8px;
   font-size: 12px;
   white-space: nowrap !important;
+  border-radius: 999px !important;
 }
 
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__editing {
@@ -38,14 +42,19 @@ html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__editi
   white-space: nowrap;
 }
 
-html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__receipt-button {
-  flex: 0 1 auto;
-  width: auto;
-  min-width: 0;
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .household-entry-panel__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .household-entry-panel__tools > button {
+  flex: 1 1 128px;
   min-height: 44px;
-  padding: 6px 8px;
-  font-size: 12px;
-  white-space: nowrap;
+  min-width: 0;
+  padding: 6px 9px;
+  margin: 0;
+  white-space: normal;
 }
 
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel__receipt-status {
@@ -63,6 +72,12 @@ html body .app-shell.app-shell .calendar-dashboard .household-entry-panel :is(.e
 }
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__amount-controls {
   gap: 6px;
+  justify-content: space-between;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__amount-controls .entry-type-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
 }
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel :is(.entry-type-toggle, .entry-currency-toggle) {
   gap: 4px;
@@ -82,8 +97,7 @@ html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .amoun
   padding-inline: 6px;
 }
 
-/* Reserve the edit tool's small footprint in both modes, so it does not cover
-   the date or recognition button when the dashboard editor is opened. */
+/* Keep the editor's settings affordance separate from the form controls. */
 html body .app-shell.app-shell .calendar-dashboard .household-calendar-layout-item--quick-entry .calendar-palette-tools .button {
   width: 32px;
   min-width: 32px;
@@ -97,27 +111,53 @@ html body .app-shell.app-shell .calendar-dashboard .household-calendar-layout-it
 }
 
 html body .app-shell.app-shell .calendar-dashboard .entry-editor__field-row--date-time {
-  grid-template-columns: minmax(0, 14rem) minmax(5rem, 7rem) !important;
-  justify-content: start;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) !important;
 }
 
 html body .app-shell.app-shell .calendar-dashboard .entry-editor__actions {
   margin-top: 10px;
 }
 
-/* These selectors intentionally beat the global theme/readability guards. */
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel.panel {
+  border-radius: 18px !important;
+  border-color: var(--ledger-border) !important;
+  background: var(--ledger-inner) !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel :is(.entry-type-toggle, .entry-currency-toggle) {
+  border: 0 !important;
+  border-radius: 12px !important;
+  background: var(--ledger-control) !important;
+}
 html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__amount-controls .toggle-chip {
   border: 1px solid transparent;
-  background: var(--field-bg) !important;
-  color: var(--text) !important;
-  -webkit-text-fill-color: var(--text) !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
   box-shadow: none !important;
 }
 html body .app-shell.app-shell .calendar-dashboard .household-calendar-layout-item--quick-entry .household-entry-panel .household-entry-panel__content .entry-editor .entry-editor__amount .entry-editor__amount-controls .toggle-chip.toggle-chip--active[aria-pressed='true'] {
-  border-color: #56b98b !important;
-  background: #166b4d !important;
-  background-color: #166b4d !important;
-  color: #fff !important;
-  -webkit-text-fill-color: #fff !important;
-  box-shadow: inset 0 0 0 1px #56b98b !important;
+  border-color: var(--ledger-border) !important;
+  background: var(--ledger-inner) !important;
+  color: var(--ledger-accent) !important;
+  -webkit-text-fill-color: var(--ledger-accent) !important;
+  box-shadow: 0 1px 3px #0001 !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__currency-row { align-items: center; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel :is(.button, input:not([type='checkbox']), select, .entry-date-control__step, .payment-options, .amount-input) {
+  border-radius: 11px !important;
+}
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .amount-input { border: 1px solid var(--ledger-border) !important; background: var(--ledger-control) !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .amount-input input { min-width: 0; background: transparent !important; font-size: clamp(1.2rem, 3vw, 1.85rem); }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__field-row--classification { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__field-row--classification > :first-child { grid-column: 1 / -1; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .payment-options { border-color: var(--ledger-border) !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .payment-options > summary { border-radius: 8px !important; background: transparent !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .amount-shortcuts__button--increment { background: var(--ledger-status) !important; border-color: var(--ledger-accent) !important; color: var(--ledger-text) !important; -webkit-text-fill-color: var(--ledger-text) !important; }
+html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__actions .button--primary { min-height: 50px; background: var(--ledger-accent) !important; border-color: var(--ledger-accent) !important; color: var(--ledger-accent-text) !important; -webkit-text-fill-color: var(--ledger-accent-text) !important; }
+@container quick-entry (min-width: 320px) {
+  html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .amount-shortcuts { grid-template-columns: repeat(auto-fit, minmax(46px, 1fr)) !important; }
+}
+@container quick-entry (max-width: 270px) {
+  html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-editor__field-row--date-time { grid-template-columns: minmax(0, 1fr) !important; }
 }

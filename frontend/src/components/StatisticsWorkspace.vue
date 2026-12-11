@@ -5,6 +5,7 @@ import BreakdownList from './BreakdownList.vue'
 import ComparisonTable from './ComparisonTable.vue'
 import DonutChartCard from './DonutChartCard.vue'
 import SummaryCard from './SummaryCard.vue'
+import StatisticsCompareFields from './StatisticsCompareFields.vue'
 import LedgerAdvancedSearch from './LedgerAdvancedSearch.vue'
 import LedgerAnnualReview from './LedgerAnnualReview.vue'
 import LedgerStandardOverview from './LedgerStandardOverview.vue'
@@ -206,6 +207,12 @@ const comparisonChartItems = computed(() =>
   })),
 )
 
+const overviewChartItems = computed(() => props.comparisonRows.map((row, index, rows) => ({
+  label: row.label,
+  value: Number(row.expense ?? 0),
+  highlight: index === rows.length - 1,
+})))
+
 function formatCompactCurrency(value) {
   const amount = Number(value ?? 0)
   if (!Number.isFinite(amount)) {
@@ -277,22 +284,30 @@ const searchBulkDraft = reactive({
   paymentMethodId: '',
 })
 
-const expenseDonutItems = computed(() =>
-  props.expenseBreakdown.slice(0, 6).map((item, index) => ({
-    label: item.detailName ? `${item.groupName} / ${item.detailName}` : item.groupName,
-    value: Number(item.totalAmount ?? 0),
-    caption: `${item.entryCount}건`,
+function overviewDonut(rows, label) {
+  const sorted = rows.filter(row => Number(row.totalAmount) > 0).sort((a, b) => Number(b.totalAmount) - Number(a.totalAmount))
+  const shown = sorted.length > 6 ? sorted.slice(0, 5) : sorted
+  const items = shown.map((item, index) => ({
+    label: label(item),
+    value: Number(item.totalAmount),
+    caption: `${item.entryCount ?? 0}건`,
     color: chartPalette[index % chartPalette.length],
-  })),
-)
-
-const paymentDonutItems = computed(() =>
-  props.paymentBreakdown.slice(0, 6).map((item, index) => ({
-    label: `${item.paymentMethodName} (${item.kind})`,
-    value: Number(item.totalAmount ?? 0),
-    caption: `${item.entryCount}건`,
-    color: chartPalette[index % chartPalette.length],
-  })),
+  }))
+  const rest = sorted.slice(shown.length)
+  if (rest.length) items.push({
+    label: '그 외', value: rest.reduce((sum, item) => sum + Number(item.totalAmount), 0),
+    caption: `${rest.reduce((sum, item) => sum + Number(item.entryCount ?? 0), 0)}건`, color: '#84968e',
+  })
+  return items
+}
+const expenseDonutItems = computed(() => overviewDonut(
+  props.expenseBreakdown, item => item.detailName ? `${item.groupName} / ${item.detailName}` : item.groupName,
+))
+const paymentDonutItems = computed(() => overviewDonut(
+  props.paymentBreakdown, item => item.paymentMethodName || '미분류',
+))
+const expenseBreakdownTotal = computed(() =>
+  expenseDonutItems.value.reduce((sum, item) => sum + item.value, 0),
 )
 
 const hourlyChartItems = computed(() =>
@@ -2371,28 +2386,30 @@ watch(
 }</style>
 
 <template>
-  <div class="workspace-stack">
-    <section class="panel toss-control-panel">
+  <div class="workspace-stack" :class="{ 'period-stats': route === 'stats-overview' }">
+    <section class="panel toss-control-panel" :class="{ 'period-stats__filters': route === 'stats-overview' }">
       <div class="panel__header">
         <div>
-          <h2>통계 루트</h2>
+          <h2>{{ route === 'stats-overview' ? '기간별 통계' : '통계 루트' }}</h2>
         </div>
         <span class="panel__badge">{{ statsRangeLabel }}</span>
       </div>
 
       <div class="stats-toolbar">
-        <div class="preset-chips">
+        <div class="preset-chips" role="group" aria-label="통계 조회 기간">
           <button
             v-for="option in presetOptions"
             :key="option.value"
+            type="button"
             :class="['preset-chip', { 'preset-chip--active': statsControls.preset === option.value }]"
+            :aria-pressed="statsControls.preset === option.value"
             @click="statsControls.preset = option.value"
           >
             {{ option.label }}
           </button>
         </div>
 
-        <div class="stats-toolbar__fields">
+        <div v-if="route !== 'stats-overview' || statsControls.preset === 'CUSTOM'" class="stats-toolbar__fields">
           <label v-if="statsControls.preset === 'CUSTOM'" class="field">
             <span class="field__label">조회 시작일</span>
             <input v-model="statsControls.customFrom" type="date" />
@@ -2403,26 +2420,7 @@ watch(
             <input v-model="statsControls.customTo" type="date" />
           </label>
 
-          <label class="field">
-            <span class="field__label">비교 단위</span>
-            <select v-model="statsControls.compareUnit">
-              <option value="DAY">일</option>
-              <option value="WEEK">주</option>
-              <option value="MONTH">월</option>
-              <option value="QUARTER">분기</option>
-              <option value="YEAR">년</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span class="field__label">비교 구간 수</span>
-            <select v-model.number="statsControls.comparePeriods">
-              <option :value="6">6</option>
-              <option :value="8">8</option>
-              <option :value="12">12</option>
-              <option :value="16">16</option>
-            </select>
-          </label>
+          <StatisticsCompareFields v-if="route !== 'stats-overview'" v-model:unit="statsControls.compareUnit" v-model:periods="statsControls.comparePeriods" />
         </div>
       </div>
     </section>
@@ -2432,49 +2430,59 @@ watch(
         <SummaryCard v-for="card in statsCards" :key="card.key" :card="card" />
       </section>
 
-      <section class="chart-grid chart-grid--overview">
+      <section class="period-stats__grid">
         <BarChartCard
           title="구간별 지출 추이"
-          :items="comparisonChartItems"
+          :items="overviewChartItems"
+          start-at-latest
           :format-value="formatCurrency"
           dense
           :value-formatter="formatCompactCurrency"
           empty-text="비교할 지출 데이터가 없습니다."
-        />
+        >
+          <template #controls>
+            <StatisticsCompareFields v-model:unit="statsControls.compareUnit" v-model:periods="statsControls.comparePeriods" />
+          </template>
+        </BarChartCard>
+        <section class="panel period-stats__comparison">
+          <div class="panel__header">
+            <h3>기간 비교</h3>
+            <span class="panel__badge">{{ comparisonBadge }}</span>
+          </div>
+          <ComparisonTable :rows="comparisonRows" newest-first />
+        </section>
         <DonutChartCard
-          title="지출 카테고리 비중"
+          title="지출 카테고리"
           :items="expenseDonutItems"
           :format-value="formatCurrency"
           empty-text="카테고리 지출 데이터가 없습니다."
-        />
+          with-shares
+        >
+          <template #badge><span class="panel__badge">총 {{ formatCurrency(expenseBreakdownTotal) }}</span></template>
+          <template #details>
+            <details v-if="expenseBreakdown.length" class="period-stats__details">
+              <summary>카테고리 상세 보기</summary>
+              <BreakdownList title="지출 카테고리 상세" :items="expenseBreakdown" />
+            </details>
+          </template>
+        </DonutChartCard>
         <DonutChartCard
-          title="결제수단 비중"
+          title="결제수단"
           :items="paymentDonutItems"
           :format-value="formatCurrency"
           empty-text="결제수단 데이터가 없습니다."
-        />
+          with-shares
+        >
+          <template #badge><span class="panel__badge">{{ paymentBreakdown.length }}개 수단</span></template>
+          <template #details>
+            <details v-if="paymentBreakdown.length" class="period-stats__details">
+              <summary>결제수단 상세 보기</summary>
+              <BreakdownList title="결제수단 상세" :items="paymentBreakdown" />
+            </details>
+          </template>
+        </DonutChartCard>
       </section>
-
-      <div class="content-grid content-grid--stats">
-        <section class="panel panel--wide">
-          <div class="panel__header">
-            <div>
-              <h2>기간 비교 표</h2>
-            </div>
-            <span class="panel__badge">{{ comparisonBadge }}</span>
-          </div>
-          <ComparisonTable :rows="comparisonRows" />
-        </section>
-
-        <section class="panel">
-          <BreakdownList title="지출 카테고리 상세" :items="expenseBreakdown" />
-        </section>
-
-        <section class="panel">
-          <BreakdownList title="결제수단 상세" :items="paymentBreakdown" />
-        </section>
-      </div>
-</template>
+    </template>
 
     <template v-else-if="route === 'stats-search'">
       <section class="panel">

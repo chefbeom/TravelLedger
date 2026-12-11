@@ -559,6 +559,16 @@ onBeforeUnmount(() => { epoch++; viewerRequest++; sharedSequence++; viewportSequ
 .record-map-home__personal header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 8px; background: var(--panel-bg, #fff); }
 @media (max-width: 760px) { .record-map-home__personal { top: auto; bottom: 0; width: 100%; max-height: 55dvh; border-radius: 16px 16px 0 0; } }
 .record-map-home__nav button, .record-map-home__add button, .record-map-home__selection button { min-height: 44px; padding: 8px 12px; }
+.record-map-home__nav { justify-content: center; }
+.record-map-home__nav > button, .record-map-home__personal-button > button {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  color: var(--text);
+}
+.record-map-home__nav > :first-child { background: var(--brand-soft); font-weight: 750; }
+.record-map-home__nav > button:hover, .record-map-home__personal-button > button:hover { background: var(--surface-soft-strong); }
+.record-map-home__personal-button > button { border-style: dashed; }
 .record-map-home__selection-copy { flex: 1 0 100%; display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .record-map-home__map { width: 100%; min-width: 0; }
 .record-map-home__editor { width: min(96vw, 75rem); max-height: 94dvh; overflow: auto; }

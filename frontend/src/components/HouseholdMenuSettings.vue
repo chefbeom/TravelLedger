@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, useId } from 'vue'
 import { fetchLayoutSetting, saveLayoutSetting } from '../lib/api'
 
 const emit = defineEmits(['change'])
@@ -13,7 +13,8 @@ const groups = [
   { label: '빠른 이동', items: [['scroll-top', '위로'], ['scroll-bottom', '아래로'], ['history', '변경 이력']] },
 ]
 const known = new Set(groups.flatMap(group => group.items.map(([key]) => key)))
-const visible = ref(false), loading = ref(true), busy = ref(false), error = ref(''), loadFailed = ref(false)
+const dialog = ref(null), trigger = ref(null), titleId = useId()
+const loading = ref(true), busy = ref(false), error = ref(''), loadFailed = ref(false)
 const hidden = ref([]), draft = ref([])
 
 function normalize(value) {
@@ -36,8 +37,10 @@ async function load() {
 }
 function open() {
   draft.value = [...hidden.value]
-  visible.value = true
+  if (!loadFailed.value) error.value = ''
+  dialog.value?.showModal()
 }
+function close() { if (!busy.value) dialog.value?.close() }
 function setChecked(key, checked) {
   draft.value = checked ? draft.value.filter(item => item !== key) : [...new Set([...draft.value, key])]
 }
@@ -52,7 +55,7 @@ async function save() {
     await saveLayoutSetting(scope, { hidden: draft.value })
     hidden.value = [...draft.value]
     emit('change', hidden.value)
-    visible.value = false
+    dialog.value?.close()
   } catch {
     error.value = '메뉴 설정을 저장하지 못했습니다. 다시 시도해 주세요.'
   } finally { busy.value = false }
@@ -62,8 +65,9 @@ onMounted(load)
 
 <template>
   <div class="household-menu-settings">
-    <button type="button" class="button button--secondary" :aria-expanded="visible" aria-controls="household-menu-settings" @click="visible ? visible = false : open()">메뉴 표시 설정</button>
-    <section v-if="visible" id="household-menu-settings" class="household-menu-settings__panel" aria-label="메뉴 표시 설정" @keydown.esc.stop="visible = false">
+    <button ref="trigger" type="button" class="button button--secondary" aria-haspopup="dialog" @click="open">메뉴 표시 설정</button>
+    <dialog ref="dialog" class="household-menu-settings__panel" :aria-labelledby="titleId" @cancel.prevent.stop="close" @close="trigger?.focus({ preventScroll: true })">
+      <h2 :id="titleId">메뉴 표시 설정</h2>
       <p>상단에 표시할 메뉴와 빠른 이동 버튼을 선택하세요. 숨긴 기능은 언제든 다시 표시할 수 있습니다.</p>
       <p v-if="loading" role="status">설정을 불러오는 중입니다.</p>
       <p v-if="error" role="alert">{{ error }}</p>
@@ -75,24 +79,31 @@ onMounted(load)
             <label v-for="[key, label] in group.items" :key="key"><input type="checkbox" :checked="!draft.includes(key)" @change="setChecked(key, $event.target.checked)" /> {{ label }}</label>
           </div>
         </fieldset>
-        <div class="household-menu-settings__actions">
-          <button type="button" class="button button--ghost" :disabled="busy" @click="showAll">모두 표시</button>
-          <button type="button" class="button button--secondary" :disabled="busy" @click="visible = false">취소</button>
-          <button type="button" class="button button--primary" :disabled="busy" @click="save">{{ busy ? '저장 중...' : '저장' }}</button>
-        </div>
       </template>
-    </section>
+      <footer class="household-menu-settings__actions">
+        <button type="button" class="button button--ghost" :disabled="busy || loading || loadFailed" @click="showAll">모두 표시</button>
+        <button type="button" class="button button--secondary" :disabled="busy" autofocus @click="close">취소</button>
+        <button type="button" class="button button--primary" :disabled="busy || loading || loadFailed" @click="save">{{ busy ? '저장 중...' : '저장' }}</button>
+      </footer>
+    </dialog>
   </div>
 </template>
 
 <style scoped>
 .household-menu-settings { margin-top: 10px; }
-.household-menu-settings__panel { margin-top: 8px; padding: 14px; border: 1px solid var(--line); background: var(--surface-soft); }
-.household-menu-settings__panel p { margin: 0 0 10px; line-height: 1.5; }
-.household-menu-settings__panel fieldset { border: 0; padding: 0; margin: 12px 0; min-width: 0; }
-.household-menu-settings__panel legend { font-weight: 700; margin-bottom: 6px; }
-.household-menu-settings__choices { display: flex; flex-wrap: wrap; gap: 6px 14px; }
-.household-menu-settings__choices label { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; }
-.household-menu-settings__choices input { accent-color: var(--brand-readable-strong); }
-.household-menu-settings__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.household-menu-settings__panel { box-sizing: border-box; width: min(37rem, calc(100% - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: clamp(16px, 4vw, 28px); border: 1px solid var(--ledger-border); border-radius: 20px !important; background: var(--ledger-inner); color: var(--ledger-text); box-shadow: 0 20px 72px #0004; overscroll-behavior: contain; }
+.household-menu-settings__panel::backdrop { background: #101e1799; }
+.household-menu-settings__panel h2 { margin: 0 0 6px; font-size: 1.3rem; }
+.household-menu-settings__panel p { margin: 0 0 10px; line-height: 1.55; color: var(--ledger-muted); }
+.household-menu-settings__panel p[role='alert'] { color: var(--ledger-expense); }
+.household-menu-settings__panel fieldset { border: 0; padding: 0; margin: 20px 0; min-width: 0; }
+.household-menu-settings__panel legend { font-weight: 700; margin-bottom: 8px; }
+.household-menu-settings__choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.household-menu-settings__choices label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 13px; border: 1px solid var(--ledger-border); border-radius: 999px !important; cursor: pointer; }
+.household-menu-settings__choices label:has(:checked) { border-color: var(--ledger-accent); background: var(--ledger-status); font-weight: 700; }
+.household-menu-settings__choices input { margin: 0; width: 1.05em; height: 1.05em; accent-color: var(--ledger-accent); }
+.household-menu-settings__actions { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--ledger-border); padding-top: 16px; margin-top: 18px; }
+.household-menu-settings__actions > :first-child { margin-inline-end: auto; }
+html body .household-menu-settings__panel .button { border-radius: 10px !important; min-height: 44px; }
+html body .household-menu-settings__panel .button--primary { background: var(--ledger-accent) !important; border-color: var(--ledger-accent) !important; color: var(--ledger-accent-text) !important; -webkit-text-fill-color: var(--ledger-accent-text) !important; }
 </style>

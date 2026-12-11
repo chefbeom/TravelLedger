@@ -3,14 +3,15 @@ import { computed } from 'vue'
 import { formatCurrency } from '../lib/format'
 
 const props = defineProps({
+  newestFirst: Boolean,
   rows: {
     type: Array,
     default: () => [],
   },
 })
 
-const rowsWithChangeRate = computed(() =>
-  props.rows.map((row, index) => {
+const rowsWithChangeRate = computed(() => {
+  const rows = props.rows.map((row, index) => {
     const previousExpense = Number(props.rows[index - 1]?.expense ?? 0)
     const currentExpense = Number(row.expense ?? 0)
     const changeRate = index === 0 || previousExpense === 0
@@ -21,8 +22,9 @@ const rowsWithChangeRate = computed(() =>
       ...row,
       changeRate,
     }
-  }),
-)
+  })
+  return props.newestFirst ? rows.reverse() : rows
+})
 
 function formatChangeRate(value) {
   if (value === null || value === undefined || Number.isNaN(value)) {

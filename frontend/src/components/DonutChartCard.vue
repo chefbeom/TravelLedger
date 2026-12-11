@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 const props = defineProps({
+  withShares: Boolean,
   title: {
     type: String,
     required: true,
@@ -39,6 +40,7 @@ const arcs = computed(() => {
     const length = (value / total.value) * circumference
     const arc = {
       ...item,
+      ratio: value / total.value,
       circumference,
       strokeDasharray: `${length} ${circumference - length}`,
       strokeDashoffset: -offset,
@@ -56,6 +58,7 @@ const arcs = computed(() => {
         <h3>{{ title }}</h3>
         <p v-if="subtitle">{{ subtitle }}</p>
       </div>
+      <slot name="badge" />
     </div>
 
     <div v-if="arcs.length" class="donut-chart">
@@ -78,22 +81,24 @@ const arcs = computed(() => {
         </svg>
         <div class="donut-chart__center">
           <strong>{{ formatValue(total) }}</strong>
-          <span>총합</span>
+            <span>{{ withShares ? '총 지출' : '총합' }}</span>
         </div>
       </div>
 
       <div class="donut-chart__legend">
         <article v-for="(item, index) in arcs" :key="`${item.label}-${index}`" class="donut-chart__legend-item">
           <span class="donut-chart__swatch" :style="{ background: item.color }" />
-          <div>
+          <div class="donut-chart__legend-copy">
             <strong>{{ item.label }}</strong>
             <p>{{ formatValue(item.value, item) }}</p>
-            <small v-if="item.caption">{{ item.caption }}</small>
+            <small v-if="item.caption || withShares">{{ [item.caption, withShares ? `${(item.ratio * 100).toFixed(1)}%` : ''].filter(Boolean).join(' · ') }}</small>
+            <span v-if="withShares" class="donut-chart__share-track" aria-hidden="true"><span :style="{ width: `${item.ratio * 100}%`, background: item.color }" /></span>
           </div>
         </article>
       </div>
     </div>
 
     <p v-else class="panel__empty">{{ emptyText }}</p>
+    <slot name="details" />
   </section>
 </template>

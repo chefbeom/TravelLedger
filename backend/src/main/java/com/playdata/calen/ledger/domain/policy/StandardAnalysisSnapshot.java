@@ -9,15 +9,20 @@ import java.time.LocalDate;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Deterministic report numbers derived from the complete prepared dataset, never model text. */
 public final class StandardAnalysisSnapshot {
+    private static final Pattern TENTATIVE_GENERAL_CLAIM = Pattern.compile(
+            "추정|가능성이|것으로\s*보|것\s*같|원인(?:입니다|이다)|때문(?:입니다|이다)");
     private StandardAnalysisSnapshot() {}
 
     public record Metrics(BigDecimal totalExpense, long expenseCount, BigDecimal dailyAverage) {}
     public record Category(String label, BigDecimal amount, BigDecimal sharePercent) {}
     public record Trend(LocalDate date, BigDecimal amount) {}
-    public record Highlights(Trend busiestDay, Category largestExpense) {}
+    public record Highlights(Trend busiestDay, Category largestExpense, LocalDate largestExpenseDate) {
+        public Highlights(Trend busiestDay, Category largestExpense) { this(busiestDay, largestExpense, null); }
+    }
     public record Evidence(String id, String label, BigDecimal amount, long count, BigDecimal sharePercent) {}
     public record Comparison(BigDecimal totalExpense, long expenseCount, BigDecimal dailyAverage, BigDecimal deltaPercent, String basis) {}
     public record Snapshot(Metrics metrics, Comparison comparison, List<Category> categories, List<Trend> trend, List<Evidence> evidence,
@@ -33,7 +38,18 @@ public final class StandardAnalysisSnapshot {
             LocalDate asOfDate, Instant capturedAt, DateRange selectedPeriod, DateRange effectivePeriod,
             DateRange comparisonPeriod, Metrics metrics, Comparison comparison, List<Category> categories,
             List<Trend> trend, List<Evidence> evidence, List<Finding> findings,
-            Highlights highlights, LedgerDeepAnalysisPolicy.Context deepContext) {
+            Highlights highlights, LedgerDeepAnalysisPolicy.Context deepContext,
+            LedgerStandardBriefPolicy.Brief standardBrief, LedgerDeepEvidencePolicy.Appendix transactionAppendix,
+            LedgerSummaryInsightPolicy.Change summaryChange) {
+        public StandardReport(int schemaVersion, String analysisLevel, String quality, String qualityReason,
+                LocalDate asOfDate, Instant capturedAt, DateRange selectedPeriod, DateRange effectivePeriod,
+                DateRange comparisonPeriod, Metrics metrics, Comparison comparison, List<Category> categories,
+                List<Trend> trend, List<Evidence> evidence, List<Finding> findings,
+                Highlights highlights, LedgerDeepAnalysisPolicy.Context deepContext) {
+            this(schemaVersion, analysisLevel, quality, qualityReason, asOfDate, capturedAt, selectedPeriod,
+                    effectivePeriod, comparisonPeriod, metrics, comparison, categories, trend, evidence, findings,
+                    highlights, deepContext, null, null, null);
+        }
         public StandardReport(int schemaVersion, String analysisLevel, String quality, String qualityReason,
                 LocalDate asOfDate, Instant capturedAt, DateRange selectedPeriod, DateRange effectivePeriod,
                 DateRange comparisonPeriod, Metrics metrics, Comparison comparison, List<Category> categories,
@@ -62,12 +78,14 @@ public final class StandardAnalysisSnapshot {
             for (LocalDate day = primary.from(); !day.isAfter(primary.to()); day = day.plusDays(1)) trend.put(day, BigDecimal.ZERO);
         }
         Category largest = null;
+        LocalDate largestDate = null;
         for (var e : entries) {
             String label = categoryLabel(e.categoryGroupName());
             categories.merge(label, zero(e.amount()), BigDecimal::add);
             categoryCounts.merge(label, 1L, Long::sum);
             if (summary && (largest == null || zero(e.amount()).compareTo(largest.amount()) > 0)) {
                 largest = new Category(label, zero(e.amount()), percent(zero(e.amount()), total));
+                largestDate = e.entryDate();
             }
             if (!summary && e.title() != null && !e.title().isBlank()) {
                 String key = e.title().trim();
@@ -116,14 +134,19 @@ public final class StandardAnalysisSnapshot {
             }
         }
         int recurringIndex = 0;
-        for (var item : recurringAmounts.entrySet()) {
+        var repeated = recurringAmounts.entrySet().stream().filter(item -> recurringCounts.get(item.getKey()) > 1);
+        if (level == LedgerAiAnalysisLevel.STANDARD) {
+            repeated = repeated.sorted(Comparator.<Map.Entry<String, BigDecimal>>comparingLong(e -> recurringCounts.get(e.getKey())).reversed()
+                    .thenComparing(Map.Entry.<String, BigDecimal>comparingByValue().reversed()).thenComparing(Map.Entry::getKey));
+        }
+        for (var item : repeated.limit(20).toList()) {
             long count = recurringCounts.get(item.getKey());
-            if (count > 1 && recurringIndex < 20) evidence.add(new Evidence("recurring-" + (++recurringIndex), item.getKey(), item.getValue(), count, null));
+            evidence.add(new Evidence("recurring-" + (++recurringIndex), item.getKey(), item.getValue(), count, null));
         }
         Highlights highlights = null;
         if (summary && largest != null) {
             Trend peak = trendList.stream().max(Comparator.comparing(Trend::amount)).orElse(null);
-            highlights = new Highlights(peak, largest);
+            highlights = new Highlights(peak, largest, largestDate);
             evidence.add(new Evidence("largest-expense", "최대 단건 지출 · " + largest.label(), largest.amount(), 1, largest.sharePercent()));
             if (peak != null) evidence.add(new Evidence("peak-day", "지출이 가장 큰 날 · " + peak.date(), peak.amount(),
                     entries.stream().filter(e -> peak.date().equals(e.entryDate())).count(), null));
@@ -156,11 +179,22 @@ public final class StandardAnalysisSnapshot {
                 .filter(f -> f.evidenceIds() != null && !f.evidenceIds().isEmpty() && f.evidenceIds().stream().allMatch(ids::contains))
                 .filter(f -> f.interpretation() != null && !f.interpretation().isBlank() && f.interpretation().length() <= 1000)
                 .filter(f -> !f.interpretation().matches("(?s).*[0-9０-９].*") && (f.nextAction() == null || (f.nextAction().length() <= 1000 && !f.nextAction().matches("(?s).*[0-9０-９].*"))))
-                .map(f -> new Finding(f.kind(), List.copyOf(f.evidenceIds()), f.interpretation(), f.nextAction(),
+                .map(f -> new Finding(level == LedgerAiAnalysisLevel.STANDARD && "FACT".equals(f.kind())
+                        && TENTATIVE_GENERAL_CLAIM.matcher(f.interpretation()).find() ? "INFERENCE" : f.kind(),
+                        List.copyOf(f.evidenceIds()), f.interpretation(), f.nextAction(),
                         level == LedgerAiAnalysisLevel.DEEP && f.horizon() != null && Set.of("SHORT", "MEDIUM", "LONG").contains(f.horizon())
                                 ? f.horizon() : null)).toList();
+        var presented = valid;
+        if (level == LedgerAiAnalysisLevel.STANDARD) {
+            var balanced = new LinkedHashSet<Finding>();
+            for (var kind : List.of("FACT", "INFERENCE", "RECOMMENDATION")) {
+                valid.stream().filter(f -> kind.equals(f.kind())).findFirst().ifPresent(balanced::add);
+            }
+            balanced.addAll(valid);
+            presented = List.copyOf(balanced);
+        }
         return new Validation(valid.isEmpty() ? "STATS_ONLY" : valid.size() == findings.size() ? "AI_COMPLETE" : "AI_PARTIAL",
-                valid.stream().limit(level.findingLimit()).toList());
+                presented.stream().limit(level.findingLimit()).toList());
     }
     private static long days(DateRange range) { return Math.max(1, ChronoUnit.DAYS.between(range.from(), range.to()) + 1); }
     private static BigDecimal zero(BigDecimal amount) { return amount == null ? BigDecimal.ZERO : amount; }

@@ -108,6 +108,21 @@ public final class LedgerAnalysisCalendarPolicy {
         };
     }
 
+    public static DateRange summaryComparison(LedgerAiAnalysisPeriod type, DateRange selected, DateRange effective) {
+        boolean complete = selected.to().equals(effective.to());
+        if (type == LedgerAiAnalysisPeriod.YEAR) {
+            var priorStart = effective.from().minusYears(1);
+            return new DateRange(priorStart, complete ? priorStart.plusYears(1).minusDays(1) : effective.to().minusYears(1));
+        }
+        if (type == LedgerAiAnalysisPeriod.MONTH) {
+            var month = YearMonth.from(effective.from()).minusMonths(1);
+            var end = complete ? month.atEndOfMonth() : month.atDay(Math.min(month.lengthOfMonth(), effective.to().getDayOfMonth()));
+            return new DateRange(month.atDay(1), end);
+        }
+        long days = ChronoUnit.DAYS.between(effective.from(), effective.to()) + 1;
+        return new DateRange(effective.from().minusDays(days), effective.from().minusDays(1));
+    }
+
     public static DateRange validateCustomRange(LocalDate from, LocalDate to, String label) {
         if (from == null || to == null) {
             throw new BadRequestException(label + " must be within 1 year.");

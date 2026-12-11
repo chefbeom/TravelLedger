@@ -35,7 +35,12 @@ public final class LedgerAnalysisPlanCodec {
                 canonical = new AnalysisPlan(plan.mode(), plan.periodType(), plan.comparisonPreset(), plan.primaryRange(),
                         plan.comparisonRange(), plan.focusPrompt(), normalized);
             }
-            String input = "standard-report-v1|" + owner + "|" + provider + "|" + model + "|" + write(canonical);
+            String version = scope == null ? "standard-report-v1" : switch (scope.level()) {
+                case DEEP -> "deep-report-v2";
+                case SUMMARY -> "summary-report-v2";
+                default -> "standard-report-v1";
+            };
+            String input = version + "|" + owner + "|" + provider + "|" + model + "|" + write(canonical);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }

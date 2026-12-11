@@ -7,6 +7,7 @@ import com.playdata.calen.ledger.domain.LedgerAiAnalysisLevel;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.*;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisPreparationData.*;
 import com.playdata.calen.ledger.domain.policy.LedgerAnalysisCalendarPolicy;
+import com.playdata.calen.ledger.domain.policy.LedgerAnnualReviewPolicy;
 import java.util.List;
 import java.time.Instant;
 
@@ -38,7 +39,10 @@ public final class PrepareLedgerAnalysisDatasetService implements PrepareLedgerA
         var history = deep ? store.historyDailySpend(owner,
                 new DateRange(primary.from().withDayOfMonth(1).minusMonths(12), primary.from().minusDays(1))) : List.<DailySpend>of();
         var prior = deep ? store.priorReview(owner, plan.periodType(), primary.from()) : null;
+        var priorYear = deep ? LedgerAnnualReviewPolicy.priorPeriod(primary, plan.periodType(), plan.selectedPrimaryRange()) : null;
+        var annualPriorExpenses = priorYear == null ? null : priorYear.equals(comparison)
+                ? comparisonExpenses : store.expenses(owner, priorYear);
         return new Dataset(overview, categories, payments, periods, expenses, top, comparisonOverview, comparisonCategories,
-                comparisonPayments, comparisonExpenses, Instant.now(), history, prior);
+                comparisonPayments, comparisonExpenses, Instant.now(), history, prior, annualPriorExpenses);
     }
 }

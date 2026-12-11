@@ -6,6 +6,12 @@ import ComparisonTable from './ComparisonTable.vue'
 import DonutChartCard from './DonutChartCard.vue'
 import SummaryCard from './SummaryCard.vue'
 import LedgerAdvancedSearch from './LedgerAdvancedSearch.vue'
+import LedgerAnnualReview from './LedgerAnnualReview.vue'
+import LedgerStandardOverview from './LedgerStandardOverview.vue'
+import LedgerSummaryReport from './LedgerSummaryReport.vue'
+import LedgerTransactionAppendix from './LedgerTransactionAppendix.vue'
+import { buildStructuredAnalysisPrintHtml } from '../lib/ledgerAnalysisPrint'
+import { resolveStandardBrief } from '../lib/ledgerStandardBrief'
 import { useTableSelection } from '../lib/tableSelection'
 import { ledgerEntryStatusLabel } from '../lib/ledgerSheetGroups'
 import { ledgerEntryCapabilities } from '../lib/ledgerEntryCapabilities'
@@ -385,13 +391,43 @@ const rawAiReport = computed(() => props.aiAnalysis?.report ?? {})
 const standardReport = computed(() => props.aiAnalysis?.standardReport ?? rawAiReport.value?.standardReport ?? null)
 const analysisLevelLabels = { SUMMARY: '간단', STANDARD: '일반', DEEP: '심화' }
 const analysisLevelDescriptions = {
-  SUMMARY: '핵심 지출과 상위 분류, 직전 같은 길이의 기간 대비 변화와 추천을 빠르게 봅니다.',
+  SUMMARY: '핵심 지출, 상위 분류와 비교 기간 대비 변화, 다음 점검 항목을 한 장으로 봅니다.',
   STANDARD: '지출 추이와 반복 지출 후보를 근거와 함께 살펴봅니다.',
-  DEEP: '선택한 기간과 과거 기록을 함께 분석합니다. 월 지출 목표를 입력하면 가정에 따른 차이도 확인할 수 있습니다.',
+  DEEP: '선택 기간과 과거 기록을 분석하고, 결론과 집계에 사용한 거래 명세를 연결합니다.',
 }
 const standardTitle = computed(() => (analysisLevelLabels[standardReport.value?.analysisLevel] || '일반') + ' 소비 분석')
 const isSummaryReport = computed(() => standardReport.value?.analysisLevel === 'SUMMARY')
+const standardBrief = computed(() => resolveStandardBrief(standardReport.value, props.aiAnalysis?.periodType))
+const reportCategories = computed(() => standardReport.value?.categories || [])
+const structuredFindingGroups = computed(() => {
+  const findings = standardReport.value?.findings || []
+  if (!standardBrief.value) return [{ key: 'all', title: '', items: findings }]
+  return [
+    { key: 'FACT', title: '사실 · 기록에서 확인되는 내용' },
+    { key: 'INFERENCE', title: '추정 · 추가 확인이 필요한 해석' },
+    { key: 'RECOMMENDATION', title: '추천 · 점검 방법' },
+  ].map(group => ({ ...group, items: findings.filter(finding => finding.kind === group.key) }))
+    .filter(group => group.items.length)
+})
 const deepReport = computed(() => standardReport.value?.deepContext ?? null)
+const preciseReportWon = new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 2 })
+function formatEvidenceAmount(value) {
+  return deepReport.value ? preciseReportWon.format(value) : props.formatCurrency(value)
+}
+const transactionAppendix = computed(() => deepReport.value ? standardReport.value?.transactionAppendix : null)
+const appendixEvidence = computed(() => {
+  if (!transactionAppendix.value) return []
+  const used = new Set((standardReport.value?.findings || []).flatMap(item => item.evidenceIds || []))
+  return (standardReport.value?.evidence || []).filter(item => used.has(item.id) || item.id === 'total' || item.id === 'comparison-total' || item.id.startsWith('annual-'))
+})
+const appendixMarks = computed(() => new Map(appendixEvidence.value.map((item, i) => [item.id, `R${i + 1}`])))
+const linkedEvidence = computed(() => {
+  const ids = new Set()
+  for (const period of transactionAppendix.value?.periods || []) {
+    for (const row of period.rows) for (const id of row.evidenceIds) ids.add(id)
+  }
+  return ids
+})
 const selectedTrendLabel = computed(() => ({ WEEK: '주간 지출 추이', MONTH: '월별 지출 추이' })[deepReport.value?.trendUnit] || '일별 지출 추이')
 const invalidMonthlyGoal = computed(() => {
   const { analysisLevel, monthlyGoalKrw } = props.aiAnalysisControls || {}
@@ -404,20 +440,6 @@ const monthlyHistory = computed(() => {
   const maximum = Math.max(1, ...months.map(month => Number(month.amount) || 0))
   return months.map(month => ({ ...month, percent: Math.max(0, Number(month.amount) || 0) * 100 / maximum }))
 })
-const categoryTone = ['#299373', '#4684c6', '#b97333', '#9867c4', '#b75b75', '#83958b']
-const summaryCategorySlices = computed(() => {
-  if (!isSummaryReport.value) return []
-  const groups = standardReport.value?.categories || []
-  const sum = groups.reduce((total, item) => total + Math.max(0, Number(item.amount) || 0), 0)
-  if (sum <= 0) return []
-  let offset = 0
-  return groups.map((group, index) => {
-    const size = Math.max(0, Number(group.amount) || 0) * 100 / sum
-    const slice = { ...group, size, offset, color: categoryTone[index % categoryTone.length] }
-    offset += size
-    return slice
-  })
-})
 const goalBars = computed(() => {
   const scenario = deepReport.value?.scenario
   if (scenario?.monthlyGap == null) return []
@@ -427,21 +449,12 @@ const goalBars = computed(() => {
     { label: '월 지출 목표 달성', amount: scenario.monthlyGoalKrw, percent: Number(scenario.monthlyGoalKrw) * 100 / max },
   ]
 })
-const summaryComparisonBars = computed(() => {
-  const report = standardReport.value
-  const comparison = report?.comparison
-  if (!isSummaryReport.value || !comparison?.expenseCount) return []
-  const key = comparison.basis === 'DAILY_AVERAGE' ? 'dailyAverage' : 'totalExpense'
-  const current = report.metrics?.[key] ?? 0
-  const previous = comparison[key] ?? 0
-  const maximum = Math.max(1, Number(current) || 0, Number(previous) || 0)
-  return [
-    { label: '이번 집계 기간', amount: current, percent: Number(current) * 100 / maximum },
-    { label: '비교 기간', amount: previous, percent: Number(previous) * 100 / maximum },
-  ]
-})
 const standardQuality = computed(() => ({ AI_COMPLETE: 'AI 해석 완료', AI_PARTIAL: '일부 해석 미제공', STATS_ONLY: '통계만 제공' }[standardReport.value?.quality] || '이전 형식 · 품질 미확인'))
-const standardRecurring = computed(() => (standardReport.value?.evidence || []).filter(item => String(item.id || '').startsWith('recurring-')).slice(0, 5))
+const standardRecurring = computed(() => {
+  const rows = (standardReport.value?.evidence || []).filter(item => String(item.id || '').startsWith('recurring-'))
+  if (standardBrief.value) rows.sort((a, b) => Number(b.count) - Number(a.count) || Number(b.amount) - Number(a.amount))
+  return rows.slice(0, 5)
+})
 const standardTrend = computed(() => {
   const trend = Array.isArray(standardReport.value?.trend) ? standardReport.value.trend : []
   if (!Number(standardReport.value?.metrics?.expenseCount) || !trend.some(item => Number(item.amount) > 0)) return []
@@ -1278,21 +1291,38 @@ function buildAiPrintHtml(report) {
 </html>`
 }
 
+function openReportReference(event) {
+  const anchor = event.target.closest('a[href^="#deep-"]')
+  if (!anchor) return
+  const destination = document.getElementById(anchor.getAttribute('href').slice(1))
+  if (!destination || !event.currentTarget.contains(destination)) return
+  // The main application uses URL fragments for route navigation. Only the standalone PDF uses native fragments.
+  event.preventDefault()
+  destination.focus({ preventScroll: true })
+  destination.scrollIntoView({ block: 'nearest' })
+}
+
 function printAiAnalysisReport(existingWindow = null) {
   if (!aiHasResult.value || typeof window === 'undefined') {
     return
   }
   const report = aiPrintableReport.value
   const printWindow = existingWindow || window.open('', '_blank', 'width=960,height=720')
-  if (!printWindow) {
+  if (!printWindow || printWindow.closed) {
     return
   }
   const standardElement = document.querySelector('#standard-analysis-report')
   const standardHtml = standardElement?.outerHTML
-  printWindow.document.write(standardHtml ? `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${standardTitle.value}</title><style>body{font-family:sans-serif;color:#15271d;padding:24px}article,li{break-inside:avoid}svg{display:block;max-width:100%;max-height:180px;color:#12704c}.standard-metrics{display:flex;gap:24px;flex-wrap:wrap}.tier-breakdown{list-style:none;padding:0}li{margin:8px 0}.tier-breakdown li>div{display:flex;justify-content:space-between;gap:8px}</style></head><body>${standardHtml}</body></html>` : buildAiPrintHtml(report))
+  // The history popup already exists; replace the document instead of appending to it.
+  printWindow.document.open()
+  printWindow.document.write(standardHtml ? buildStructuredAnalysisPrintHtml(standardTitle.value, standardHtml) : buildAiPrintHtml(report))
   printWindow.document.close()
   printWindow.focus()
-  setTimeout(() => printWindow.print(), 250)
+  Promise.resolve(printWindow.document.fonts?.ready).then(() => {
+    if (!printWindow.closed) printWindow.requestAnimationFrame(() => {
+      if (!printWindow.closed) printWindow.print()
+    })
+  })
 }
 let historyPrintWindow = null
 function printAiHistory(id) {
@@ -1301,7 +1331,6 @@ function printAiHistory(id) {
     window.alert('인쇄 창이 차단되었습니다. 팝업을 허용해 주세요.')
     return
   }
-  historyPrintWindow.document.write('<p>저장된 분석 결과를 불러오는 중입니다.</p>')
   emit('open-ai-analysis-history', id)
 }
 watch(() => props.aiAnalysis, (next, previous) => {
@@ -1621,15 +1650,14 @@ watch(
 .tier-breakdown li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; }
 .tier-breakdown svg { margin-top: .2rem; background-color: color-mix(in srgb, currentColor 15%, transparent); border-radius: 999px; }
 .tier-breakdown .is-comparison { color: var(--ai-muted, #667c70) !important; }
-.tier-category-chart { display: grid; grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr); align-items: center; gap: 1rem; }
-.tier-category-chart .tier-donut { max-width: 11rem; justify-self: center; }
-.tier-category-chart .tier-swatch { display: inline-block; width: .7em; height: .7em; margin-inline-end: .35rem; border-radius: 50%; }
 .tier-category-changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; }
 @media (max-width: 640px) {
-  .tier-category-chart { grid-template-columns: minmax(0, 1fr); }
 }
 .tier-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
 .tier-findings { display: grid; gap: .75rem; }
+.tier-finding-group + .tier-finding-group { margin-top: .8rem; }
+.general-finding-heading { margin: .5rem 0; padding: .3rem .6rem; background: color-mix(in srgb, #16815d 13%, transparent); }
+.general-finding-heading--INFERENCE { background: color-mix(in srgb, #b78939 17%, transparent); }
 .tier-findings article { padding: .75rem; border: 1px solid var(--ai-border, currentColor); border-radius: .6rem; }
 .tier-findings article p { margin: .35rem 0; }
 @media (max-width: 720px) {
@@ -3159,27 +3187,27 @@ watch(
             <span>거래 생성, 수정, 삭제, 분류는 자동으로 수행되지 않습니다.</span>
           </aside>
           <div v-if="hasStaleAiResult" class="ai-analysis-stale-note">새 분석 요청에 실패해 이전 결과를 표시 중입니다.</div>
-          <div v-if="standardReport" id="standard-analysis-report">
+          <div v-if="standardReport" id="standard-analysis-report" :class="{ 'summary-report': isSummaryReport }" @click="openReportReference">
             <h3>{{ standardTitle }} · {{ standardQuality }}</h3>
             <p v-if="standardReport.qualityReason">{{ standardReport.qualityReason }}</p>
-            <p>선택 기간: {{ formatAiRange(standardReport.selectedPeriod?.from, standardReport.selectedPeriod?.to) }}</p>
-            <p>집계 기간: {{ formatAiRange(standardReport.effectivePeriod?.from, standardReport.effectivePeriod?.to) }}<template v-if="standardReport.comparisonPeriod"> · 비교: {{ formatAiRange(standardReport.comparisonPeriod.from, standardReport.comparisonPeriod.to) }}</template></p>
-            <p>기준일: {{ standardReport.asOfDate || '-' }} · 수집 시각: {{ formatAiCreatedAt(standardReport.capturedAt) }}</p>
+            <p class="structured-report-meta">선택 기간: {{ formatAiRange(standardReport.selectedPeriod?.from, standardReport.selectedPeriod?.to) }} · 집계 기간: {{ formatAiRange(standardReport.effectivePeriod?.from, standardReport.effectivePeriod?.to) }}</p>
+            <p class="structured-report-meta">기준일: {{ standardReport.asOfDate || '-' }} · 수집 시각: {{ formatAiCreatedAt(standardReport.capturedAt) }}</p>
+            <LedgerSummaryReport v-if="isSummaryReport" :report="standardReport" :format-currency="props.formatCurrency" />
+            <template v-else>
             <div class="ai-result-card-grid standard-metrics">
-              <article class="ai-result-card"><span>총 지출</span><strong>{{ props.formatCurrency(standardReport.metrics?.totalExpense ?? 0) }}</strong></article>
+              <article class="ai-result-card"><span>총 지출</span><strong>{{ formatEvidenceAmount(standardReport.metrics?.totalExpense ?? 0) }}</strong><a v-if="linkedEvidence.has('total')" href="#deep-evidence-total">집계 명세</a></article>
               <article class="ai-result-card"><span>지출 건수</span><strong>{{ standardReport.metrics?.expenseCount ?? 0 }}건</strong></article>
               <article class="ai-result-card"><span>일 평균</span><strong>{{ props.formatCurrency(standardReport.metrics?.dailyAverage ?? 0) }}</strong></article>
             </div>
+            <LedgerStandardOverview v-if="standardBrief" :brief="standardBrief" :categories="reportCategories" :total-expense="standardReport.metrics?.totalExpense" :format-currency="props.formatCurrency" />
+            <LedgerAnnualReview v-if="deepReport?.annualReview" :review="deepReport.annualReview" :linked-evidence="linkedEvidence" :evidence-marks="appendixMarks" :has-appendix="Boolean(transactionAppendix)" />
+            <p v-else-if="deepReport && aiAnalysis?.periodType === 'YEAR'" class="structured-report-meta">이전 형식으로 저장된 연간 분석입니다. 전년 동기·분기 비교를 보려면 분석 기록에서 다시 분석하세요.</p>
             <section v-if="standardReport.comparison">
               <h3>비교 결과</h3>
-              <p v-if="isSummaryReport && !standardReport.comparison.expenseCount">비교 기간에 지출 기록이 없어 증감률을 계산하지 않았습니다.</p>
+              <p v-if="standardReport.comparisonPeriod">선택한 비교 기간: {{ standardReport.comparisonPeriod.from }} ~ {{ standardReport.comparisonPeriod.to }}</p>
+              <p v-if="!standardReport.comparison.expenseCount">비교 기간에 지출 기록이 없어 증감률을 계산하지 않았습니다.</p>
               <p v-else>총 지출 {{ props.formatCurrency(standardReport.comparison.totalExpense) }} · 일 평균 {{ props.formatCurrency(standardReport.comparison.dailyAverage) }} · {{ formatStandardBasis(standardReport.comparison.basis) }} · 증감률 {{ formatStandardPercent(standardReport.comparison.deltaPercent) }}</p>
-              <ul v-if="summaryComparisonBars.length" class="tier-breakdown">
-                <li v-for="(item, index) in summaryComparisonBars" :key="item.label">
-                  <div><span>{{ item.label }}</span><strong>{{ props.formatCurrency(item.amount) }}</strong></div>
-                  <svg :class="{ 'is-comparison': index === 1 }" viewBox="0 0 100 5" preserveAspectRatio="none" height="6" aria-hidden="true"><rect :width="item.percent" height="5" fill="currentColor" /></svg>
-                </li>
-              </ul>
+              <a v-if="linkedEvidence.has('comparison-total')" href="#deep-evidence-comparison-total">비교 기간 거래 근거</a>
             </section>
             <section v-if="standardReport.highlights">
               <h3>지출 집중 항목</h3>
@@ -3188,33 +3216,24 @@ watch(
                 <article v-if="standardReport.highlights.largestExpense" class="ai-result-card"><span>최대 단건 지출 · {{ standardReport.highlights.largestExpense.label }}</span><strong>{{ props.formatCurrency(standardReport.highlights.largestExpense.amount) }}</strong></article>
               </div>
             </section>
-            <section v-if="standardTrend.length"><h3>{{ selectedTrendLabel }}</h3><svg viewBox="0 0 600 100" role="img" :aria-label="selectedTrendLabel"><polyline v-if="standardTrend.length > 1" fill="none" stroke="currentColor" stroke-width="3" :points="standardTrend.map(point => `${point.x},${point.y}`).join(' ')" /><circle v-else :cx="standardTrend[0].x" :cy="standardTrend[0].y" r="4" fill="currentColor" /></svg><p>{{ formatAiRange(standardReport.effectivePeriod?.from, standardReport.effectivePeriod?.to) }}</p></section>
-            <section v-if="standardReport.categories?.length">
+            <section v-if="!deepReport?.annualReview && !standardBrief?.months?.length && standardTrend.length"><h3>{{ selectedTrendLabel }}</h3><svg viewBox="0 0 600 100" role="img" :aria-label="selectedTrendLabel"><polyline v-if="standardTrend.length > 1" fill="none" stroke="currentColor" stroke-width="3" :points="standardTrend.map(point => `${point.x},${point.y}`).join(' ')" /><circle v-else :cx="standardTrend[0].x" :cy="standardTrend[0].y" r="4" fill="currentColor" /></svg><p>{{ formatAiRange(standardReport.effectivePeriod?.from, standardReport.effectivePeriod?.to) }}</p></section>
+            <section v-if="reportCategories.length && !standardBrief && !deepReport?.annualReview">
               <h3>분류별 지출</h3>
-              <div :class="{ 'tier-category-chart': summaryCategorySlices.length }">
-                <svg v-if="summaryCategorySlices.length" class="tier-donut" viewBox="0 0 100 100" role="img" aria-label="분류별 지출 비중">
-                  <circle v-for="(slice, i) in summaryCategorySlices" :key="i" cx="50" cy="50" r="38" pathLength="100"
-                    fill="none" :stroke="slice.color" stroke-width="16" :stroke-dasharray="`${slice.size} ${100 - slice.size}`"
-                    :stroke-dashoffset="-slice.offset" transform="rotate(-90 50 50)">
-                    <title>{{ slice.label }} · {{ props.formatCurrency(slice.amount) }} · {{ formatStandardPercent(slice.sharePercent) }}</title>
-                  </circle>
-                </svg>
                 <ul class="tier-breakdown">
-                  <li v-for="(category, i) in standardReport.categories" :key="i">
+                  <li v-for="(category, i) in reportCategories" :key="i">
                     <div>
-                      <span><span v-if="summaryCategorySlices.length" class="tier-swatch" :style="{ backgroundColor: summaryCategorySlices[i]?.color }" aria-hidden="true"></span>{{ category.label }}</span>
+                      <span>{{ category.label }}</span>
                       <strong>{{ props.formatCurrency(category.amount) }} · {{ formatStandardPercent(category.sharePercent) }}</strong>
                     </div>
                     <svg v-if="category.sharePercent != null && Number.isFinite(Number(category.sharePercent))" viewBox="0 0 100 4" preserveAspectRatio="none" height="5"
                       role="img" :aria-label="`${category.label} 비중 ${formatStandardPercent(category.sharePercent)}`">
-                      <rect :width="Math.max(0, Math.min(100, Number(category.sharePercent)))" height="4" :fill="summaryCategorySlices[i]?.color || 'currentColor'" />
+                      <rect :width="Math.max(0, Math.min(100, Number(category.sharePercent)))" height="4" fill="currentColor" />
                     </svg>
                   </li>
                 </ul>
-              </div>
             </section>
-            <section v-if="standardRecurring.length"><h3>반복 지출 후보</h3><p>거래 패턴에서 찾은 후보이며 정기결제로 확인된 항목은 아닙니다.</p><ul><li v-for="item in standardRecurring" :key="item.id">{{ item.label }}<template v-if="item.amount != null"> · {{ props.formatCurrency(item.amount) }}</template><template v-if="item.count != null"> · {{ item.count }}건</template></li></ul></section>
-            <section v-if="deepReport">
+            <section v-if="standardRecurring.length" :class="{ 'general-recurring-section': standardBrief }"><h3>반복 지출 후보</h3><p>거래 패턴에서 찾은 후보이며 정기결제로 확인된 항목은 아닙니다.<template v-if="standardBrief"> 반복 횟수가 많은 항목부터 표시합니다. 충전이나 재구매는 구독과 별개로 확인하세요.</template></p><ul><li v-for="item in standardRecurring" :key="item.id">{{ item.label }}<template v-if="item.amount != null"> · {{ props.formatCurrency(item.amount) }}</template><template v-if="item.count != null"> · {{ item.count }}건</template></li></ul></section>
+            <section v-if="deepReport && !deepReport.annualReview">
               <h3>장기 지출 흐름</h3>
               <p>집계 시작 월 이전의 완료된 달만 포함합니다. 기록이 없는 달은 0원으로 계산하지 않습니다.</p>
               <div class="tier-detail-grid">
@@ -3235,7 +3254,7 @@ watch(
                 · 평균 {{ deepReport.weekdayBaseline.averagePerRecordedDay == null ? '기록 부족' : props.formatCurrency(deepReport.weekdayBaseline.averagePerRecordedDay) }}
               </p>
             </section>
-            <section v-if="deepReport?.categoryChanges?.length">
+            <section v-if="deepReport?.categoryChanges?.length && !deepReport.annualReview">
               <h3>장기 분류별 지출 변화</h3>
               <p>지출 기록이 있는 완료 월 6개월을 3개월씩 나누고, 금액 변화가 큰 분류부터 표시합니다.</p>
               <div class="tier-category-changes">
@@ -3279,16 +3298,22 @@ watch(
               <p>지출 기록의 변화만 보여 줍니다. 추천을 실천했는지 또는 지출 변화의 원인인지는 알 수 없습니다.</p>
             </section>
             <section v-if="standardReport.findings?.length">
-              <h3>{{ isSummaryReport ? '핵심 해석과 추천' : '분석과 근거' }}</h3>
-              <div class="tier-findings">
-                <article v-for="(finding, i) in standardReport.findings" :key="i">
-                  <strong>{{ formatStandardFinding(finding.kind) }}<template v-if="formatActionHorizon(finding.horizon)"> · {{ formatActionHorizon(finding.horizon) }}</template></strong>
-                  <p>{{ finding.interpretation }}</p>
-                  <p v-if="finding.nextAction">다음 행동: {{ finding.nextAction }}</p>
-                  <ul><li v-for="evidence in (standardReport.evidence || []).filter(item => (finding.evidenceIds || []).includes(item.id))" :key="evidence.id">{{ evidence.label }}<template v-if="evidence.amount != null"> · {{ props.formatCurrency(evidence.amount) }}</template><template v-if="evidence.count > 0"> · {{ evidence.count }}건</template><template v-if="evidence.sharePercent != null"> · {{ formatStandardPercent(evidence.sharePercent) }}</template></li></ul>
-                </article>
+              <h3>분석과 근거</h3>
+              <div v-for="group in structuredFindingGroups" :key="group.key" class="tier-finding-group">
+                <h4 v-if="group.title" :class="['general-finding-heading', `general-finding-heading--${group.key}`]">{{ group.title }}</h4>
+                <div class="tier-findings">
+                  <article v-for="(finding, i) in group.items" :key="i">
+                    <strong v-if="!group.title">{{ formatStandardFinding(finding.kind) }}<template v-if="formatActionHorizon(finding.horizon)"> · {{ formatActionHorizon(finding.horizon) }}</template></strong>
+                    <p>{{ finding.interpretation }}</p>
+                    <p v-if="finding.nextAction">다음 행동: {{ finding.nextAction }}</p>
+                    <ul v-if="finding.evidenceIds?.length"><li v-for="evidence in (standardReport.evidence || []).filter(item => finding.evidenceIds.includes(item.id))" :key="evidence.id">{{ evidence.label }}<template v-if="evidence.amount != null"> · {{ formatEvidenceAmount(evidence.amount) }}</template><template v-if="evidence.count > 0"> · {{ evidence.count }}건</template><template v-if="evidence.sharePercent != null"> · {{ formatStandardPercent(evidence.sharePercent) }}</template> <a v-if="linkedEvidence.has(evidence.id)" :href="`#deep-evidence-${evidence.id}`">거래 근거 [{{ appendixMarks.get(evidence.id) }}]</a></li></ul>
+                  </article>
+                </div>
               </div>
             </section>
+            <LedgerTransactionAppendix v-if="transactionAppendix" :appendix="transactionAppendix" :evidence="appendixEvidence" />
+            <p v-else-if="deepReport" class="structured-report-meta">이전 이력에는 거래 명세가 저장되어 있지 않습니다. 새로 분석하면 거래 근거가 포함됩니다.</p>
+            </template>
           </div>
           <template v-else><p>이전 형식 · 품질 미확인</p><div class="ai-result-card-grid ai-result-card-grid--modal">
             <article v-for="card in aiResultCards" :key="`modal-${card.label}`" class="ai-result-card">

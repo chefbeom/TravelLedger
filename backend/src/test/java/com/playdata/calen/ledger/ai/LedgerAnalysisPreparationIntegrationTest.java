@@ -115,6 +115,23 @@ class LedgerAnalysisPreparationIntegrationTest {
         assertThat(actual.actions()).containsExactly("정기 지출 확인");
     }
 
+    @Test void partiallyElapsedCustomYearCapturesOnlyOwnersEligiblePriorTransactions() {
+        long owner = fixture(LocalDate.of(2025, 1, 6));
+        fixture(LocalDate.of(2025, 1, 6));
+        var from = LocalDate.of(2026, 1, 1);
+        var selected = new DateRange(from, from.plusYears(1).minusDays(1));
+        var effective = new DateRange(from, from.plusDays(7));
+        var previous = new DateRange(from.minusYears(1), effective.to().minusYears(1));
+        var result = preparation.prepare(owner, new AnalysisPlan(LedgerAiAnalysisMode.PERIOD, LedgerAiAnalysisPeriod.CUSTOM,
+                null, effective, null, LedgerAiAnalysisLevel.DEEP, selected));
+        assertThat(result.annualPriorExpenses()).hasSize(25).allSatisfy(row -> {
+            assertThat(row.title()).startsWith("Expense " + owner + "-");
+            assertThat(row.amount()).isEqualByComparingTo("1000");
+        });
+        verify(target).expenses(owner, previous);
+        verifyNoInteractions(remote);
+    }
+
     private long savePrior(long owner, LocalDate end, LedgerAiAnalysisPeriod period, String json) {
         var history = new LedgerAiAnalysisHistory();
         history.setOwner(users.getReferenceById(owner));
@@ -150,16 +167,17 @@ class LedgerAnalysisPreparationIntegrationTest {
         verify(target, never()).categories(any(), any()); verify(target, never()).expenses(any(), any()); verifyNoInteractions(remote, redis, storage, coordinator);
     }
     private AnalysisPlan plan(LedgerAiComparisonPreset preset) { return new AnalysisPlan(LedgerAiAnalysisMode.PERIOD, LedgerAiAnalysisPeriod.WEEK, preset, primary, null); }
-    private long fixture() {
+    private long fixture() { return fixture(LocalDate.of(2026, 1, 6)); }
+    private long fixture(LocalDate date) {
         return new TransactionTemplate(transactions).execute(tx -> {
             var u = new AppUser(); u.setLoginId("analysis-prep-" + UUID.randomUUID()); u.setDisplayName("Fixture"); u.setPasswordHash("test-only-hash"); users.save(u);
             var group = new CategoryGroup(); group.setOwner(u); group.setName("Expense"); group.setEntryType(EntryType.EXPENSE); groups.save(group);
             var income = new CategoryGroup(); income.setOwner(u); income.setName("Income"); income.setEntryType(EntryType.INCOME); groups.save(income);
             var payment = new PaymentMethod(); payment.setOwner(u); payment.setName("Card"); payment.setKind(PaymentMethodKind.CARD); payments.save(payment);
             for (int i = 0; i < 27; i++) {
-                var e = new LedgerEntry(); e.setOwner(u); e.setEntryDate(LocalDate.of(2026, 1, 6)); e.setTitle("Expense " + u.getId() + "-" + i); e.setAmount(new BigDecimal(i == 26 ? "3000" : "1000"));
+                var e = new LedgerEntry(); e.setOwner(u); e.setEntryDate(date); e.setTitle("Expense " + u.getId() + "-" + i); e.setAmount(new BigDecimal(i == 26 ? "3000" : "1000"));
                 e.setEntryType(i == 26 ? EntryType.INCOME : EntryType.EXPENSE); e.setCategoryGroup(i == 26 ? income : group); e.setPaymentMethod(payment);
-                if (i == 25) e.setDeletedAt(LocalDateTime.of(2026, 1, 7, 0, 0)); entries.save(e);
+                if (i == 25) e.setDeletedAt(date.plusDays(1).atStartOfDay()); entries.save(e);
             }
             return u.getId();
         });

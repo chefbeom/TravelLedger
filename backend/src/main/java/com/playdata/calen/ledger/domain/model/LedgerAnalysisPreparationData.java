@@ -14,7 +14,11 @@ public final class LedgerAnalysisPreparationData {
             LocalDate anchorDate, LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo) {}
     public record DateRange(LocalDate from, LocalDate to) {}
     public record AnalysisPlan(LedgerAiAnalysisMode mode, LedgerAiAnalysisPeriod periodType, LedgerAiComparisonPreset comparisonPreset,
-            DateRange primaryRange, DateRange comparisonRange, LedgerAiAnalysisLevel analysisLevel) {
+            DateRange primaryRange, DateRange comparisonRange, LedgerAiAnalysisLevel analysisLevel, DateRange selectedPrimaryRange) {
+        public AnalysisPlan(LedgerAiAnalysisMode mode, LedgerAiAnalysisPeriod periodType, LedgerAiComparisonPreset comparisonPreset,
+                DateRange primaryRange, DateRange comparisonRange, LedgerAiAnalysisLevel analysisLevel) {
+            this(mode, periodType, comparisonPreset, primaryRange, comparisonRange, analysisLevel, primaryRange);
+        }
         public AnalysisPlan(LedgerAiAnalysisMode mode, LedgerAiAnalysisPeriod periodType, LedgerAiComparisonPreset comparisonPreset,
                 DateRange primaryRange, DateRange comparisonRange) {
             this(mode, periodType, comparisonPreset, primaryRange, comparisonRange, null);
@@ -29,7 +33,15 @@ public final class LedgerAnalysisPreparationData {
             List<PeriodComparison> periodComparison, List<ExpenseEntryPayload> expenseEntries, List<ExpenseEntryPayload> topExpenses,
             Overview comparisonOverview, List<CategoryBreakdown> comparisonCategoryBreakdown,
             List<PaymentBreakdown> comparisonPaymentBreakdown, List<ExpenseEntryPayload> comparisonExpenseEntries, Instant capturedAt,
-            List<DailySpend> historyDays, PriorReview priorReview) {
+            List<DailySpend> historyDays, PriorReview priorReview, List<ExpenseEntryPayload> annualPriorExpenses) {
+        public Dataset(Overview overview, List<CategoryBreakdown> categoryBreakdown, List<PaymentBreakdown> paymentBreakdown,
+                List<PeriodComparison> periodComparison, List<ExpenseEntryPayload> expenseEntries, List<ExpenseEntryPayload> topExpenses,
+                Overview comparisonOverview, List<CategoryBreakdown> comparisonCategoryBreakdown,
+                List<PaymentBreakdown> comparisonPaymentBreakdown, List<ExpenseEntryPayload> comparisonExpenseEntries, Instant capturedAt,
+                List<DailySpend> historyDays, PriorReview priorReview) {
+            this(overview, categoryBreakdown, paymentBreakdown, periodComparison, expenseEntries, topExpenses, comparisonOverview,
+                    comparisonCategoryBreakdown, comparisonPaymentBreakdown, comparisonExpenseEntries, capturedAt, historyDays, priorReview, null);
+        }
         public Dataset(Overview overview, List<CategoryBreakdown> categoryBreakdown, List<PaymentBreakdown> paymentBreakdown,
                 List<PeriodComparison> periodComparison, List<ExpenseEntryPayload> expenseEntries, List<ExpenseEntryPayload> topExpenses,
                 Overview comparisonOverview, List<CategoryBreakdown> comparisonCategoryBreakdown,

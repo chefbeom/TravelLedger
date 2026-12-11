@@ -27,17 +27,23 @@ public final class LedgerDeepAnalysisPolicy {
     public record Previous(DateRange period, BigDecimal previousDailyAverage, BigDecimal currentDailyAverage,
             Long historyId, List<String> actions) {}
     public record Context(List<Month> months, List<Window> windows, TrendUnit trendUnit, WeekdayBaseline weekdayBaseline,
-            Scenario scenario, Previous previous, List<CategoryChange> categoryChanges, CashFlow cashFlow) {
+            Scenario scenario, Previous previous, List<CategoryChange> categoryChanges, CashFlow cashFlow,
+            LedgerAnnualReviewPolicy.Review annualReview) {
         public Context forProvider(java.util.function.UnaryOperator<String> labelFilter) {
-            return new Context(months, windows, trendUnit, weekdayBaseline, scenario, previous == null ? null :
+            return new Context(annualReview == null ? months : List.of(), annualReview == null ? windows : List.of(), trendUnit, weekdayBaseline, scenario, previous == null ? null :
                     new Previous(previous.period(), previous.previousDailyAverage(), previous.currentDailyAverage(), null, null),
-                    categoryChanges.stream().map(c -> new CategoryChange(labelFilter.apply(c.label()), c.recent(), c.preceding(), c.change())).toList(),
-                    cashFlow);
+                    annualReview == null ? categoryChanges.stream().map(c -> new CategoryChange(labelFilter.apply(c.label()), c.recent(), c.preceding(), c.change())).toList() : List.of(),
+                    annualReview == null ? cashFlow : null, annualReview == null ? null : annualReview.forProvider(labelFilter));
         }
     }
 
     public static Context build(Dataset data, DateRange period, LedgerAiAnalysisPeriod type, Long goal,
             StandardAnalysisSnapshot.Metrics current) {
+        return build(data, period, type, goal, current, period);
+    }
+
+    public static Context build(Dataset data, DateRange period, LedgerAiAnalysisPeriod type, Long goal,
+            StandardAnalysisSnapshot.Metrics current, DateRange selectedPeriod) {
         YearMonth boundary = YearMonth.from(period.from());
         Map<LocalDate, DailySpend> daily = new TreeMap<>();
         if (data.historyDays() != null) {
@@ -83,7 +89,8 @@ public final class LedgerDeepAnalysisPolicy {
             BigDecimal net = income.subtract(current.totalExpense());
             cashFlow = new CashFlow(income, net, net.movePointRight(2).divide(income, 2, RoundingMode.HALF_UP));
         }
-        return new Context(months, windows, trendUnit, weekday, scenario, previous, categoryChanges, cashFlow);
+        return new Context(months, windows, trendUnit, weekday, scenario, previous, categoryChanges, cashFlow,
+                LedgerAnnualReviewPolicy.build(data, period, type, selectedPeriod));
     }
 
     private static List<CategoryChange> categoryChanges(List<DailySpend> history, YearMonth boundary) {

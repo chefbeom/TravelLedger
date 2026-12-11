@@ -16,7 +16,10 @@ import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Result;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisHistoryData.AnalysisResult;
 import com.playdata.calen.ledger.domain.policy.LedgerLocalReportPolicy;
 import com.playdata.calen.ledger.domain.policy.LedgerDeepAnalysisPolicy;
+import com.playdata.calen.ledger.domain.policy.LedgerDeepEvidencePolicy;
 import com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot;
+import com.playdata.calen.ledger.domain.policy.LedgerStandardBriefPolicy;
+import com.playdata.calen.ledger.domain.policy.LedgerSummaryInsightPolicy;
 import com.playdata.calen.ledger.dto.*;
 import java.math.BigDecimal;
 import java.time.*;
@@ -57,7 +60,7 @@ public class LedgerAnalysisFormats implements LedgerAnalysisWorkFormats {
                 LedgerAnalysisPreparationMapper.expenses(source.expenseEntries()), LedgerAnalysisPreparationMapper.expenses(source.topExpenses()),
                 LedgerAnalysisPreparationMapper.overview(source.comparisonOverview()), LedgerAnalysisPreparationMapper.categories(source.comparisonCategoryBreakdown()),
                 LedgerAnalysisPreparationMapper.payments(source.comparisonPaymentBreakdown()), LedgerAnalysisPreparationMapper.expenses(source.comparisonExpenseEntries()), source.capturedAt(),
-                source.historyDays(), source.priorReview());
+                source.historyDays(), source.priorReview(), source.annualPriorExpenses());
     }
 
     public LedgerAiN8nPayload buildPayload(AnalysisPlan plan, AnalysisDataset dataset) {
@@ -70,7 +73,8 @@ public class LedgerAnalysisFormats implements LedgerAnalysisWorkFormats {
                         return new StandardAnalysisSnapshot.Category(safeLabel(c.label()), c.amount(), c.sharePercent());
                     }).toList(), local.trend(), local.evidence().stream().map(e -> new StandardAnalysisSnapshot.Evidence(
                             e.id(), (e.id().startsWith("category-") || e.id().startsWith("growth-") || e.id().startsWith("comparison-category-")
-                                    || e.id().startsWith("history-category-")) ? safeLabel(e.label()) : e.id(), e.amount(), e.count(), e.sharePercent())).toList(),
+                                    || e.id().startsWith("history-category-") || e.id().startsWith("annual-driver-")
+                                    || e.id().equals("annual-focus")) ? safeLabel(e.label()) : e.id(), e.amount(), e.count(), e.sharePercent())).toList(),
                     local.analysisLevel(), highlights == null ? null : new StandardAnalysisSnapshot.Highlights(highlights.busiestDay(),
                             new StandardAnalysisSnapshot.Category(safeLabel(highlights.largestExpense().label()), highlights.largestExpense().amount(), highlights.largestExpense().sharePercent())),
                     local.deepContext() == null ? null : local.deepContext().forProvider(this::safeLabel));
@@ -177,22 +181,47 @@ public class LedgerAnalysisFormats implements LedgerAnalysisWorkFormats {
                 LedgerAnalysisPreparationMapper.periodFacts(d.periodComparison()), expenseFacts(d.expenseEntries()), expenseFacts(d.topExpenses()),
                 LedgerAnalysisPreparationMapper.overview(d.comparisonOverview()), LedgerAnalysisPreparationMapper.categoryFacts(d.comparisonCategoryBreakdown()),
                 LedgerAnalysisPreparationMapper.paymentFacts(d.comparisonPaymentBreakdown()), expenseFacts(d.comparisonExpenseEntries()),
-                d.capturedAt(), d.historyDays(), d.priorReview());
+                d.capturedAt(), d.historyDays(), d.priorReview(), d.annualPriorExpenses());
         var level = plan.manualScope().level();
         var base = StandardAnalysisSnapshot.build(facts, plan.primaryRange(), plan.comparisonRange(), level);
         if (level != LedgerAiAnalysisLevel.DEEP) return base;
-        var deep = LedgerDeepAnalysisPolicy.build(facts, plan.primaryRange(), plan.periodType(), plan.manualScope().monthlyGoalKrw(), base.metrics());
+        var deep = LedgerDeepAnalysisPolicy.build(facts, plan.primaryRange(), plan.periodType(), plan.manualScope().monthlyGoalKrw(),
+                base.metrics(), plan.manualScope().selectedPrimaryRange());
         List<StandardAnalysisSnapshot.Evidence> evidence = new ArrayList<>(base.evidence());
-        for (var window : deep.windows()) {
+        for (var window : deep.annualReview() == null ? deep.windows() : List.<LedgerDeepAnalysisPolicy.Window>of()) {
             if (window.averagePerRecordedMonth() != null) evidence.add(new StandardAnalysisSnapshot.Evidence("history-" + window.months() + "m",
                     "과거 " + window.months() + "개월 중 기록이 있는 월의 평균 (" + window.recordedMonths() + "개월)", window.averagePerRecordedMonth(), 0, null));
         }
-        for (int i = 0; i < deep.categoryChanges().size(); i++) {
+        for (int i = 0; deep.annualReview() == null && i < deep.categoryChanges().size(); i++) {
             var category = deep.categoryChanges().get(i);
             evidence.add(new StandardAnalysisSnapshot.Evidence("history-category-" + (i + 1), "직전 3개월 분류별 증감 · " + category.label(),
                     category.change(), 0, null));
         }
-        if (deep.cashFlow() != null) {
+        if (deep.annualReview() != null) {
+            var annual = deep.annualReview();
+            if (annual.year().change() != null) {
+                evidence.add(new StandardAnalysisSnapshot.Evidence("annual-yoy", "전년 동기 증감 · 공통 기록 월 기준",
+                        annual.year().change(), 0, annual.year().changePercent()));
+            }
+            for (var quarter : annual.quarters()) {
+                if (quarter.comparison().change() != null) {
+                    evidence.add(new StandardAnalysisSnapshot.Evidence("annual-quarter-" + quarter.number(),
+                            quarter.number() + "분기 전년 동기 증감 · 공통 기록 월 기준",
+                            quarter.comparison().change(), 0, quarter.comparison().changePercent()));
+                }
+            }
+            for (int i = 0; i < annual.drivers().size(); i++) {
+                var driver = annual.drivers().get(i);
+                evidence.add(new StandardAnalysisSnapshot.Evidence("annual-driver-" + (i + 1), "전년 동기 변화 기여 · " + driver.label(),
+                        driver.change(), driver.currentCount(), null));
+            }
+            if (annual.focus() != null) {
+                var focus = annual.focus();
+                evidence.add(new StandardAnalysisSnapshot.Evidence("annual-focus", focus.label() + " · 선택 기간 고액 상위 거래",
+                        focus.topThreeAmount(), Math.min(3, focus.count()), focus.topThreeShare()));
+            }
+        }
+        if (deep.cashFlow() != null && deep.annualReview() == null) {
             evidence.add(new StandardAnalysisSnapshot.Evidence("cash-flow", "기록된 수입에서 지출을 뺀 금액", deep.cashFlow().net(), 0, deep.cashFlow().incomeRemainingPercent()));
         }
         if (deep.weekdayBaseline() != null && deep.weekdayBaseline().averagePerRecordedDay() != null) {
@@ -218,12 +247,21 @@ public class LedgerAnalysisFormats implements LedgerAnalysisWorkFormats {
         var snapshot = snapshot(plan, dataset);
         var level = plan.manualScope().level();
         var validation = StandardAnalysisSnapshot.validate(snapshot.metrics().expenseCount() == 0 ? List.of() : remote.standardFindings(), snapshot.evidence(), level);
+        var brief = level == LedgerAiAnalysisLevel.STANDARD ? LedgerStandardBriefPolicy.build(expenseFacts(dataset.expenseEntries()),
+                plan.primaryRange(), plan.manualScope().selectedPrimaryRange(), plan.periodType()) : null;
+        var trend = brief == null || brief.months().isEmpty() ? snapshot.trend() : brief.months().stream()
+                .filter(month -> month.amount() != null).map(month -> new StandardAnalysisSnapshot.Trend(month.from(), month.amount())).toList();
         String reason = snapshot.metrics().expenseCount() == 0 ? "분석 기간에 지출 거래가 없어 통계만 제공합니다." : validation.quality().equals("STATS_ONLY") ? "근거가 확인된 AI 해석이 없어 통계만 제공합니다." :
                 validation.quality().equals("AI_PARTIAL") ? "일부 해석의 근거를 확인할 수 없습니다." : null;
+        var appendix = level == LedgerAiAnalysisLevel.DEEP ? LedgerDeepEvidencePolicy.build(plan.primaryRange(), expenseFacts(dataset.expenseEntries()),
+                plan.comparisonRange(), expenseFacts(dataset.comparisonExpenseEntries()), dataset.annualPriorExpenses(), snapshot) : null;
+        var summaryChange = level == LedgerAiAnalysisLevel.SUMMARY && snapshot.comparison() != null
+                ? LedgerSummaryInsightPolicy.compare(expenseFacts(dataset.expenseEntries()),
+                        expenseFacts(dataset.comparisonExpenseEntries()), snapshot) : null;
         return new StandardAnalysisSnapshot.StandardReport(1, level.name(), validation.quality(), reason,
                 plan.manualScope().asOfDate(), dataset.capturedAt(), plan.manualScope().selectedPrimaryRange(), plan.primaryRange(),
-                plan.comparisonRange(), snapshot.metrics(), snapshot.comparison(), snapshot.categories(), snapshot.trend(),
-                snapshot.evidence(), validation.findings(), snapshot.highlights(), snapshot.deepContext());
+                plan.comparisonRange(), snapshot.metrics(), snapshot.comparison(), snapshot.categories(), trend,
+                snapshot.evidence(), validation.findings(), snapshot.highlights(), snapshot.deepContext(), brief, appendix, summaryChange);
     }
 
     private BigDecimal averageDailyExpense(BigDecimal expense, DateRange range) {
@@ -288,7 +326,8 @@ public class LedgerAnalysisFormats implements LedgerAnalysisWorkFormats {
             List<ExpenseEntryPayload> comparisonExpenseEntries,
             Instant capturedAt,
             List<DailySpend> historyDays,
-            PriorReview priorReview
+            PriorReview priorReview,
+            List<LedgerAnalysisData.ExpenseEntryPayload> annualPriorExpenses
     ) {
         public AnalysisDataset(OverviewResponse overview, List<CategoryBreakdownItemResponse> categoryBreakdown,
                 List<PaymentBreakdownItemResponse> paymentBreakdown, List<PeriodComparisonItemResponse> periodComparison,
@@ -296,7 +335,7 @@ public class LedgerAnalysisFormats implements LedgerAnalysisWorkFormats {
                 List<CategoryBreakdownItemResponse> comparisonCategoryBreakdown, List<PaymentBreakdownItemResponse> comparisonPaymentBreakdown,
                 List<ExpenseEntryPayload> comparisonExpenseEntries) {
             this(overview, categoryBreakdown, paymentBreakdown, periodComparison, expenseEntries, topExpenses, comparisonOverview,
-                    comparisonCategoryBreakdown, comparisonPaymentBreakdown, comparisonExpenseEntries, Instant.now(), List.of(), null);
+                    comparisonCategoryBreakdown, comparisonPaymentBreakdown, comparisonExpenseEntries, Instant.now(), List.of(), null, null);
         }
     }
 }

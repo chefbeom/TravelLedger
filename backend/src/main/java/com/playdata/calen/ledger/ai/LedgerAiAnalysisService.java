@@ -395,8 +395,7 @@ public class LedgerAiAnalysisService {
         DateRange effective = new DateRange(selected.from(), selected.to().isAfter(asOf) ? asOf : selected.to());
         DateRange effectiveCompare = compare;
         if (compare == null && level == com.playdata.calen.ledger.domain.LedgerAiAnalysisLevel.SUMMARY) {
-            long days = java.time.temporal.ChronoUnit.DAYS.between(effective.from(), effective.to()) + 1;
-            effectiveCompare = new DateRange(effective.from().minusDays(days), effective.from().minusDays(1));
+            effectiveCompare = LedgerAnalysisCalendarPolicy.summaryComparison(resolved.periodType(), selected, effective);
         }
         if (compare != null) {
             if (compare.from().isAfter(asOf)) throw new BadRequestException("No comparison dates are available.");

@@ -33,7 +33,8 @@ public final class LedgerAnalysisAdmissionData {
         public LedgerAnalysisPreparationData.AnalysisPlan preparation() {
             var level = manualScope == null ? null : manualScope.level();
             return new LedgerAnalysisPreparationData.AnalysisPlan(mode, periodType, comparisonPreset, primaryRange,
-                    comparisonRange, level == LedgerAiAnalysisLevel.STANDARD ? null : level);
+                    comparisonRange, level == LedgerAiAnalysisLevel.STANDARD ? null : level,
+                    manualScope == null ? primaryRange : manualScope.selectedPrimaryRange());
         }
         @Override public String toString() {
             String legacy = "AnalysisPlan[mode=" + mode + ", periodType=" + periodType

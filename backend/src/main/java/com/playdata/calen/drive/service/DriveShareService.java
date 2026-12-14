@@ -25,19 +25,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 @Service
 @Transactional(readOnly = true)
 public class DriveShareService {
-
-    private static final Logger log = LoggerFactory.getLogger(DriveShareService.class);
 
     private final DriveShareRepository driveShareRepository;
     private final DriveItemRepository driveItemRepository;
@@ -48,6 +45,7 @@ public class DriveShareService {
     private final DriveDownloadLinkAccessLogService driveDownloadLinkAccessLogService;
     private final DriveShareParticipantFence participantFence;
     private final EntityManager entities;
+    private final DriveDownloadTransactions downloadTransactions;
 
     public DriveShareService(
             DriveShareRepository driveShareRepository,
@@ -58,7 +56,8 @@ public class DriveShareService {
             ImageThumbnailService imageThumbnailService,
             DriveDownloadLinkAccessLogService driveDownloadLinkAccessLogService,
             DriveShareParticipantFence participantFence,
-            EntityManager entities
+            EntityManager entities,
+            DriveDownloadTransactions downloadTransactions
     ) {
         this.driveShareRepository = driveShareRepository;
         this.driveItemRepository = driveItemRepository;
@@ -69,6 +68,7 @@ public class DriveShareService {
         this.driveDownloadLinkAccessLogService = driveDownloadLinkAccessLogService;
         this.participantFence = participantFence;
         this.entities = entities;
+        this.downloadTransactions = downloadTransactions;
     }
 
     public List<DriveDtos.SharedFileResponse> getReceivedShares(Long userId) {
@@ -277,55 +277,55 @@ public class DriveShareService {
         return driveService.toItemResponse(driveItemRepository.save(copiedItem));
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public DriveService.DriveFilePayload downloadSharedFile(Long userId, Long fileId) {
         return downloadSharedFile(userId, fileId, null);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public DriveService.DriveFilePayload downloadSharedFile(
             Long userId,
             Long fileId,
             DriveDownloadLinkAccessLogService.AccessMetadata metadata
     ) {
-        DriveShare share = driveShareRepository.findByItem_IdAndRecipient_Id(fileId, userId).orElse(null);
-        if (share == null) {
-            recordDirectShareAccess(null, fileId, null, userId, "not_found", metadata);
-            throw new NotFoundException("Shared file not found.");
-        }
-
-        share = lockCurrentShare(share, userId, fileId);
-
-        DriveItem item = validateSharedFileForDownload(share, userId, metadata);
-        ensureDownloadAllowed(share, userId, metadata);
-        item.setLastAccessedAt(LocalDateTime.now());
-        DriveService.DriveFilePayload payload = driveService.createFilePayload(item);
-        recordDirectShareAccess(share, userId, "success", metadata);
-        return payload;
+        return downloadTransactions.execute(audit -> {
+            DriveShare share = resolveDownloadShare(userId, fileId, metadata, audit);
+            DriveItem item = share.getItem();
+            item.setLastAccessedAt(LocalDateTime.now());
+            DriveService.DriveFilePayload payload = driveService.createFilePayload(item);
+            recordDirectShareAccess(share, userId, "success", metadata, audit);
+            return payload;
+        });
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public String getSharedFileDownloadUrl(Long userId, Long fileId) {
         return getSharedFileDownloadUrl(userId, fileId, null);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public String getSharedFileDownloadUrl(
             Long userId,
             Long fileId,
             DriveDownloadLinkAccessLogService.AccessMetadata metadata
     ) {
+        return downloadTransactions.execute(audit -> {
+            resolveDownloadShare(userId, fileId, metadata, audit);
+            return "/api/file/share/shared/" + fileId + "/download";
+        });
+    }
+
+    private DriveShare resolveDownloadShare(Long userId, Long fileId,
+            DriveDownloadLinkAccessLogService.AccessMetadata metadata, DriveDownloadTransactions.Audit audit) {
         DriveShare share = driveShareRepository.findByItem_IdAndRecipient_Id(fileId, userId).orElse(null);
         if (share == null) {
-            recordDirectShareAccess(null, fileId, null, userId, "not_found", metadata);
+            recordDirectShareAccess(null, fileId, null, userId, "not_found", metadata, audit);
             throw new NotFoundException("Shared file not found.");
         }
-
         share = lockCurrentShare(share, userId, fileId);
-
-        validateSharedFileForDownload(share, userId, metadata);
-        ensureDownloadAllowed(share, userId, metadata);
-        return "/api/file/share/shared/" + fileId + "/download";
+        validateSharedFileForDownload(share, userId, metadata, audit);
+        ensureDownloadAllowed(share, userId, metadata, audit);
+        return share;
     }
 
     @Transactional
@@ -423,12 +423,13 @@ public class DriveShareService {
     private DriveItem validateSharedFileForDownload(
             DriveShare share,
             Long recipientId,
-            DriveDownloadLinkAccessLogService.AccessMetadata metadata
+            DriveDownloadLinkAccessLogService.AccessMetadata metadata,
+            DriveDownloadTransactions.Audit audit
     ) {
         try {
             return validateSharedFile(share);
         } catch (RuntimeException exception) {
-            recordDirectShareAccess(share, recipientId, "unavailable", metadata);
+            recordDirectShareAccess(share, recipientId, "unavailable", metadata, audit);
             throw exception;
         }
     }
@@ -436,10 +437,11 @@ public class DriveShareService {
     private void ensureDownloadAllowed(
             DriveShare share,
             Long recipientId,
-            DriveDownloadLinkAccessLogService.AccessMetadata metadata
+            DriveDownloadLinkAccessLogService.AccessMetadata metadata,
+            DriveDownloadTransactions.Audit audit
     ) {
         if (!effectivePermission(share).canDownload()) {
-            recordDirectShareAccess(share, recipientId, "permission_denied", metadata);
+            recordDirectShareAccess(share, recipientId, "permission_denied", metadata, audit);
             throw new BadRequestException("Shared file permission does not allow download.");
         }
     }
@@ -448,13 +450,14 @@ public class DriveShareService {
             DriveShare share,
             Long recipientId,
             String status,
-            DriveDownloadLinkAccessLogService.AccessMetadata metadata
+            DriveDownloadLinkAccessLogService.AccessMetadata metadata,
+            DriveDownloadTransactions.Audit audit
     ) {
         Long shareId = share != null ? share.getId() : null;
         DriveItem item = share != null ? share.getItem() : null;
         Long itemId = item != null ? item.getId() : null;
         Long ownerId = item != null && item.getOwner() != null ? item.getOwner().getId() : null;
-        recordDirectShareAccess(shareId, itemId, ownerId, recipientId, status, metadata);
+        recordDirectShareAccess(shareId, itemId, ownerId, recipientId, status, metadata, audit);
     }
 
     private void recordDirectShareAccess(
@@ -463,20 +466,11 @@ public class DriveShareService {
             Long ownerId,
             Long recipientId,
             String status,
-            DriveDownloadLinkAccessLogService.AccessMetadata metadata
+            DriveDownloadLinkAccessLogService.AccessMetadata metadata,
+            DriveDownloadTransactions.Audit audit
     ) {
-        try {
-            driveDownloadLinkAccessLogService.recordDirectShareAccess(
-                    shareId,
-                    itemId,
-                    ownerId,
-                    recipientId,
-                    status,
-                    metadata
-            );
-        } catch (RuntimeException exception) {
-            log.warn("Failed to record direct shared-file access log: status={}", status, exception);
-        }
+        audit.add(status, () -> driveDownloadLinkAccessLogService.recordDirectShareAccess(
+                shareId, itemId, ownerId, recipientId, status, metadata));
     }
     private void refreshSharedFlags(Long userId, List<Long> fileIds) {
         for (Long fileId : normalizeFileIds(fileIds)) {

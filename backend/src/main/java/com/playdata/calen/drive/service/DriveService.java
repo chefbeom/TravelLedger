@@ -68,6 +68,7 @@ public class DriveService {
     private final TravelMediaStorageService travelMediaStorageService;
     private final ImageThumbnailService imageThumbnailService;
     private final DriveUploadGrantRegistry uploadGrants;
+    private final DriveObjectDeletionQueue objectDeletions;
 
     public DriveService(
             DriveItemRepository driveItemRepository,
@@ -78,7 +79,8 @@ public class DriveService {
             DriveStorageService driveStorageService,
             TravelMediaStorageService travelMediaStorageService,
             ImageThumbnailService imageThumbnailService,
-            DriveUploadGrantRegistry uploadGrants
+            DriveUploadGrantRegistry uploadGrants,
+            DriveObjectDeletionQueue objectDeletions
     ) {
         this.driveItemRepository = driveItemRepository;
         this.driveItemVersionRepository = driveItemVersionRepository;
@@ -89,6 +91,7 @@ public class DriveService {
         this.travelMediaStorageService = travelMediaStorageService;
         this.imageThumbnailService = imageThumbnailService;
         this.uploadGrants = uploadGrants;
+        this.objectDeletions = objectDeletions;
     }
 
     @Transactional
@@ -329,7 +332,7 @@ public class DriveService {
         List<DriveItem> descendants = collectDescendants(item);
         deleteDownloadLinks(descendants);
         deleteFileVersions(descendants);
-        descendants.stream().filter(DriveItem::isFile).map(DriveItem::getStoragePath).forEach(driveStorageService::deleteObject);
+        enqueueObjectDeletion(descendants);
         driveItemRepository.deleteAll(descendants);
         return DriveDtos.ActionResponse.builder().action("delete").affectedCount(descendants.size()).build();
     }
@@ -346,7 +349,7 @@ public class DriveService {
         }
         deleteDownloadLinks(targets);
         deleteFileVersions(targets);
-        targets.stream().filter(DriveItem::isFile).map(DriveItem::getStoragePath).forEach(driveStorageService::deleteObject);
+        enqueueObjectDeletion(targets);
         driveItemRepository.deleteAll(targets);
         return DriveDtos.ActionResponse.builder().action("clear-trash").affectedCount(targets.size()).build();
     }
@@ -1044,6 +1047,14 @@ public class DriveService {
 
     private long zeroIfNull(Long value) {
         return value == null ? 0L : value;
+    }
+
+    private void enqueueObjectDeletion(List<DriveItem> items) {
+        objectDeletions.enqueue(items.stream().filter(DriveItem::isFile)
+                .filter(item -> !StringUtils.hasText(item.getSourceType()))
+                .filter(item -> StringUtils.hasText(item.getStorageBucket()) && StringUtils.hasText(item.getStoragePath()))
+                .map(item -> new DriveObjectDeletionQueue.ObjectLocation(item.getStorageBucket(), item.getStoragePath()))
+                .distinct().toList());
     }
 
     private void deleteFileVersions(List<DriveItem> items) {

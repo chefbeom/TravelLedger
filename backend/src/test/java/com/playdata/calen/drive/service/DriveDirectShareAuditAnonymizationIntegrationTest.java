@@ -3,6 +3,8 @@ package com.playdata.calen.drive.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.playdata.calen.account.domain.AppUser;
+import com.playdata.calen.account.repository.AppUserRepository;
 import com.playdata.calen.drive.domain.DriveDownloadLinkAccessLog;
 import com.playdata.calen.drive.repository.DriveDownloadLinkAccessLogRepository;
 import java.time.LocalDateTime;
@@ -25,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 })
 class DriveDirectShareAuditAnonymizationIntegrationTest {
     @Autowired DriveDownloadLinkAccessLogRepository logs;
+    @Autowired AppUserRepository users;
     @Autowired DriveDirectShareAuditAnonymizer anonymizer;
     @Autowired DriveDownloadLinkAccessLogService writer;
     @Autowired PlatformTransactionManager transactions;
@@ -76,13 +79,17 @@ class DriveDirectShareAuditAnonymizationIntegrationTest {
     }
 
     @Test void newDirectShareWritesAreAnonymousBeforeAnyBackgroundCleanup() {
-        writer.recordDirectShareAccess(12L, 34L, 56L, 78L, "success",
+        var owner = new AppUser();
+        owner.setLoginId("owner-" + UUID.randomUUID());
+        owner.setDisplayName("Audit fixture owner");
+        Long ownerId = users.saveAndFlush(owner).getId();
+        writer.recordDirectShareAccess(12L, 34L, ownerId, 78L, "success",
                 new DriveDownloadLinkAccessLogService.AccessMetadata("198.51.100.1", "browser"));
         assertThat(logs.findAll()).singleElement().satisfies(log -> {
             assertThat(log.isDirectShareAnonymized()).isTrue();
             assertThat(log.getClientAddress()).isNull(); assertThat(log.getUserAgent()).isNull();
             assertThat(log.getTokenFingerprint()).isEqualTo(DriveDownloadLinkAccessLogService.ANONYMOUS_DIRECT_SHARE_FINGERPRINT);
-            assertThat(log.getItemId()).isEqualTo(34L); assertThat(log.getOwnerId()).isEqualTo(56L);
+            assertThat(log.getItemId()).isEqualTo(34L); assertThat(log.getOwnerId()).isEqualTo(ownerId);
         });
         assertThat(anonymizer.anonymizeBatch(1)).isZero();
     }

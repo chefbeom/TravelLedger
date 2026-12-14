@@ -1,5 +1,6 @@
 package com.playdata.calen.drive.service;
 
+import com.playdata.calen.account.withdrawal.PublicShareAccessGuard;
 import com.playdata.calen.drive.domain.DriveDownloadLinkAccessLog;
 import com.playdata.calen.drive.dto.DriveDtos;
 import com.playdata.calen.drive.repository.DriveDownloadLinkAccessLogRepository;
@@ -10,7 +11,6 @@ import java.util.HexFormat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -23,8 +23,9 @@ public class DriveDownloadLinkAccessLogService {
     public static final String ANONYMOUS_DIRECT_SHARE_FINGERPRINT = "0".repeat(64);
 
     private final DriveDownloadLinkAccessLogRepository driveDownloadLinkAccessLogRepository;
+    private final PublicShareAccessGuard ownerGuard;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void record(
             Long linkId,
             Long itemId,
@@ -34,10 +35,15 @@ public class DriveDownloadLinkAccessLogService {
             AccessMetadata metadata
     ) {
         DriveDownloadLinkAccessLog log = new DriveDownloadLinkAccessLog();
+        log.setStatus(truncate(hasText(status) ? status : "unknown", MAX_STATUS_LENGTH));
+        if (ownerId != null && !ownerGuard.canRetainOwnerAudit(ownerId)) {
+            log.setTokenFingerprint(ANONYMOUS_DIRECT_SHARE_FINGERPRINT);
+            driveDownloadLinkAccessLogRepository.save(log);
+            return;
+        }
         log.setLinkId(linkId);
         log.setItemId(itemId);
         log.setOwnerId(ownerId);
-        log.setStatus(truncate(hasText(status) ? status : "unknown", MAX_STATUS_LENGTH));
         log.setTokenFingerprint(tokenFingerprint(token));
         if (metadata != null) {
             log.setClientAddress(truncate(metadata.clientAddress(), MAX_CLIENT_ADDRESS_LENGTH));
@@ -46,7 +52,7 @@ public class DriveDownloadLinkAccessLogService {
         driveDownloadLinkAccessLogRepository.save(log);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void recordDirectShareAccess(
             Long shareId,
             Long itemId,
@@ -58,8 +64,10 @@ public class DriveDownloadLinkAccessLogService {
         // Do not retain recipient, share, address, user agent or a derived fingerprint.
         // Item/owner, outcome and timestamp remain available to the file owner.
         DriveDownloadLinkAccessLog log = new DriveDownloadLinkAccessLog();
-        log.setItemId(itemId);
-        log.setOwnerId(ownerId);
+        if (ownerId == null || ownerGuard.canRetainOwnerAudit(ownerId)) {
+            log.setItemId(itemId);
+            log.setOwnerId(ownerId);
+        }
         log.setStatus(truncate("shared_" + status, MAX_STATUS_LENGTH));
         log.setTokenFingerprint(ANONYMOUS_DIRECT_SHARE_FINGERPRINT);
         log.setDirectShareAnonymized(true);

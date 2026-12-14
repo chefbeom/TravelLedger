@@ -308,7 +308,8 @@ class DriveShareServiceTest {
                 imageThumbnailService,
                 driveDownloadLinkAccessLogService,
                 participantFence,
-                entities
+                entities,
+                new DriveDownloadTransactions(org.springframework.transaction.support.TransactionOperations.withoutTransaction())
         );
     }
 

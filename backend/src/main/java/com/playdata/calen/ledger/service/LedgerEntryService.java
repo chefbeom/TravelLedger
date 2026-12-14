@@ -90,6 +90,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -583,6 +584,8 @@ public class LedgerEntryService {
         return new LedgerEntryDateRangeResponse(earliestDate, latestDate);
     }
 
+    // The account lookup owns a short read transaction; the rate provider must not hold its connection.
+    @Transactional(propagation = Propagation.NEVER)
     public LedgerExchangeRateResponse getExchangeRate(Long userId, String currencyCode, LocalDate entryDate, LocalDateTime entryDateTime) {
         appUserService.getRequiredUser(userId);
         LocalDate rateDate = resolveExchangeRateDate(entryDate, entryDateTime);

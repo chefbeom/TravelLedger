@@ -245,6 +245,19 @@ public class DriveStorageService {
         }
     }
 
+    // Used by the durable cleanup worker: missing is success, other failures must be retried.
+    void deleteQueuedObject(String bucket, String objectKey) {
+        try {
+            minioClient().removeObject(RemoveObjectArgs.builder().bucket(bucket).object(objectKey).build());
+        } catch (ErrorResponseException failure) {
+            if (!"NoSuchKey".equals(minioErrorCode(failure))) {
+                throw new IllegalStateException("Drive storage cleanup failed.", failure);
+            }
+        } catch (Exception failure) {
+            throw new IllegalStateException("Drive storage cleanup failed.", failure);
+        }
+    }
+
     public void deleteObjects(List<String> objectKeys) {
         if (objectKeys == null) {
             return;

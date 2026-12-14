@@ -2,6 +2,8 @@ package com.playdata.calen.account.withdrawal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 
 import com.playdata.calen.account.domain.AppUser;
 import com.playdata.calen.account.repository.AppUserRepository;
@@ -10,6 +12,7 @@ import com.playdata.calen.common.exception.NotFoundException;
 import com.playdata.calen.drive.domain.DriveDownloadLink;
 import com.playdata.calen.drive.domain.DriveItem;
 import com.playdata.calen.drive.service.DriveDownloadLinkService;
+import com.playdata.calen.drive.service.DriveService;
 import com.playdata.calen.ledger.application.port.in.ReflectTravelLedgerUseCase;
 import com.playdata.calen.recordmap.domain.PlaceCollection;
 import com.playdata.calen.recordmap.domain.RecordMapShare;
@@ -40,6 +43,7 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.orm.jpa.EntityManagerHolder;
@@ -60,6 +64,7 @@ class PublicShareWithdrawalSuspenderIntegrationTest {
     @Autowired RecordMapShareService recordMap;
     @Autowired TravelMapLinksUseCase travelLinks;
     @Autowired DriveDownloadLinkService driveLinks;
+    @MockitoSpyBean DriveService drive;
     @Autowired TravelService travel;
     @Autowired WriteTravelRecordUseCase travelRecords;
     @Autowired WriteTravelPlanUseCase travelPlans;
@@ -190,11 +195,17 @@ class PublicShareWithdrawalSuspenderIntegrationTest {
         var accessed = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         try {
-            var download = pool.submit(() -> tx(() -> {
-                assertThat(driveLinks.downloadByToken(owner.driveToken()).fileName()).isEqualTo("file.txt");
-                accessed.countDown();
-                await(release);
-            }));
+            // Pause inside the real authorization transaction, which is now owned by the download service.
+            doAnswer(call -> {
+                DriveItem item = call.getArgument(0);
+                if (owner.owner().equals(item.getOwner().getId())) {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+                    accessed.countDown();
+                    await(release);
+                }
+                return call.callRealMethod();
+            }).when(drive).createFilePayload(any(DriveItem.class));
+            var download = pool.submit(() -> driveLinks.downloadByToken(owner.driveToken()));
             assertThat(accessed.await(5, TimeUnit.SECONDS)).isTrue();
             var withdrawal = pool.submit(() -> tx(() -> {
                 users.lockForAccountSecurityUpdate(owner.owner()).orElseThrow().setActive(false);
@@ -203,7 +214,7 @@ class PublicShareWithdrawalSuspenderIntegrationTest {
             }));
             assertThatThrownBy(() -> withdrawal.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             release.countDown();
-            download.get(5, TimeUnit.SECONDS);
+            assertThat(download.get(5, TimeUnit.SECONDS).fileName()).isEqualTo("file.txt");
             withdrawal.get(5, TimeUnit.SECONDS);
             assertPublished(owner, false);
             assertThatThrownBy(() -> driveLinks.downloadByToken(owner.driveToken())).isInstanceOf(BadRequestException.class);

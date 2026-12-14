@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.playdata.calen.account.withdrawal.PublicShareAccessGuard;
 import com.playdata.calen.drive.domain.DriveDownloadLinkAccessLog;
 import com.playdata.calen.drive.repository.DriveDownloadLinkAccessLogRepository;
 import java.util.List;
@@ -18,10 +19,16 @@ class DriveDownloadLinkAccessLogServiceTest {
 
     @Mock
     private DriveDownloadLinkAccessLogRepository driveDownloadLinkAccessLogRepository;
+    @Mock private PublicShareAccessGuard ownerGuard;
+
+    private DriveDownloadLinkAccessLogService service() {
+        return new DriveDownloadLinkAccessLogService(driveDownloadLinkAccessLogRepository, ownerGuard);
+    }
 
     @Test
     void recordStoresTokenFingerprintWithoutRawToken() {
-        DriveDownloadLinkAccessLogService service = new DriveDownloadLinkAccessLogService(driveDownloadLinkAccessLogRepository);
+        when(ownerGuard.canRetainOwnerAudit(1L)).thenReturn(true);
+        DriveDownloadLinkAccessLogService service = service();
         String rawToken = "public-token-secret";
 
         service.record(
@@ -52,7 +59,8 @@ class DriveDownloadLinkAccessLogServiceTest {
 
     @Test
     void recordDirectShareAccessDoesNotStoreRecipientOrClientIdentifiers() {
-        DriveDownloadLinkAccessLogService service = new DriveDownloadLinkAccessLogService(driveDownloadLinkAccessLogRepository);
+        when(ownerGuard.canRetainOwnerAudit(1L)).thenReturn(true);
+        DriveDownloadLinkAccessLogService service = service();
 
         service.recordDirectShareAccess(
                 31L,
@@ -91,7 +99,7 @@ class DriveDownloadLinkAccessLogServiceTest {
         when(driveDownloadLinkAccessLogRepository.findTop50ByLinkIdAndOwnerIdOrderByAccessedAtDesc(7L, 1L))
                 .thenReturn(List.of(log));
 
-        DriveDownloadLinkAccessLogService service = new DriveDownloadLinkAccessLogService(driveDownloadLinkAccessLogRepository);
+        DriveDownloadLinkAccessLogService service = service();
 
         var response = service.listRecentLogs(1L, 7L).get(0);
 
@@ -112,12 +120,27 @@ class DriveDownloadLinkAccessLogServiceTest {
         when(driveDownloadLinkAccessLogRepository.findTop50ByItemIdAndOwnerIdAndLinkIdIsNullOrderByAccessedAtDesc(11L, 1L))
                 .thenReturn(List.of(log));
 
-        DriveDownloadLinkAccessLogService service = new DriveDownloadLinkAccessLogService(driveDownloadLinkAccessLogRepository);
+        DriveDownloadLinkAccessLogService service = service();
 
         var response = service.listRecentDirectShareLogs(1L, 11L).get(0);
 
         assertThat(response.linkId()).isNull();
         assertThat(response.itemId()).isEqualTo(11L);
         assertThat(response.status()).isEqualTo("shared_success");
+    }
+
+    @Test
+    void lateAuditAfterWithdrawalDoesNotRestoreOwnerOrClientIdentifiers() {
+        service().record(7L, 11L, 1L, "secret", "success",
+                new DriveDownloadLinkAccessLogService.AccessMetadata("192.0.2.10", "agent"));
+        var captor = ArgumentCaptor.forClass(DriveDownloadLinkAccessLog.class);
+        verify(driveDownloadLinkAccessLogRepository).save(captor.capture());
+        var row = captor.getValue();
+        assertThat(row.getOwnerId()).isNull();
+        assertThat(row.getItemId()).isNull();
+        assertThat(row.getLinkId()).isNull();
+        assertThat(row.getClientAddress()).isNull();
+        assertThat(row.getUserAgent()).isNull();
+        assertThat(row.getTokenFingerprint()).isEqualTo(DriveDownloadLinkAccessLogService.ANONYMOUS_DIRECT_SHARE_FINGERPRINT);
     }
 }

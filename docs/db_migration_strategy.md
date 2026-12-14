@@ -81,6 +81,11 @@ Updated: 2026-10-11
 | `V20261114_061__calendar_events.sql` | Adds owner-scoped personal calendar events with optimistic versioning. |
 | `V20261114_062__calendar_map_grants.sql` | Adds per-viewer selected map-share grants without storing share tokens. |
 | `V20261122_063__performance_indexes.sql` | Adds entity-matched record-map and ledger lookup indexes with IF NOT EXISTS for ddl-auto and baselined databases. |
+| `V20261129_064__independent_record_map_routes.sql` | Independent record-map routes. |
+| `V20261201_065__personal_record_maps.sql` | Personal record maps. |
+| `V20261202_066__ledger_excel_import_source.sql` | Ledger Excel import source metadata. |
+| `V20261210_067__ledger_ai_execution_plan.sql` | Ledger AI execution-plan metadata. |
+| `V20261211_068__drive_object_deletions.sql` | Durable Drive object deletion queue. |
 
 ## Legacy Schema Updater Inventory
 
@@ -118,6 +123,11 @@ Retire one legacy updater at a time. Removing one requires: a versioned migratio
 
 | Migration | Rehearsal scope | Rollback or restore note | Legacy updater impact |
 | --- | --- | --- | --- |
+| `V20261129_064__independent_record_map_routes.sql` | MariaDB rehearsal pending. | Preserve route records and restore backup if necessary. | No updater retired. |
+| `V20261201_065__personal_record_maps.sql` | MariaDB rehearsal pending. | Preserve maps and restore backup if necessary. | No updater retired. |
+| `V20261202_066__ledger_excel_import_source.sql` | MariaDB rehearsal pending. | Preserve import metadata and restore backup if necessary. | No updater retired. |
+| `V20261210_067__ledger_ai_execution_plan.sql` | MariaDB rehearsal pending. | Preserve analysis metadata and restore backup if necessary. | No updater retired. |
+| `V20261211_068__drive_object_deletions.sql` | Isolated MariaDB 11.4.12: fresh SQL creation, repeat execution, row preservation, column/primary-key/index checks and transactional row rollback passed. Main rehearsal: actual `945683b9` WAR started with Hibernate update and Flyway OFF, upgraded to the new WAR and restarted with readiness UP; the existing fixture row and exact columns and `(next_attempt_at, id)` index were preserved. Actual Flyway using a 068-only location succeeded on both empty and Hibernate-precreated databases; success history and checksum validation passed, repeat migration applied zero migrations, and the existing queue fixture survived. The complete historical Flyway chain is separate and was not established by these tests; production Flyway remains OFF. | Preserve queued jobs during application rollback; do not drop the table. | No updater retired. |
 | `V20260629_000__baseline_marker.sql` | Existing non-empty DB starts with Flyway baseline enabled in staging. | Disable Flyway and restore the pre-rehearsal DB backup if baseline metadata blocks startup. | No updater retired. |
 | `V20260629_001__drive_download_link_access_logs.sql` | Public link download creates and queries access-log rows. | Export logs if needed, then restore the DB backup or drop the new log table in a controlled maintenance window. | New Flyway-managed table. |
 | `V20260629_002__user_notifications.sql` | The legacy table is no longer read or written by the application. | Preserve historical rows; a separate, explicitly approved migration is required before any purge. | Retired Flyway-managed table. |

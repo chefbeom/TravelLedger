@@ -18,14 +18,13 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 @Transactional(readOnly = true)
 public class DriveDownloadLinkService {
 
@@ -43,6 +42,7 @@ public class DriveDownloadLinkService {
     private final DriveDownloadLinkAccessLogService driveDownloadLinkAccessLogService;
     private final PublicShareAccessGuard publicShareAccessGuard;
     private final EntityManager entities;
+    private final DriveDownloadTransactions downloadTransactions;
 
     @Autowired(required = false)
     private MeterRegistry meterRegistry;
@@ -96,50 +96,51 @@ public class DriveDownloadLinkService {
         return driveDownloadLinkAccessLogService.listRecentLogs(userId, linkId);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public DriveService.DriveFilePayload downloadByToken(String token) {
         return downloadByToken(token, null);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public DriveService.DriveFilePayload downloadByToken(String token, AccessMetadata metadata) {
-        DriveDownloadLink link = resolveAvailableDownloadLink(token, metadata);
-        DriveItem item = link.getItem();
-        recordPublicDownloadLinkRequest("success");
-        recordPublicDownloadLinkAccess(link, token, "success", metadata);
-        return driveService.createFilePayload(item);
+        return downloadTransactions.execute(audit -> {
+            DriveDownloadLink link = resolveAvailableDownloadLink(token, metadata, audit);
+            var payload = driveService.createFilePayload(link.getItem());
+            recordPublicDownloadLinkRequest("success");
+            recordPublicDownloadLinkAccess(link, token, "success", metadata, audit);
+            return payload;
+        });
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public String resolveDownloadUrlByToken(String token) {
         return resolveDownloadUrlByToken(token, null);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public String resolveDownloadUrlByToken(String token, AccessMetadata metadata) {
-        DriveDownloadLink link = resolveAvailableDownloadLink(token, metadata);
-        DriveItem item = link.getItem();
-        String downloadUrl = driveStorageService.generateDownloadUrl(
-                item.getStoragePath(),
-                item.getOriginalName(),
-                driveService.resolveContentType(item.getExtension())
-        );
-        recordPublicDownloadLinkRequest("success");
-        recordPublicDownloadLinkAccess(link, token, "success", metadata);
-        return downloadUrl;
+        return downloadTransactions.execute(audit -> {
+            DriveDownloadLink link = resolveAvailableDownloadLink(token, metadata, audit);
+            DriveItem item = link.getItem();
+            String downloadUrl = driveStorageService.generateDownloadUrl(
+                    item.getStoragePath(), item.getOriginalName(), driveService.resolveContentType(item.getExtension()));
+            recordPublicDownloadLinkRequest("success");
+            recordPublicDownloadLinkAccess(link, token, "success", metadata, audit);
+            return downloadUrl;
+        });
     }
 
-    private DriveDownloadLink resolveAvailableDownloadLink(String token, AccessMetadata metadata) {
+    private DriveDownloadLink resolveAvailableDownloadLink(String token, AccessMetadata metadata, DriveDownloadTransactions.Audit audit) {
         if (token == null || token.isBlank()) {
             recordPublicDownloadLinkRequest("invalid");
-            recordPublicDownloadLinkAccess(null, token, "invalid", metadata);
+            recordPublicDownloadLinkAccess(null, token, "invalid", metadata, audit);
             throw new NotFoundException("Download link was not found.");
         }
 
         Long ownerId = driveDownloadLinkRepository.findOwnerIdByToken(token.trim()).orElse(null);
         if (ownerId == null) {
             recordPublicDownloadLinkRequest("invalid");
-            recordPublicDownloadLinkAccess(null, token, "invalid", metadata);
+            recordPublicDownloadLinkAccess(null, token, "invalid", metadata, audit);
             throw new NotFoundException("Download link was not found.");
         }
         // Lock the account before the link; withdrawal uses the same order. Querying
@@ -148,7 +149,7 @@ public class DriveDownloadLinkService {
         DriveDownloadLink link = driveDownloadLinkRepository.findByToken(token.trim()).orElse(null);
         if (link == null) {
             recordPublicDownloadLinkRequest("invalid");
-            recordPublicDownloadLinkAccess(null, token, "invalid", metadata);
+            recordPublicDownloadLinkAccess(null, token, "invalid", metadata, audit);
             throw new NotFoundException("Download link was not found.");
         }
         // A request-scoped persistence context may have seen this link before it was revoked.
@@ -161,27 +162,27 @@ public class DriveDownloadLinkService {
         DriveItem item = link.getItem();
         if (link.getRevokedAt() != null) {
             recordPublicDownloadLinkRequest("revoked");
-            recordPublicDownloadLinkAccess(link, token, "revoked", metadata);
+            recordPublicDownloadLinkAccess(link, token, "revoked", metadata, audit);
             throw new BadRequestException("Download link is expired or no longer available.");
         }
         if (link.isExpired(now)) {
             recordPublicDownloadLinkRequest("expired");
-            recordPublicDownloadLinkAccess(link, token, "expired", metadata);
+            recordPublicDownloadLinkAccess(link, token, "expired", metadata, audit);
             throw new BadRequestException("Download link is expired or no longer available.");
         }
         if (link.isDownloadLimitReached()) {
             recordPublicDownloadLinkRequest("limit_reached");
-            recordPublicDownloadLinkAccess(link, token, "limit_reached", metadata);
+            recordPublicDownloadLinkAccess(link, token, "limit_reached", metadata, audit);
             throw new BadRequestException("Download link is expired or no longer available.");
         }
         if (item == null || !item.isFile() || item.getStoragePath() == null || item.getStoragePath().isBlank()) {
             recordPublicDownloadLinkRequest("invalid_item");
-            recordPublicDownloadLinkAccess(link, token, "invalid_item", metadata);
+            recordPublicDownloadLinkAccess(link, token, "invalid_item", metadata, audit);
             throw new BadRequestException("Download link is expired or no longer available.");
         }
         if (item.isTrashed()) {
             recordPublicDownloadLinkRequest("trashed");
-            recordPublicDownloadLinkAccess(link, token, "trashed", metadata);
+            recordPublicDownloadLinkAccess(link, token, "trashed", metadata, audit);
             throw new BadRequestException("Download link is expired or no longer available.");
         }
 
@@ -221,16 +222,13 @@ public class DriveDownloadLinkService {
             DriveDownloadLink link,
             String token,
             String status,
-            AccessMetadata metadata
+            AccessMetadata metadata,
+            DriveDownloadTransactions.Audit audit
     ) {
         Long linkId = link != null ? link.getId() : null;
         Long itemId = link != null && link.getItem() != null ? link.getItem().getId() : null;
         Long ownerId = link != null && link.getOwner() != null ? link.getOwner().getId() : null;
-        try {
-            driveDownloadLinkAccessLogService.record(linkId, itemId, ownerId, token, status, metadata);
-        } catch (RuntimeException ex) {
-            log.warn("Failed to record public download link access log: status={}", status, ex);
-        }
+        audit.add(status, () -> driveDownloadLinkAccessLogService.record(linkId, itemId, ownerId, token, status, metadata));
     }
 
     private int resolveExpiresInMinutes(DriveDtos.DownloadLinkCreateRequest request) {

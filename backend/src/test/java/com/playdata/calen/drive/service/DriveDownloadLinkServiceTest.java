@@ -296,7 +296,8 @@ class DriveDownloadLinkServiceTest {
                 driveStorageService,
                 driveDownloadLinkAccessLogService,
                 publicShareAccessGuard,
-                entities
+                entities,
+                new DriveDownloadTransactions(org.springframework.transaction.support.TransactionOperations.withoutTransaction())
         );
     }
 

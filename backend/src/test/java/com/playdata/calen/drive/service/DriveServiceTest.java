@@ -425,7 +425,8 @@ class DriveServiceTest {
                 driveStorageService,
                 travelMediaStorageService,
                 imageThumbnailService,
-                uploadGrants
+                uploadGrants,
+                org.mockito.Mockito.mock(DriveObjectDeletionQueue.class)
         );
     }
 

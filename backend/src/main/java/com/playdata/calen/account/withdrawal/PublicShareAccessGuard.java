@@ -26,4 +26,13 @@ public class PublicShareAccessGuard {
             throw new BadRequestException("Download link is expired or no longer available.");
         }
     }
+
+    /** Recheck under the same owner lock used by withdrawal log cleanup. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean canRetainOwnerAudit(Long ownerId) {
+        var owner = users.lockForAccountSecurityUpdate(ownerId).orElse(null);
+        if (owner == null) return false;
+        entities.refresh(owner, LockModeType.PESSIMISTIC_WRITE);
+        return owner.isActive() || !withdrawals.hasPendingWithdrawalForUpdate(ownerId);
+    }
 }

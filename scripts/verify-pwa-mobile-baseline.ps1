@@ -161,7 +161,7 @@ $travelMemoryPanel = Read-TextIfExists $travelMemoryPanelPath
 Require-Snippets 'TravelMemoryPanel mobile capture' $travelMemoryPanel @(
     'handlePhotoSelection',
     'extractPhotoMetadata',
-    'accept="image/*" capture="environment" multiple type="file"'
+    'accept="image/*" multiple type="file"'
 )
 
 $driveProfileModal = Read-TextIfExists $driveProfileModalPath

@@ -45,9 +45,9 @@ export function formatCurrencyByCode(value, currencyCode = 'KRW', maximumFractio
   return getCurrencyFormatter(code, digits).format(Number(value ?? 0))
 }
 
-// Ledger amounts are stored to two decimal places, even for KRW.
+// Persisted ledger values may contain fractions; display KRW in whole won.
 export function formatLedgerAmount(value) {
-  return formatCurrencyByCode(value, 'KRW', 2)
+  return formatCurrency(value)
 }
 
 export function formatNumber(value, maximumFractionDigits = 2) {

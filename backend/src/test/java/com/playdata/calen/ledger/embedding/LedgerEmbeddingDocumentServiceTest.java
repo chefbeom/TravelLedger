@@ -78,7 +78,8 @@ class LedgerEmbeddingDocumentServiceTest {
         Long sourceId = entry.getId();
         entityManager.clear();
         var document = service.prepareEntry(ownerId, sourceId);
-        assertThat(document.metadata()).containsEntry("owner_id", ownerId).containsEntry("source_id", sourceId);
+        assertThat(document.metadata()).containsEntry("owner_id", ownerId).containsEntry("source_id", sourceId)
+                .containsEntry("financially_excluded", false);
         assertThat(document.text()).contains("대분류: Synthetic group", "소분류: Synthetic detail").endsWith("\n메모: ");
     }
 
@@ -96,13 +97,42 @@ class LedgerEmbeddingDocumentServiceTest {
         assertThatThrownBy(() -> service.prepareEntry(owner.getId(), sourceId)).isInstanceOf(NotFoundException.class);
     }
 
-    @Test void excludedCancellationIsRemovedFromTheSearchIndexInsteadOfUpserted() {
+    @Test void excludedCancellationIsIndexedWithItsActualStatusAndStillOwnerScoped() {
         LedgerEntry entry = entry();
         entry.setFinanciallyExcluded(true);
         entry = entries.saveAndFlush(entry);
         Long sourceId = entry.getId();
-        assertThatThrownBy(() -> service.prepareEntry(owner.getId(), sourceId)).isInstanceOf(NotFoundException.class);
-        assertThat(service.findCurrentForSync(owner.getId(), LedgerEmbeddingRecordType.LEDGER_ENTRY, sourceId)).isEmpty();
+        entityManager.clear();
+        assertThat(service.prepareEntry(owner.getId(), sourceId).metadata()).containsEntry("financially_excluded", true);
+        assertThat(service.findCurrentForSync(owner.getId(), LedgerEmbeddingRecordType.LEDGER_ENTRY, sourceId))
+                .get().satisfies(document -> assertThat(document.metadata()).containsEntry("financially_excluded", true));
+        assertThatThrownBy(() -> service.prepareEntry(otherOwner.getId(), sourceId)).isInstanceOf(NotFoundException.class);
+        assertThat(service.findCurrentForSync(otherOwner.getId(), LedgerEmbeddingRecordType.LEDGER_ENTRY, sourceId)).isEmpty();
+    }
+
+    @Test void exclusionTransitionsAreReflectedWithoutChangingPointIdentityAndDeletionStillRemoves() {
+        LedgerEntry entry = entries.saveAndFlush(entry());
+        Long ownerId = owner.getId(), sourceId = entry.getId();
+        var initial = service.prepareEntry(ownerId, sourceId);
+        entry.setFinanciallyExcluded(true);
+        entries.saveAndFlush(entry);
+        entityManager.clear();
+        var excluded = service.findCurrentForSync(ownerId, LedgerEmbeddingRecordType.LEDGER_ENTRY, sourceId).orElseThrow();
+        assertThat(excluded.id()).isEqualTo(initial.id());
+        assertThat(excluded.metadata()).containsEntry("financially_excluded", true);
+        entry = entries.findById(sourceId).orElseThrow();
+        entry.setFinanciallyExcluded(false);
+        entries.saveAndFlush(entry);
+        entityManager.clear();
+        assertThat(service.prepareEntry(ownerId, sourceId).metadata()).containsEntry("financially_excluded", false);
+        entry = entries.findById(sourceId).orElseThrow();
+        entry.setDeletedAt(LocalDateTime.now());
+        entries.saveAndFlush(entry);
+        entityManager.clear();
+        assertThat(service.findCurrentForSync(ownerId, LedgerEmbeddingRecordType.LEDGER_ENTRY, sourceId)).isEmpty();
+        entries.deleteById(sourceId);
+        entries.flush();
+        assertThat(service.findCurrentForSync(ownerId, LedgerEmbeddingRecordType.LEDGER_ENTRY, sourceId)).isEmpty();
     }
 
     @Test void readsInactiveRuleWithoutGeneratedTransactionsButRejectsOtherOwner() {

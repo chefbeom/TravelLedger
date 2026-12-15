@@ -6,6 +6,10 @@
 
 기존 문서 형식 v1, UUIDv5, 소유자 범위, OCI `/v1/documents/upsert`·`delete` 계약을 유지한다. 실제 저장한 거래와 등록된 정기 규칙만 대상이며 비활성 규칙도 `active=false`로 포함한다. OCR 미승인 결과·가져오기 미리보기는 대상이 아니다. AI 분석 연결·UI·검색·챗봇·기존 데이터 백필은 변경하지 않았다.
 
+저장 완료되고 삭제되지 않은 거래는 `financially_excluded` 값과 무관하게 검색 대상으로 준비하며, 각 거래의 실제 값을 Boolean 메타데이터 `financially_excluded`에 넣는다. 이는 검색 인덱싱 범위만 바꾸며 기존 수입·지출 집계에서 제외하는 정책을 변경하지 않는다. 이 필드는 정기 규칙에는 적용하지 않는다.
+
+기존 원격 벡터는 배포만으로 즉시 바뀌지 않는다. 누락된 거래는 소유자별 출처·삭제 여부를 확인한 후 별도 승인된 백필로 다시 대기시켜야 하며, 이미 인덱싱된 거래도 새 메타데이터가 필요하므로 재동기화해야 한다. 기존 outbox의 `SUCCEEDED` 항목은 작업자와 API가 활성화되어 있고 재조정 주기가 도래할 때 다시 처리되지만, 누락·`FAILED`·작업 행이 없는 항목까지 자동 회복된다고 가정해서는 안 된다. 적용 후 원본/원격 개수와 메타데이터를 소유자별로 대조한다. 이 변경만으로 운영 백필이나 운영 설정 변경을 수행하지 않는다.
+
 새 `ledger_embedding_sync_jobs`는 **Flyway `V20261006_032__ledger_embedding_sync_jobs.sql`로만** 생성한다. Hibernate 관리 엔티티나 startup DDL runner를 추가하지 않았다. 기본 `DB_MIGRATION_ENABLED=false`, `ddl-auto=update`만으로 이 JDBC-managed 테이블이 생성되지 않는다. 캡처 또는 API 활성화 전에 마이그레이션이 반드시 필요하다. 운영 DB/서버에는 적용하지 않았다.
 
 | API enabled | capture-enabled | 동작 |
@@ -28,6 +32,7 @@ Hibernate flush의 post insert/update/delete listener가 원본을 쓴 **동일 
 | `LedgerEntryService.emptyTrash` JPQL bulk delete | repository fragment: flush → 소유자 범위 tombstone INSERT SELECT → bulk delete, 같은 트랜잭션 |
 | `RecurringLedgerService` 생성·수정·active 변경·삭제 | 규칙 insert/update/delete 이벤트 |
 | 정기 규칙 자동 생성·승인 후 생성한 실제 거래 | 기존 거래 생성 경로 |
+| 결제 취소·환불 생성 및 되돌리기 | 원거래와 조정 거래의 Hibernate 변경/생성 이벤트. 해당 거래의 최신 `financially_excluded`를 UPSERT |
 | `CategoryService`/`PaymentMethodService` 거래 재할당 | 거래 update 이벤트 |
 | 분류명·결제수단 이름/종류의 JPA 변경 | 관련 거래와 규칙 INSERT SELECT. 표시 순서/숨김은 문서 필드가 아니므로 fan-out 안 함 |
 | `LedgerTravelBridgeService`/`TravelService` 가계부 생성·수정·여행 링크 변경 | 기존 `LedgerEntryService` 경유 거래 이벤트 |

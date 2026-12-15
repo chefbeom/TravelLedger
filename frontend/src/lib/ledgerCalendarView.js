@@ -1,7 +1,7 @@
 const dateLabel = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })
 const fullDateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
 const shortDateLabel = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric' })
-const amountLabel = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 })
+const amountLabel = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 })
 const compactLabel = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 })
 
 const money = input => Number.isFinite(Number(input)) ? Number(input) : 0

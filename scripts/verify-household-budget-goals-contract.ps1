@@ -93,7 +93,7 @@ if ($findings.Count -eq 0) {
         }
     }
 
-    foreach ($snippet in @('fetchHouseholdAggregatePreferences', 'saveHouseholdAggregatePreferences', 'aggregateWidgetConfigs', 'HouseholdTravelLedgerWorkspace', 'fetchTravelPlans', 'selectedHouseholdTravelPlanId')) {
+    foreach ($snippet in @('fetchHouseholdAggregatePreferences', 'applySavedPersonalization', 'aggregateWidgetConfigs', 'HouseholdTravelLedgerWorkspace', 'fetchTravelPlans', 'selectedHouseholdTravelPlanId')) {
         if (-not $householdWorkspace.Contains($snippet)) {
             $findings.Add("HouseholdWorkspace missing household budget UI anchor: $snippet") | Out-Null
         }

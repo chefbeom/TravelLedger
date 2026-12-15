@@ -34,6 +34,7 @@ public class LedgerEmbeddingDocumentFactory {
         Map<String, Object> metadata = commonMetadata(ownerId, type, entry.getId(), text, entry.getEntryType(),
                 entry.getTitle(), entry.getAmount(), entry.getCategoryGroup(), entry.getCategoryDetail(), entry.getPaymentMethod());
         put(metadata, "entry_date", entry.getEntryDate());
+        metadata.put("financially_excluded", entry.isFinanciallyExcluded());
         put(metadata, "entry_date_epoch_day", entry.getEntryDate() == null ? null : entry.getEntryDate().toEpochDay());
         put(metadata, "entry_time", entry.getEntryTime());
         put(metadata, "foreign_currency_code", entry.getForeignCurrencyCode());

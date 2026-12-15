@@ -69,7 +69,7 @@ Assert-ContainsAll 'docs/data_portability.md' $contract @(
 Assert-ContainsAll 'PrivacyController' $controller @(
     '@PostMapping("/data-export")',
     '@AuthenticationPrincipal AppUserPrincipal currentUser',
-    'secondaryPinSessionSupport.getVerifiedSecondaryPin',
+    'request.secondaryPin()',
     'exportUserDataArchive(',
     'HttpHeaders.CONTENT_DISPOSITION',
     'MediaType.parseMediaType(archive.contentType())'
@@ -109,7 +109,7 @@ Assert-ContainsAll 'DataPortabilityExportServiceTest' $serviceTest @(
 )
 
 Assert-ContainsAll 'PrivacyControllerIntegrationTest' $integrationTest @(
-    'dataExportRequiresAuthenticationCsrfAndVerifiedSecondaryPin',
+    'dataExportRequiresAuthenticationCsrfAndFreshSecondaryPin',
     'post("/api/privacy/data-export")',
     'with(csrf())',
     'application/zip'
@@ -118,7 +118,7 @@ Assert-ContainsAll 'PrivacyControllerIntegrationTest' $integrationTest @(
 Assert-ContainsAll 'ProfileWorkspace.vue' $profileWorkspace @(
     'profile-privacy-panel',
     'downloadPrivacyDataExport',
-    'verifyProfileSecondaryPin(privacy.secondaryPin)',
+    'secondaryPin: privacy.secondaryPin.trim()',
     'data-testid="privacy-data-export-card"',
     'data-testid="privacy-export-from"',
     'data-testid="privacy-export-to"',

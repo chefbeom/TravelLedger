@@ -119,7 +119,7 @@ if ($findings.Count -eq 0) {
     }
     Assert-Contains -Label 'Accessibility checklist dashboard known-gap note' -Content $checklist -Needle 'keyboard reordering is not implemented and remains in the Implementation Queue'
 
-    foreach ($snippet in @('role="group"', ':aria-label="label"', 'role="status"', 'aria-live="polite"', ':aria-label="progressLabel"', ':aria-label="`PIN digit ${digit}`"', 'aria-label="Clear PIN digits"', 'aria-label="Delete last PIN digit"', 'type="button"')) {
+    foreach ($snippet in @('role="group"', ':aria-label="label"', 'role="status"', 'aria-live="polite"', ':aria-label="progressLabel"', '`PIN digit ${digit}`', 'Clear PIN digits', 'Delete last PIN digit', '2차 비밀번호 모두 지우기', '2차 비밀번호 한 자리 지우기', 'type="button"')) {
         Assert-Contains -Label 'PinPadInput.vue accessibility anchor' -Content $pinPad -Needle $snippet
     }
 

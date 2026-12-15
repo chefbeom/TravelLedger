@@ -92,10 +92,11 @@ if ($findings.Count -eq 0) {
 
     $requiredControllerSnippets = @(
         'SecondaryPinSessionSupport',
-        'getVerifiedSecondaryPin(httpRequest)',
+        'isPrivacyVerified(httpRequest, userId)',
         'dataPortabilityExportService.exportUserDataArchive(',
         'currentUser.userId(),',
-        'new BadRequestException("개인정보 관리 작업을 실행하려면 현재 비밀번호와 2차 PIN 검증이 필요합니다.")'
+        'throw new AccessDeniedException',
+        'request.secondaryPin()'
     )
     foreach ($snippet in $requiredControllerSnippets) {
         if (-not $privacyController.Contains($snippet)) {
@@ -145,12 +146,12 @@ if ($findings.Count -eq 0) {
     }
 
     $requiredTestSnippets = @(
-        'aiAnalysisHistoryDeletionRequiresAuthenticationAndCsrf',
+        'aiAnalysisHistoryDeletionRequiresAuthenticationCsrfAndPrivacyVerification',
         'publicDownloadLinkRevocationRequiresAuthenticationAndCsrf',
         'travelPublicMediaShareRevocationRequiresAuthenticationAndCsrf',
         'photoLocationMetadataRemovalRequiresAuthenticationAndCsrf',
         'sensitiveCleanupRequiresAuthenticationAndCsrf',
-        'dataExportRequiresAuthenticationCsrfAndVerifiedSecondaryPin'
+        'dataExportRequiresAuthenticationCsrfAndFreshSecondaryPin'
     )
     foreach ($snippet in $requiredTestSnippets) {
         if (-not $privacyControllerTest.Contains($snippet)) {

@@ -342,7 +342,9 @@ foreach ($test in @('LedgerLocalReportDifferentialTest', 'LedgerLocalReportPolic
     if (-not $reflectionCi.Contains($test)) { $findings.Add("Local report CI selection missing: $test") | Out-Null }
 }
 $localReportServiceTest = Get-Content -LiteralPath 'backend/src/test/java/com/playdata/calen/ledger/ai/LedgerAiAnalysisServiceTest.java' -Raw
-if (-not $localReportServiceTest.Contains('contains("총 205건")')) { $findings.Add('Local report must retain full dataset evidence while provider requests are capped.') | Out-Null }
+foreach ($snippet in @('response.expenseEntryCount()).isEqualTo(205)', 'response.standardReport().metrics().expenseCount()).isEqualTo(205)', 'response.standardReport().metrics().totalExpense()).isEqualByComparingTo("205000")')) {
+    if (-not $localReportServiceTest.Contains($snippet)) { $findings.Add("Local report full dataset evidence missing: $snippet") | Out-Null }
+}
 $preparationFiles = @{
     Policy = 'backend/src/main/java/com/playdata/calen/ledger/domain/policy/LedgerAnalysisCalendarPolicy.java'
     Core = 'backend/src/main/java/com/playdata/calen/ledger/application/service/PrepareLedgerAnalysisDatasetService.java'
@@ -488,7 +490,7 @@ foreach ($entry in $admissionFiles.GetEnumerator()) {
 $admissionEvidence = @{
     Core = @('operation.requireActiveOwner()', 'operation.requireConfigured()', 'operation.now().minus(duplicateWindow)', 'operation.processing(since)', 'operation.reusable(since)', 'operation.submissionFailed(failure)', 'operation.pendingDetail()')
     Port = @('interface AdmissionLease extends AutoCloseable', 'Detail pendingDetail()', 'void createProcessing()')
-    Source = @('private AppUser owner', 'private LedgerAiAnalysisHistory pending', 'analysis-admission:', 'DigestUtils.md5DigestAsHex', 'StandardCharsets.UTF_8', 'Duration.ofMinutes(2)', 'pending = histories.save(draft)', 'LedgerAnalysisHistoryMapper.summary(pending)')
+    Source = @('private AppUser owner', 'private LedgerAiAnalysisHistory pending', 'analysis-admission:', 'DigestUtils.md5DigestAsHex', 'StandardCharsets.UTF_8', 'Duration.ofMinutes(2)', 'pending = saveDraft.apply(draft)', 'LedgerAnalysisHistoryMapper.summary(pending)')
     Drafts = @('history.setOwner(owner)', 'history.setFocusPrompt', 'history.setModel(properties.getModel())', 'history.setProvider(aiMetrics.providerLabel())', 'LedgerAnalysisAdmissionPolicy.buildTitle(plan)')
     Oracle = @('class LedgerAnalysisAdmissionLegacyOracle', 'startResolvedAnalysis', 'startAdmittedAnalysis', 'baseHistory', 'buildTitle')
     Differential = @('profile < 128', 'profile < 64', 'modern.toString()', 'oldPlan.toString()', 'synchronousExecutorStyleMutationIsVisibleOnlyAfterSubmission')

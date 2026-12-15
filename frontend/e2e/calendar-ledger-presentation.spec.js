@@ -16,10 +16,10 @@ test('recurring rules, calendar and transaction sheet preserve the stored won am
     entryOverrides: { entryDate: date, title, amount },
   })
 
-  await expect(expense(day(page, date))).toContainText('4,899.99')
+  await expect(expense(day(page, date))).toContainText('4,900')
   await page.getByRole('button', { name: '거래 시트 열기', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: /거래 시트/ })
-  await expect(sheet.getByText('₩4,899.99', { exact: true })).toBeVisible()
+  await expect(sheet.getByText('₩4,900', { exact: true })).toBeVisible()
   await sheet.getByRole('button', { name: '닫기', exact: true }).click()
 
   let rule = { id: 1, title, amount, entryType: 'EXPENSE', mode: 'CONFIRM', active: true,
@@ -33,9 +33,9 @@ test('recurring rules, calendar and transaction sheet preserve the stored won am
     json: [{ id: 2, ruleId: 1, title, amount, scheduledDate: date, entryType: 'EXPENSE' }],
   }))
   await page.getByRole('button', { name: '정기결제', exact: true }).click()
-  await expect(page.getByTestId('recurring-pending')).toContainText('₩4,899.99')
+  await expect(page.getByTestId('recurring-pending')).toContainText('₩4,900')
   const item = page.locator('.recurring-ledger-list .recurring-ledger-item').filter({ hasText: title })
-  await expect(item).toContainText('₩4,899.99')
+  await expect(item).toContainText('₩4,900')
 
   await item.getByRole('button', { name: '수정', exact: true }).click()
   const amountInput = page.getByTestId('recurring-ledger-form').getByLabel('금액', { exact: true })

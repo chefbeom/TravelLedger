@@ -4,7 +4,10 @@ import com.playdata.calen.account.dto.AdminDashboardResponse;
 import com.playdata.calen.account.dto.AdminDataManagementResponse;
 import com.playdata.calen.account.dto.AdminDataStorageControlUpdateRequest;
 import com.playdata.calen.account.dto.AdminLoginAuditPageResponse;
+import com.playdata.calen.account.dto.AdminAiConfigUpdateRequest;
 import com.playdata.calen.account.dto.AdminAiControlUpdateRequest;
+import com.playdata.calen.account.dto.AdminAiProbeRequest;
+import com.playdata.calen.account.dto.AdminAiServerStatusResponse;
 import com.playdata.calen.account.dto.AdminAiRoutingUpdateRequest;
 import com.playdata.calen.account.dto.AdminAiServerProfileSecretUpdateRequest;
 import com.playdata.calen.account.dto.AdminAiServerProfileSaveResponse;
@@ -21,6 +24,7 @@ import com.playdata.calen.account.dto.ProfileSecondaryPinVerifyRequest;
 import com.playdata.calen.account.dto.AdminBackupFileResponse;
 import com.playdata.calen.account.dto.AdminRestoreBackupRequest;
 import com.playdata.calen.account.security.AppUserPrincipal;
+import com.playdata.calen.account.service.AdminAiConfigValidationException;
 import com.playdata.calen.account.service.AdminDataManagementService;
 import com.playdata.calen.account.service.AdminService;
 import com.playdata.calen.account.service.AdminPageAccessService;
@@ -35,7 +39,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -43,6 +49,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -175,6 +182,39 @@ public class AdminController {
                 "AI_ROUTING_UPDATE:candidates=" + response.ai().candidateServers().size()
         );
         return response;
+    }
+
+    @PutMapping("/ops-control/ai/config")
+    public AdminOpsControlResponse updateAiConfig(
+            @AuthenticationPrincipal AppUserPrincipal currentUser,
+            HttpServletRequest httpRequest,
+            @RequestBody AdminAiConfigUpdateRequest request
+    ) {
+        int connected = adminOpsControlService.updateAiConfig(request);
+        int servers = request.servers() == null ? 0 : request.servers().size();
+        recordAdminAction(currentUser, httpRequest, "AI_CONFIG_UPDATE:servers=" + servers + ",connected=" + connected);
+        // Read after the update transaction committed so the snapshot shows the applied values.
+        return adminOpsControlService.getSnapshot();
+    }
+
+    @PostMapping("/ops-control/ai/probe")
+    public AdminAiServerStatusResponse probeAiServer(
+            @AuthenticationPrincipal AppUserPrincipal currentUser,
+            HttpServletRequest httpRequest,
+            @RequestBody AdminAiProbeRequest request
+    ) {
+        AdminAiServerStatusResponse response = adminOpsControlService.probeAiCandidate(request);
+        recordAdminAction(currentUser, httpRequest, "AI_PROVIDER_PROBE:host=" + hostOf(request.baseUrl()));
+        return response;
+    }
+
+    @ExceptionHandler(AdminAiConfigValidationException.class)
+    public ResponseEntity<Map<String, Object>> invalidAiConfig(AdminAiConfigValidationException exception) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", 400);
+        body.put("message", exception.getMessage());
+        body.put("details", exception.fieldErrors());
+        return ResponseEntity.badRequest().body(body);
     }
 
     @PatchMapping("/ops-control/ai/preset")
@@ -342,6 +382,15 @@ public class AdminController {
         int separatorIndex = normalized.lastIndexOf('/');
         return separatorIndex >= 0 ? normalized.substring(separatorIndex + 1) : normalized;
     }
+    private String hostOf(String url) {
+        try {
+            String host = url == null ? null : java.net.URI.create(url.trim()).getHost();
+            return safeDetail(host);
+        } catch (IllegalArgumentException exception) {
+            return "-";
+        }
+    }
+
     private String safeDetail(String value) {
         return value == null || value.isBlank() ? "-" : value.trim();
     }

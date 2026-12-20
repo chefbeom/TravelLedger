@@ -1,0 +1,143 @@
+package com.playdata.calen.calendar.assist;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.playdata.calen.account.domain.AppUser;
+import com.playdata.calen.account.repository.AppUserRepository;
+import com.playdata.calen.calendar.CalendarDiary;
+import com.playdata.calen.calendar.CalendarDiaryRepository;
+import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
+import com.playdata.calen.ledger.ai.LedgerAiFeatureSettings;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@SpringBootTest(properties = {"app.seed.enabled=false", "spring.datasource.url=jdbc:h2:mem:diary-assist-service;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE", "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa", "spring.datasource.password="})
+class DiaryAssistServiceTest {
+    private static final String BODY = "아침에는 동네 빵집에 들렀다. 갓 나온 크루아상이 따뜻했다.";
+    private static final LocalDate DAY = LocalDate.of(2024, 2, 15);
+
+    @Autowired DiaryAssistService service;
+    @Autowired LedgerAiAnalysisProperties properties;
+    @Autowired AppUserRepository users;
+    @Autowired CalendarDiaryRepository diaries;
+    @Autowired PlatformTransactionManager transactions;
+    @MockitoBean DiaryAssistAiClient client;
+
+    @BeforeEach void connect() {
+        var diary = properties.getDiary();
+        diary.setEnabled(true);
+        diary.setProvider("lmstudio");
+        diary.setBaseUrl("http://127.0.0.1:1234");
+        diary.setModel("test-model");
+    }
+
+    @AfterEach void restore() {
+        properties.setDiary(LedgerAiFeatureSettings.disabledByDefault());
+        properties.setEnforceProviderUrlAllowlist(true);
+    }
+
+    private static DiaryAssistRequest valid() {
+        return new DiaryAssistRequest(null, List.of(new DiaryAssistRequest.Keyword("동네 빵집", null)), null, null, null, null, null, null);
+    }
+
+    private AppUser newUser() {
+        var u = new AppUser(); u.setLoginId("assist-" + UUID.randomUUID()); u.setDisplayName("test"); u.setPasswordHash("test");
+        return users.saveAndFlush(u);
+    }
+
+    @Test
+    void neverWritesDiary() {
+        var owner = newUser();
+        var diary = new CalendarDiary(); diary.setOwner(owner); diary.setDate(DAY); diary.setText("원래 일기"); diary.setLinksJson("[]"); diary.setUpdatedAt(LocalDateTime.now());
+        diary = diaries.saveAndFlush(diary);
+        long before = diaries.count();
+        long version = diary.getVersion();
+        when(client.generate(any())).thenReturn(BODY);
+        var response = service.generate(owner.getId(), DAY, valid());
+        assertThat(response.text()).isEqualTo(BODY);
+        assertThat(diaries.count()).isEqualTo(before);
+        var after = diaries.findByOwnerIdAndDate(owner.getId(), DAY).orElseThrow();
+        assertThat(after.getVersion()).isEqualTo(version);
+        assertThat(after.getText()).isEqualTo("원래 일기");
+    }
+
+    @Test
+    void providerCallRunsOutsideTransaction() {
+        var active = new AtomicBoolean(true);
+        when(client.generate(any())).thenAnswer(invocation -> {
+            active.set(TransactionSynchronizationManager.isActualTransactionActive());
+            return BODY;
+        });
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            service.generate(990_001L, DAY, valid());
+        });
+        assertThat(active).isFalse();
+    }
+
+    @Test
+    void notConnectedWhenHostNotAllowed() {
+        properties.getDiary().setBaseUrl("http://not-allowed.example.test");
+        properties.setEnforceProviderUrlAllowlist(true);
+        assertThat(service.status(false).reason()).isEqualTo("MISCONFIGURED");
+        assertThat(service.status(false).available()).isFalse();
+        assertThatThrownBy(() -> service.generate(990_002L, DAY, valid()))
+                .isInstanceOfSatisfying(DiaryAssistException.class, e -> assertThat(e.code()).isEqualTo("DIARY_ASSIST_NOT_CONNECTED"));
+        verify(client, never()).generate(any());
+    }
+
+    @Test
+    void statusReflectsDisabledAndReady() {
+        assertThat(service.status(true).reason()).isEqualTo("READY");
+        assertThat(service.status(true).canConfigure()).isTrue();
+        properties.getDiary().setEnabled(false);
+        assertThat(service.status(false).reason()).isEqualTo("DISABLED");
+        properties.getDiary().setEnabled(true);
+        properties.setEnabled(false);
+        try {
+            assertThat(service.status(false).reason()).isEqualTo("DISABLED");
+        } finally {
+            properties.setEnabled(true);
+        }
+    }
+
+    @Test
+    void rejectsOversizedInputs() {
+        var tooLong = new DiaryAssistRequest(null, List.of(new DiaryAssistRequest.Keyword("a", null)), "n".repeat(1001), null, null, null, null, null);
+        assertThatThrownBy(() -> service.generate(990_003L, DAY, tooLong))
+                .isInstanceOfSatisfying(DiaryAssistException.class, e -> assertThat(e.field()).isEqualTo("notes"));
+        verify(client, never()).generate(any());
+    }
+
+    @Test
+    void rateLimitCountsOnlyAfterValidation() {
+        long owner = 990_004L;
+        when(client.generate(any())).thenReturn(BODY);
+        var invalid = new DiaryAssistRequest(null, List.of(), null, null, null, null, null, null);
+        for (int i = 0; i < 10; i++) {
+            assertThatThrownBy(() -> service.generate(owner, DAY, invalid)).isInstanceOf(DiaryAssistException.class);
+        }
+        for (int i = 0; i < 5; i++) {
+            service.generate(owner, DAY, valid());
+        }
+        assertThatThrownBy(() -> service.generate(owner, DAY, valid()))
+                .isInstanceOfSatisfying(DiaryAssistException.class, e -> assertThat(e.code()).isEqualTo("DIARY_ASSIST_RATE_LIMITED"));
+    }
+}

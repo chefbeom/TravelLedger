@@ -18,6 +18,7 @@ import CalendarSettingsDrawer from './integrated-calendar/CalendarSettingsDrawer
 import DiaryDialog from './integrated-calendar/DiaryDialog.vue'
 import { deleteCalendarEvent, fetchCalendarDiary, fetchCalendarDiaryDates, fetchLayoutSetting, saveCalendarEvent, saveLayoutSetting } from '../lib/api.js'
 import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+import { clearAssistState } from '../lib/diaryAssist.js'
 
 const VIEW_SETTINGS_SCOPE = 'integrated-calendar-view'
 const props = defineProps({ userId: { type: [String, Number], required: true } })
@@ -63,11 +64,17 @@ async function loadSelectedDiaryExcerpt() {
     if (toRaw(diaryExcerpts.value.get(date)) === entry) setExcerpt(date, { status: 'ready', text: result.text, updatedAt: result.updatedAt ?? null })
   } catch { if (toRaw(diaryExcerpts.value.get(date)) === entry) setExcerpt(date, { status: 'error', text: '', updatedAt: null }) }
 }
+// Saved AI helper inputs of a deleted diary go with it. The dialog's panel saves once more while it
+// unmounts right after this event, so the key is cleared again after that render.
+function forgetAssistInputs(date) {
+  const clear = () => { try { clearAssistState(localStorage, props.userId, date) } catch { /* storage unavailable */ } }
+  clear(); nextTick(clear)
+}
 function onDiaryChanged(payload) {
   if (!payload?.date) { loadDiaryDates(); return }
   diaryListSeq++ // a list request started before this save must not undo it
   const dates = new Set(diaryDates.value), cache = new Map(diaryExcerpts.value)
-  if (payload.deleted) { dates.delete(payload.date); cache.delete(payload.date) }
+  if (payload.deleted) { dates.delete(payload.date); cache.delete(payload.date); forgetAssistInputs(payload.date) }
   else { dates.add(payload.date); cache.set(payload.date, { status: 'ready', text: payload.text ?? '', updatedAt: payload.updatedAt ?? null }) }
   diaryDates.value = dates; diaryExcerpts.value = cache
 }

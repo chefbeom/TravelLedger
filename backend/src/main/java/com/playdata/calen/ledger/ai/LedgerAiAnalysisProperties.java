@@ -35,6 +35,7 @@ public class LedgerAiAnalysisProperties {
     private LedgerAiFeatureSettings ledger = new LedgerAiFeatureSettings();
     private LedgerAiFeatureSettings image = new LedgerAiFeatureSettings();
     private LedgerAiFeatureSettings excel = new LedgerAiFeatureSettings();
+    private LedgerAiFeatureSettings diary = LedgerAiFeatureSettings.disabledByDefault();
 
     public boolean isEnabled() {
         return enabled;
@@ -260,6 +261,14 @@ public class LedgerAiAnalysisProperties {
         this.excel = excel == null ? new LedgerAiFeatureSettings() : excel;
     }
 
+    public LedgerAiFeatureSettings getDiary() {
+        return diary;
+    }
+
+    public void setDiary(LedgerAiFeatureSettings diary) {
+        this.diary = diary == null ? LedgerAiFeatureSettings.disabledByDefault() : diary;
+    }
+
     /**
      * Feature profiles fall back to the legacy global properties so existing
      * deployments keep working until an administrator saves a feature profile.
@@ -269,6 +278,7 @@ public class LedgerAiAnalysisProperties {
             case LEDGER_ANALYSIS -> ledger;
             case IMAGE_ANALYSIS -> image;
             case EXCEL_IMPORT -> excel;
+            case DIARY_ASSIST -> diary;
         };
     }
 
@@ -309,6 +319,7 @@ public class LedgerAiAnalysisProperties {
             case LEDGER_ANALYSIS -> "Ledger AI analysis";
             case IMAGE_ANALYSIS -> "Image analysis";
             case EXCEL_IMPORT -> "Excel AI import";
+            case DIARY_ASSIST -> "Diary assist";
         };
         if (!enabled) {
             return label + " is disabled.";
@@ -515,16 +526,23 @@ public String openAiCompatibleProviderLabel() {
         return "n8n AI analysis is ready.";
     }
     public boolean isProviderUrlAllowed(String value) {
-        URI providerUri = parseProviderUri(value);
-        if (providerUri == null) {
+        if (parseProviderUri(value) == null) {
             return false;
         }
         if (!enforceProviderUrlAllowlist) {
             return true;
         }
+        return isHostAllowed(value, allowedProviderHosts);
+    }
 
+    /** True when the URL is a valid http(s) provider URL whose host is in the comma-separated list. */
+    public static boolean isHostAllowed(String url, String hostsCsv) {
+        URI providerUri = parseProviderUri(url);
+        if (providerUri == null) {
+            return false;
+        }
         String host = normalizeHost(providerUri.getHost());
-        for (String allowedHost : safeText(allowedProviderHosts).split(",")) {
+        for (String allowedHost : safeText(hostsCsv).split(",")) {
             if (host.equals(normalizeHost(allowedHost))) {
                 return true;
             }
@@ -542,7 +560,7 @@ public String openAiCompatibleProviderLabel() {
                 && isSafeRelativeEndpointPath(openAiModelsPath);
     }
 
-    private URI parseProviderUri(String value) {
+    private static URI parseProviderUri(String value) {
         if (!hasText(value)) {
             return null;
         }
@@ -587,7 +605,7 @@ public String openAiCompatibleProviderLabel() {
         }
     }
 
-    private String normalizeHost(String value) {
+    private static String normalizeHost(String value) {
         String host = safeText(value).trim();
         if (host.startsWith("[") && host.endsWith("]")) {
             host = host.substring(1, host.length() - 1);
@@ -595,11 +613,11 @@ public String openAiCompatibleProviderLabel() {
         return host.toLowerCase(Locale.ROOT);
     }
 
-    private String safeText(String value) {
+    private static String safeText(String value) {
         return value == null ? "" : value;
     }
 
-    private boolean hasText(String value) {
+    private static boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
 }

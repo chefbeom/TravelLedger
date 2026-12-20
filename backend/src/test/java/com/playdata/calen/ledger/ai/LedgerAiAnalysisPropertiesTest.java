@@ -230,4 +230,62 @@ class LedgerAiAnalysisPropertiesTest {
         assertThat(image.baseUrl()).isEqualTo("http://localhost:1234");
         assertThat(image.model()).isEqualTo("qwen2.5-vl");
     }
+
+    @Test
+    void diaryFeatureDisabledByDefault() {
+        LedgerAiAnalysisProperties properties = new LedgerAiAnalysisProperties();
+        properties.setLmStudioBaseUrl("http://localhost:1234");
+
+        assertThat(properties.getDiary().isEnabled()).isFalse();
+        assertThat(properties.featureSettings(LedgerAiFeature.DIARY_ASSIST)).isSameAs(properties.getDiary());
+        assertThat(properties.isFeatureConfigured(LedgerAiFeature.DIARY_ASSIST)).isFalse();
+        assertThat(properties.featureStatusMessage(LedgerAiFeature.DIARY_ASSIST)).startsWith("Diary assist").contains("disconnected");
+        properties.setDiary(null);
+        assertThat(properties.getDiary().isEnabled()).isFalse();
+        // the other features keep their enabled-by-default behavior
+        assertThat(properties.getLedger().isEnabled()).isTrue();
+    }
+
+    @Test
+    void diaryFeatureFallsBackToLegacyOnlyWhenEnabled() {
+        LedgerAiAnalysisProperties properties = new LedgerAiAnalysisProperties();
+        properties.setProvider("lmstudio");
+        properties.setLmStudioBaseUrl("http://localhost:1234");
+        properties.setModel("legacy-model");
+
+        assertThat(properties.featureConfig(LedgerAiFeature.DIARY_ASSIST).baseUrl()).isEqualTo("http://localhost:1234");
+        assertThat(properties.isFeatureConfigured(LedgerAiFeature.DIARY_ASSIST)).isFalse();
+        properties.getDiary().setEnabled(true);
+        assertThat(properties.isFeatureConfigured(LedgerAiFeature.DIARY_ASSIST)).isTrue();
+        assertThat(properties.featureConfig(LedgerAiFeature.DIARY_ASSIST).model()).isEqualTo("legacy-model");
+    }
+
+    @Test
+    void fromParsesDiaryAliases() {
+        assertThat(LedgerAiFeature.from("diary")).isEqualTo(LedgerAiFeature.DIARY_ASSIST);
+        assertThat(LedgerAiFeature.from(" Diary-Assist ")).isEqualTo(LedgerAiFeature.DIARY_ASSIST);
+        assertThat(LedgerAiFeature.DIARY_ASSIST.settingKey()).isEqualTo("diary");
+        assertThat(LedgerAiFeature.from("ocr")).isEqualTo(LedgerAiFeature.IMAGE_ANALYSIS);
+        assertThat(LedgerAiFeature.from("unknown")).isEqualTo(LedgerAiFeature.LEDGER_ANALYSIS);
+    }
+
+    @Test
+    void isHostAllowedMatchesExistingRule() {
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("http://localhost:1234", "localhost,127.0.0.1")).isTrue();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("http://LOCALHOST:1234/v1", " localhost ")).isTrue();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("http://[::1]:1234", "localhost,::1")).isTrue();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("http://169.254.169.254/latest", "localhost,127.0.0.1")).isFalse();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("ftp://localhost", "localhost")).isFalse();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("http://user:pw@localhost", "localhost")).isFalse();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("not a url", "localhost")).isFalse();
+        assertThat(LedgerAiAnalysisProperties.isHostAllowed("http://localhost", null)).isFalse();
+
+        LedgerAiAnalysisProperties properties = new LedgerAiAnalysisProperties();
+        properties.setAllowedProviderHosts("localhost");
+        assertThat(properties.isProviderUrlAllowed("http://localhost:1")).isEqualTo(LedgerAiAnalysisProperties.isHostAllowed("http://localhost:1", "localhost"));
+        assertThat(properties.isProviderUrlAllowed("http://other.example.test")).isFalse();
+        properties.setEnforceProviderUrlAllowlist(false);
+        assertThat(properties.isProviderUrlAllowed("http://other.example.test")).isTrue();
+        assertThat(properties.isProviderUrlAllowed("ftp://other.example.test")).isFalse();
+    }
 }

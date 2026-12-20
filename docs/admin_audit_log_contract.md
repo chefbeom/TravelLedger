@@ -25,6 +25,8 @@ This contract makes high-risk administrator operations reviewable and testable. 
 | `DATA_RESTORE_UPLOAD` | `AdminController` | Uploaded backup base file name only, with directory segments stripped. |
 | `USER_ACTIVE_UPDATE` | `AdminController` | `userId=<id>,active=<boolean>`. |
 | `BLOCKED_IP_CLEAR` | `AdminController` | Bounded IP string only. |
+| `AI_CONFIG_UPDATE` | `AdminController` | `servers=<n>,connected=<n>` counts only; never server names, URLs, or keys. |
+| `AI_PROVIDER_PROBE` | `AdminController` | `host=<host>` only; never the full URL, path, or key. |
 | `DRIVE_USER_STATUS_UPDATE` | `DriveAdminController` | `userId=<id>,active=<boolean>`. |
 | `DRIVE_STORAGE_CAPACITY_UPDATE` | `DriveAdminController` | `providerCapacityBytes=<number>`. |
 

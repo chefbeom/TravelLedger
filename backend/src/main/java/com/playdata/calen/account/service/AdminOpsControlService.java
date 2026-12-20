@@ -2,7 +2,9 @@ package com.playdata.calen.account.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.playdata.calen.account.dto.AdminAiConfigUpdateRequest;
 import com.playdata.calen.account.dto.AdminAiControlResponse;
+import com.playdata.calen.account.dto.AdminAiProbeRequest;
 import com.playdata.calen.account.dto.AdminAiRoutingUpdateRequest;
 import com.playdata.calen.account.dto.AdminAiServerProfileSecretUpdateRequest;
 import com.playdata.calen.account.dto.AdminAiServerProfileSaveResponse;
@@ -23,6 +25,8 @@ import com.playdata.calen.ledger.ai.LedgerAiProvider;
 import com.playdata.calen.ledger.ai.LedgerAiFeature;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureConfig;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureSettings;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -36,6 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -43,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 @Service
 @RequiredArgsConstructor
@@ -56,7 +62,16 @@ public class AdminOpsControlService {
     private static final String AI_ROUTING_CANDIDATE_PREFIX = "ai.routing.candidate.";
     private static final String AI_ROUTING_CONNECTION_PREFIX = "ai.routing.connection.";
     private static final String AI_ROUTING_CONFIGURED = "ai.routing.configured";
+    private static final String AI_ROUTING_MODEL_PREFIX = "ai.routing.model.";
+    private static final String AI_ROUTING_ENABLED_PREFIX = "ai.routing.enabled.";
     private static final int AI_ROUTING_CANDIDATE_LIMIT = 6;
+    private static final int AI_PROBE_MODEL_LIMIT = 50;
+    private static final List<LedgerAiFeature> CONNECTABLE_FEATURES = List.of(
+            LedgerAiFeature.LEDGER_ANALYSIS,
+            LedgerAiFeature.IMAGE_ANALYSIS,
+            LedgerAiFeature.EXCEL_IMPORT,
+            LedgerAiFeature.DIARY_ASSIST
+    );
 
     private final LedgerAiAnalysisProperties aiProperties;
     private final MinioProperties minioProperties;
@@ -78,15 +93,20 @@ public class AdminOpsControlService {
     }
 
     public AdminOpsControlResponse getSnapshot() {
+        Map<String, ProbeResult> probed = new LinkedHashMap<>();
         return new AdminOpsControlResponse(
                 aiControl(),
-                probeAiServer(LedgerAiFeature.LEDGER_ANALYSIS),
-                probeAiServer(LedgerAiFeature.IMAGE_ANALYSIS),
-                probeAiServer(LedgerAiFeature.EXCEL_IMPORT),
+                probeAiServer(LedgerAiFeature.LEDGER_ANALYSIS, probed),
+                probeAiServer(LedgerAiFeature.IMAGE_ANALYSIS, probed),
+                probeAiServer(LedgerAiFeature.EXCEL_IMPORT, probed),
                 probeDataServer(),
-                persistenceMessage
+                persistenceMessage,
+                probeAiServer(LedgerAiFeature.DIARY_ASSIST, probed)
         );
     }
+
+    /** A live probe result reusable by features that share the same endpoint, model list and key. */
+    private record ProbeResult(String featureLabel, AdminAiServerStatusResponse response) {}
 
     @Transactional
     public AdminOpsControlResponse updateAi(AdminAiControlUpdateRequest request) {
@@ -189,6 +209,409 @@ public class AdminOpsControlService {
         }
         persistenceMessage = "Settings saved.";
         return getSnapshot();
+    }
+
+    /**
+     * Validates everything first, then saves shared settings, the server list, secrets and the
+     * per-feature connections in one transaction. Live settings change only after commit.
+     *
+     * @return the number of features connected to a registered server
+     */
+    @Transactional
+    public int updateAiConfig(AdminAiConfigUpdateRequest request) {
+        if (request == null) {
+            throw new BadRequestException("AI config request is empty.");
+        }
+        Map<String, String> errors = new LinkedHashMap<>();
+
+        // --- shared settings (null means keep the current value) ---
+        AdminAiConfigUpdateRequest.Shared shared = request.shared();
+        boolean enabled = aiProperties.isEnabled();
+        boolean enforce = aiProperties.isEnforceProviderUrlAllowlist();
+        String hosts = aiProperties.getAllowedProviderHosts();
+        Duration connect = aiProperties.getConnectTimeout();
+        Duration read = aiProperties.getReadTimeout();
+        if (shared != null) {
+            if (shared.enabled() != null) enabled = shared.enabled();
+            if (shared.enforceProviderUrlAllowlist() != null) enforce = shared.enforceProviderUrlAllowlist();
+            if (shared.allowedProviderHosts() != null) {
+                hosts = shared.allowedProviderHosts().trim();
+                if (hosts.length() > 4000) {
+                    errors.put("shared.allowedProviderHosts", "허용 호스트는 4000자 이내로 입력해 주세요.");
+                }
+            }
+            if (shared.connectTimeoutSeconds() != null) {
+                if (shared.connectTimeoutSeconds() < 1L || shared.connectTimeoutSeconds() > 600L) {
+                    errors.put("shared.connectTimeoutSeconds", "1에서 600 사이 정수를 입력해 주세요.");
+                } else {
+                    connect = Duration.ofSeconds(shared.connectTimeoutSeconds());
+                }
+            }
+            if (shared.readTimeoutSeconds() != null) {
+                if (shared.readTimeoutSeconds() < 1L || shared.readTimeoutSeconds() > 600L) {
+                    errors.put("shared.readTimeoutSeconds", "1에서 600 사이 정수를 입력해 주세요.");
+                } else {
+                    read = Duration.ofSeconds(shared.readTimeoutSeconds());
+                }
+            }
+        }
+
+        // --- servers ---
+        List<AdminAiServerCandidateRequest> previousServers = routingCandidates();
+        boolean serversProvided = request.servers() != null;
+        List<AdminAiServerCandidateRequest> servers = new ArrayList<>();
+        Map<String, String> newSecrets = new LinkedHashMap<>();
+        List<String> clearedSecretKeys = new ArrayList<>();
+        if (!serversProvided) {
+            servers.addAll(previousServers);
+        } else {
+            if (request.servers().size() > AI_ROUTING_CANDIDATE_LIMIT) {
+                errors.put("servers", "AI 서버는 6개까지 등록할 수 있습니다.");
+            }
+            java.util.Set<String> keys = new java.util.HashSet<>();
+            for (int index = 0; index < Math.min(request.servers().size(), AI_ROUTING_CANDIDATE_LIMIT); index++) {
+                AdminAiServerCandidateRequest normalized = validateConfigServer(
+                        request.servers().get(index), index, enforce, hosts, keys, errors, newSecrets, clearedSecretKeys);
+                if (normalized != null) {
+                    servers.add(normalized);
+                }
+            }
+        }
+        Map<String, AdminAiServerCandidateRequest> serverByKey = new LinkedHashMap<>();
+        servers.forEach(server -> serverByKey.put(server.presetKey(), server));
+
+        // --- features ---
+        Map<LedgerAiFeature, AdminAiConfigUpdateRequest.Feature> featureRequests = new LinkedHashMap<>();
+        if (request.features() != null) {
+            for (Map.Entry<String, AdminAiConfigUpdateRequest.Feature> entry : request.features().entrySet()) {
+                LedgerAiFeature feature = CONNECTABLE_FEATURES.stream()
+                        .filter(candidate -> candidate.settingKey().equals(entry.getKey()))
+                        .findFirst().orElse(null);
+                String path = "features." + entry.getKey();
+                if (feature == null || entry.getValue() == null) {
+                    errors.put(path, "지원하지 않는 기능입니다.");
+                    continue;
+                }
+                AdminAiConfigUpdateRequest.Feature value = entry.getValue();
+                String source = value.source() == null ? "" : value.source().trim().toUpperCase(java.util.Locale.ROOT);
+                if (!List.of("SERVER", "KEEP", "NONE").contains(source)) {
+                    errors.put(path + ".source", "연결 방식을 확인해 주세요.");
+                    continue;
+                }
+                if ("SERVER".equals(source) && (!hasText(value.serverKey()) || !serverByKey.containsKey(value.serverKey().trim()))) {
+                    errors.put(path + ".serverKey", "AI 서버를 선택해 주세요.");
+                }
+                if ("KEEP".equals(source) && readSetting(routingConnectionSettingKey(feature)).filter(this::hasText).isPresent()) {
+                    errors.put(path + ".source", "기존 설정 유지는 서버에 연결되지 않은 기능에만 쓸 수 있습니다.");
+                }
+                if (value.model() != null && value.model().trim().length() > 200) {
+                    errors.put(path + ".model", "모델 이름은 200자 이내로 입력해 주세요.");
+                }
+                featureRequests.put(feature, new AdminAiConfigUpdateRequest.Feature(
+                        source, value.serverKey() == null ? null : value.serverKey().trim(),
+                        value.model() == null ? "" : value.model().trim(), value.enabled()));
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new AdminAiConfigValidationException(errors);
+        }
+
+        // --- secrets ---
+        for (String key : clearedSecretKeys) {
+            AdminAiServerCandidateRequest server = serverByKey.get(key);
+            deleteSetting(presetSecretSettingKey(key, featureSecretType(normalizeFeatureProvider(server.provider()))));
+        }
+        for (Map.Entry<String, String> entry : newSecrets.entrySet()) {
+            AdminAiServerCandidateRequest server = serverByKey.get(entry.getKey());
+            persistEncryptedSetting(presetSecretSettingKey(entry.getKey(), featureSecretType(normalizeFeatureProvider(server.provider()))), entry.getValue());
+        }
+        if (serversProvided) {
+            for (AdminAiServerCandidateRequest previous : previousServers) {
+                if (!serverByKey.containsKey(previous.presetKey())) {
+                    deletePresetSecrets(previous.presetKey());
+                }
+            }
+        }
+
+        // --- candidates and connections ---
+        persistRoutingCandidates(servers);
+        persistSetting(AI_ROUTING_CONFIGURED, "true");
+        Map<LedgerAiFeature, LedgerAiFeatureSettings> pendingFeatures = new LinkedHashMap<>();
+        int connected = 0;
+        for (Map.Entry<LedgerAiFeature, AdminAiConfigUpdateRequest.Feature> entry : featureRequests.entrySet()) {
+            LedgerAiFeature feature = entry.getKey();
+            AdminAiConfigUpdateRequest.Feature value = entry.getValue();
+            LedgerAiFeatureSettings current = aiProperties.featureSettings(feature);
+            LedgerAiFeatureSettings next = new LedgerAiFeatureSettings();
+            copyFeatureSettings(current, next);
+            boolean featureEnabled;
+            switch (value.source()) {
+                case "SERVER" -> {
+                    AdminAiServerCandidateRequest server = serverByKey.get(value.serverKey());
+                    LedgerAiProvider provider = normalizeFeatureProvider(server.provider());
+                    next.setProvider(provider.name().toLowerCase(java.util.Locale.ROOT));
+                    next.setModel(hasText(value.model()) ? value.model() : server.model());
+                    next.setBaseUrl(server.baseUrl());
+                    next.setChatPath(server.chatPath());
+                    next.setModelsPath(server.modelsPath());
+                    next.setTemperature(server.temperature());
+                    next.setMaxTokens(server.maxTokens());
+                    String secret = newSecrets.containsKey(server.presetKey())
+                            ? newSecrets.get(server.presetKey())
+                            : clearedSecretKeys.contains(server.presetKey()) ? ""
+                            : readPresetSecret(server.presetKey(), featureSecretType(provider)).orElse("");
+                    next.setApiKey(secret);
+                    featureEnabled = value.enabled() == null || value.enabled();
+                    connected++;
+                }
+                case "NONE" -> featureEnabled = false;
+                default -> {
+                    if (hasText(value.model())) {
+                        next.setModel(value.model());
+                    }
+                    featureEnabled = value.enabled() == null ? current.isEnabled() : value.enabled();
+                }
+            }
+            next.setEnabled(featureEnabled);
+            persistSetting(routingConnectionSettingKey(feature), "SERVER".equals(value.source()) ? value.serverKey() : "");
+            persistSetting(AI_ROUTING_MODEL_PREFIX + feature.settingKey(), "NONE".equals(value.source()) ? "" : value.model());
+            persistSetting(AI_ROUTING_ENABLED_PREFIX + feature.settingKey(), Boolean.toString(featureEnabled));
+            persistFeatureSettings(feature, next);
+            pendingFeatures.put(feature, next);
+        }
+        // A feature the request does not mention keeps its settings, but must not point at a removed server.
+        for (LedgerAiFeature feature : CONNECTABLE_FEATURES) {
+            if (featureRequests.containsKey(feature)) {
+                continue;
+            }
+            String connection = readSetting(routingConnectionSettingKey(feature)).orElse("");
+            if (hasText(connection) && !serverByKey.containsKey(connection)) {
+                persistSetting(routingConnectionSettingKey(feature), "");
+            }
+        }
+
+        // --- shared settings rows ---
+        persistSetting("ai.enabled", Boolean.toString(enabled));
+        persistSetting("ai.enforce-provider-url-allowlist", Boolean.toString(enforce));
+        persistSetting("ai.allowed-provider-hosts", hosts);
+        persistSetting("ai.connect-timeout-seconds", Long.toString(connect.toSeconds()));
+        persistSetting("ai.read-timeout-seconds", Long.toString(read.toSeconds()));
+
+        // --- live settings only after commit ---
+        final boolean liveEnabled = enabled;
+        final boolean liveEnforce = enforce;
+        final String liveHosts = hosts;
+        final Duration liveConnect = connect;
+        final Duration liveRead = read;
+        Runnable applyLive = () -> {
+            aiProperties.setEnabled(liveEnabled);
+            aiProperties.setEnforceProviderUrlAllowlist(liveEnforce);
+            aiProperties.setAllowedProviderHosts(liveHosts);
+            aiProperties.setConnectTimeout(liveConnect);
+            aiProperties.setReadTimeout(liveRead);
+            pendingFeatures.forEach((feature, settings) -> copyFeatureSettings(settings, aiProperties.featureSettings(feature)));
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { applyLive.run(); }
+            });
+        } else {
+            applyLive.run();
+        }
+        persistenceMessage = "Settings saved.";
+        return connected;
+    }
+
+    private AdminAiServerCandidateRequest validateConfigServer(
+            AdminAiConfigUpdateRequest.Server server,
+            int index,
+            boolean enforce,
+            String hosts,
+            java.util.Set<String> keys,
+            Map<String, String> errors,
+            Map<String, String> newSecrets,
+            List<String> clearedSecretKeys
+    ) {
+        String path = "servers[" + index + "]";
+        if (server == null) {
+            errors.put(path, "서버 정보를 확인해 주세요.");
+            return null;
+        }
+        int before = errors.size();
+        String presetKey = null;
+        if (!hasText(server.presetKey()) || server.presetKey().trim().length() > 2048) {
+            errors.put(path + ".presetKey", "서버 키를 확인해 주세요.");
+        } else {
+            presetKey = server.presetKey().trim();
+            if (!keys.add(presetKey)) {
+                errors.put(path + ".presetKey", "같은 서버 키가 이미 있습니다.");
+            }
+        }
+        String title = server.title() == null ? "" : server.title().trim();
+        if (title.isEmpty()) {
+            errors.put(path + ".title", "서버 이름을 입력해 주세요.");
+        } else if (title.length() > 120) {
+            errors.put(path + ".title", "서버 이름은 120자 이내로 입력해 주세요.");
+        }
+        LedgerAiProvider provider = LedgerAiProvider.from(server.provider());
+        if (provider == LedgerAiProvider.N8N) {
+            errors.put(path + ".provider", "LM Studio, OpenAI, Ollama 중에서 선택해 주세요.");
+        }
+        String model = server.model() == null ? "" : server.model().trim();
+        if (model.isEmpty() || model.length() > 200) {
+            errors.put(path + ".model", "모델 이름을 입력해 주세요.");
+        } else if (provider == LedgerAiProvider.OPENAI && "auto".equalsIgnoreCase(model)) {
+            errors.put(path + ".model", "OpenAI는 auto 대신 모델 이름을 정확히 입력해야 합니다.");
+        }
+        String baseUrl = server.baseUrl() == null ? "" : server.baseUrl().trim();
+        if (!isPlainHttpUrl(baseUrl)) {
+            errors.put(path + ".baseUrl", "http:// 또는 https:// 주소를 입력해 주세요.");
+        } else if (enforce && !LedgerAiAnalysisProperties.isHostAllowed(baseUrl, hosts)) {
+            errors.put(path + ".baseUrl", "허용 호스트 목록에 없는 주소입니다.");
+        }
+        if (!isSafeConfigPath(server.chatPath())) {
+            errors.put(path + ".chatPath", "/로 시작하는 경로를 입력해 주세요.");
+        }
+        if (!isSafeConfigPath(server.modelsPath())) {
+            errors.put(path + ".modelsPath", "/로 시작하는 경로를 입력해 주세요.");
+        }
+        if (server.temperature() != null && (server.temperature().isNaN() || server.temperature() < 0D || server.temperature() > 2D)) {
+            errors.put(path + ".temperature", "0에서 2 사이 숫자를 입력해 주세요.");
+        }
+        if (server.maxTokens() != null && (server.maxTokens() < 128 || server.maxTokens() > 8192)) {
+            errors.put(path + ".maxTokens", "128에서 8192 사이 정수를 입력해 주세요.");
+        }
+        String apiKey = server.apiKey() == null ? null : server.apiKey().trim();
+        if (apiKey != null && apiKey.isEmpty()) {
+            apiKey = null;
+        }
+        boolean clear = Boolean.TRUE.equals(server.clearApiKey());
+        if (apiKey != null && apiKey.length() > 4000) {
+            errors.put(path + ".apiKey", "API 키는 4000자 이내로 입력해 주세요.");
+        }
+        if (apiKey != null && clear) {
+            errors.put(path + ".apiKey", "API 키와 저장된 키 삭제를 함께 선택할 수 없습니다.");
+        }
+        if (errors.size() > before) {
+            return null;
+        }
+        AdminAiServerCandidateRequest normalized;
+        try {
+            normalized = normalizeRoutingCandidate(new AdminAiServerCandidateRequest(
+                    presetKey, title, server.provider(), model, baseUrl,
+                    server.chatPath(), server.modelsPath(), server.temperature(), server.maxTokens()));
+        } catch (BadRequestException exception) {
+            errors.put(path, "서버 설정을 확인해 주세요.");
+            return null;
+        }
+        if (apiKey != null) {
+            newSecrets.put(presetKey, apiKey);
+        } else if (clear) {
+            clearedSecretKeys.add(presetKey);
+        }
+        return normalized;
+    }
+
+    private boolean isPlainHttpUrl(String value) {
+        if (!hasText(value)) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(value.trim());
+            String scheme = uri.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && hasText(uri.getHost()) && !hasText(uri.getUserInfo());
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    private boolean isSafeConfigPath(String value) {
+        if (value == null) {
+            return false;
+        }
+        String path = value.trim();
+        return path.startsWith("/") && !path.startsWith("//") && !path.contains("\\")
+                && !path.contains("?") && !path.contains("#") && path.indexOf('\r') < 0 && path.indexOf('\n') < 0;
+    }
+
+    private void copyFeatureSettings(LedgerAiFeatureSettings from, LedgerAiFeatureSettings to) {
+        to.setProvider(from.getProvider());
+        to.setModel(from.getModel());
+        to.setBaseUrl(from.getBaseUrl());
+        to.setChatPath(from.getChatPath());
+        to.setModelsPath(from.getModelsPath());
+        to.setApiKey(from.getApiKey());
+        to.setTemperature(from.getTemperature());
+        to.setMaxTokens(from.getMaxTokens());
+        to.setEnabled(from.isEnabled());
+    }
+
+    /**
+     * Tests one server definition without saving it. Disallowed hosts are refused without any network
+     * request, and redirects are never followed so the allowlist cannot be bypassed.
+     */
+    public AdminAiServerStatusResponse probeAiCandidate(AdminAiProbeRequest request) {
+        if (request == null) {
+            throw new BadRequestException("AI probe request is empty.");
+        }
+        LedgerAiProvider provider = normalizeFeatureProvider(request.provider());
+        String providerName = provider.name().toLowerCase(java.util.Locale.ROOT);
+        String baseUrl = request.baseUrl() == null ? "" : request.baseUrl().trim();
+        if (!isPlainHttpUrl(baseUrl)) {
+            throw new BadRequestException("Server URL must be a valid http(s) URL.");
+        }
+        String modelsPath = normalizePath(request.modelsPath(), "models path");
+        boolean enforce = request.enforceProviderUrlAllowlist() == null ? aiProperties.isEnforceProviderUrlAllowlist() : request.enforceProviderUrlAllowlist();
+        String hosts = request.allowedProviderHosts() == null ? aiProperties.getAllowedProviderHosts() : request.allowedProviderHosts().trim();
+        if (enforce && !LedgerAiAnalysisProperties.isHostAllowed(baseUrl, hosts)) {
+            return new AdminAiServerStatusResponse(false, providerName, baseUrl, modelsPath, 0L, List.of(), "허용 호스트 목록에 없는 주소입니다.");
+        }
+        String apiKey = hasText(request.apiKey()) ? request.apiKey().trim() : null;
+        String presetKey = normalizePresetKey(request.presetKey());
+        if (apiKey == null && presetKey != null) {
+            apiKey = readPresetSecret(presetKey, featureSecretType(provider)).filter(this::hasText).orElse(null);
+        }
+
+        long started = System.nanoTime();
+        try {
+            Duration read = Duration.ofSeconds(Math.min(Math.max(aiProperties.getReadTimeout().toSeconds(), 3L), 15L));
+            RestClient client = createProbeClient(baseUrl, aiProperties.getConnectTimeout(), read);
+            RestClient.RequestHeadersSpec<?> spec = client.get().uri(modelsPath).accept(MediaType.APPLICATION_JSON);
+            if (apiKey != null) {
+                spec = spec.header("Authorization", "Bearer " + apiKey);
+            }
+            ResponseEntity<String> response = spec.retrieve().toEntity(String.class);
+            long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                return new AdminAiServerStatusResponse(false, providerName, baseUrl, modelsPath, elapsedMillis, List.of(), safeMessage(
+                        new IllegalStateException("HTTP " + response.getStatusCode().value() + " (redirects are not followed)")));
+            }
+            List<String> models = extractModels(response.getBody(), AI_PROBE_MODEL_LIMIT);
+            return new AdminAiServerStatusResponse(true, providerName, baseUrl, modelsPath, elapsedMillis, models,
+                    models.isEmpty() ? "Server responded, but model list is empty." : "Server responded normally.");
+        } catch (RestClientResponseException exception) {
+            long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
+            return new AdminAiServerStatusResponse(false, providerName, baseUrl, modelsPath, elapsedMillis, List.of(),
+                    "HTTP " + exception.getStatusCode().value() + " from AI server.");
+        } catch (RuntimeException exception) {
+            long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
+            return new AdminAiServerStatusResponse(false, providerName, baseUrl, modelsPath, elapsedMillis, List.of(), safeMessage(exception));
+        }
+    }
+
+    /** Test hook; probes never follow redirects. */
+    protected RestClient createProbeClient(String baseUrl, Duration connectTimeout, Duration readTimeout) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        requestFactory.setConnectTimeout(connectTimeout);
+        requestFactory.setReadTimeout(readTimeout);
+        return RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
 
     /**
@@ -361,6 +784,7 @@ public class AdminOpsControlService {
             case LEDGER_ANALYSIS -> aiProperties.getLedger();
             case IMAGE_ANALYSIS -> aiProperties.getImage();
             case EXCEL_IMPORT -> aiProperties.getExcel();
+            case DIARY_ASSIST -> aiProperties.getDiary();
         };
         settings.setEnabled(true);
         settings.setProvider(provider.name().toLowerCase(java.util.Locale.ROOT));
@@ -684,6 +1108,29 @@ public class AdminOpsControlService {
         return result;
     }
 
+    /** All four connectable features, including diary assist; the legacy three-feature view is kept above. */
+    private Map<String, String> allRoutingConnections() {
+        Map<String, String> result = routingConnections();
+        result.put(LedgerAiFeature.DIARY_ASSIST.settingKey(), readSetting(routingConnectionSettingKey(LedgerAiFeature.DIARY_ASSIST)).orElse(""));
+        return result;
+    }
+
+    private Map<String, String> featureModelOverrides() {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (LedgerAiFeature feature : CONNECTABLE_FEATURES) {
+            result.put(feature.settingKey(), readSetting(AI_ROUTING_MODEL_PREFIX + feature.settingKey()).orElse(""));
+        }
+        return result;
+    }
+
+    private Map<String, Boolean> featureEnabledFlags() {
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        for (LedgerAiFeature feature : CONNECTABLE_FEATURES) {
+            result.put(feature.settingKey(), aiProperties.featureSettings(feature).isEnabled());
+        }
+        return result;
+    }
+
     private boolean routingConfigured() {
         return readSetting(AI_ROUTING_CONFIGURED).map(Boolean::parseBoolean).orElse(false);
     }
@@ -776,8 +1223,11 @@ public class AdminOpsControlService {
                 featureAiControl(LedgerAiFeature.IMAGE_ANALYSIS),
                 featureAiControl(LedgerAiFeature.EXCEL_IMPORT),
                 routingCandidateResponses(),
-                routingConnections(),
-                routingConfigured()
+                allRoutingConnections(),
+                routingConfigured(),
+                featureAiControl(LedgerAiFeature.DIARY_ASSIST),
+                featureModelOverrides(),
+                featureEnabledFlags()
         );
     }
 
@@ -806,9 +1256,10 @@ public class AdminOpsControlService {
             case LEDGER_ANALYSIS -> "Ledger AI analysis";
             case IMAGE_ANALYSIS -> "Image analysis";
             case EXCEL_IMPORT -> "Excel AI import";
+            case DIARY_ASSIST -> "Diary assist";
         };
     }
-    private AdminAiServerStatusResponse probeAiServer(LedgerAiFeature feature) {
+    private AdminAiServerStatusResponse probeAiServer(LedgerAiFeature feature, Map<String, ProbeResult> probed) {
         long started = System.nanoTime();
         LedgerAiFeatureConfig config = aiProperties.featureConfig(feature);
         String provider = config.provider().name().toLowerCase(java.util.Locale.ROOT);
@@ -823,6 +1274,16 @@ public class AdminOpsControlService {
             return new AdminAiServerStatusResponse(false, provider, config.baseUrl(), config.modelsPath(), 0L, List.of(), message);
         }
 
+        String probeKey = provider + "|" + config.baseUrl() + "|" + config.modelsPath() + "|" + sha256(config.apiKey() == null ? "" : config.apiKey());
+        ProbeResult previous = probed.get(probeKey);
+        if (previous != null) {
+            AdminAiServerStatusResponse shared = previous.response();
+            return new AdminAiServerStatusResponse(shared.reachable(), shared.provider(), shared.baseUrl(), shared.modelsPath(),
+                    shared.latencyMillis(), shared.models(),
+                    shared.message() == null ? null : shared.message().replace(previous.featureLabel(), featureLabel));
+        }
+
+        AdminAiServerStatusResponse result;
         try {
             SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
             requestFactory.setConnectTimeout(aiProperties.getConnectTimeout());
@@ -838,14 +1299,16 @@ public class AdminOpsControlService {
                 request = request.header("Authorization", "Bearer " + config.apiKey());
             }
             String body = request.retrieve().body(String.class);
-            List<String> models = extractModels(body);
+            List<String> models = extractModels(body, 12);
             long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
-            return new AdminAiServerStatusResponse(true, provider, config.baseUrl(), config.modelsPath(), elapsedMillis, models,
+            result = new AdminAiServerStatusResponse(true, provider, config.baseUrl(), config.modelsPath(), elapsedMillis, models,
                     models.isEmpty() ? featureLabel + " server responded, but model list is empty." : featureLabel + " server responded normally.");
         } catch (RuntimeException exception) {
             long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
-            return new AdminAiServerStatusResponse(false, provider, config.baseUrl(), config.modelsPath(), elapsedMillis, List.of(), safeMessage(exception));
+            result = new AdminAiServerStatusResponse(false, provider, config.baseUrl(), config.modelsPath(), elapsedMillis, List.of(), safeMessage(exception));
         }
+        probed.put(probeKey, new ProbeResult(featureLabel, result));
+        return result;
     }
     private AdminAiServerStatusResponse probeN8nStatus(long started) {
         long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
@@ -895,7 +1358,7 @@ public class AdminOpsControlService {
         }
     }
 
-    private List<String> extractModels(String body) {
+    private List<String> extractModels(String body, int limit) {
         if (!hasText(body)) {
             return List.of();
         }
@@ -905,7 +1368,7 @@ public class AdminOpsControlService {
             collectModels(root.path("data"), models);
             collectModels(root.path("models"), models);
             collectModels(root, models);
-            return models.stream().distinct().limit(12).toList();
+            return models.stream().distinct().limit(limit).toList();
         } catch (Exception exception) {
             return List.of();
         }
@@ -972,6 +1435,7 @@ public class AdminOpsControlService {
         restoreFeatureSettings(settings, LedgerAiFeature.LEDGER_ANALYSIS, aiProperties.getLedger());
         restoreFeatureSettings(settings, LedgerAiFeature.IMAGE_ANALYSIS, aiProperties.getImage());
         restoreFeatureSettings(settings, LedgerAiFeature.EXCEL_IMPORT, aiProperties.getExcel());
+        restoreFeatureSettings(settings, LedgerAiFeature.DIARY_ASSIST, aiProperties.getDiary());
         applyLong(settings, "minio.storage-capacity-bytes", minioProperties::setStorageCapacityBytes);
     }
 
@@ -1033,6 +1497,7 @@ public class AdminOpsControlService {
             persistFeatureSettings(LedgerAiFeature.LEDGER_ANALYSIS, aiProperties.getLedger());
             persistFeatureSettings(LedgerAiFeature.IMAGE_ANALYSIS, aiProperties.getImage());
             persistFeatureSettings(LedgerAiFeature.EXCEL_IMPORT, aiProperties.getExcel());
+            persistFeatureSettings(LedgerAiFeature.DIARY_ASSIST, aiProperties.getDiary());
             persistPresetSecrets(presetKey);
             persistSetting("minio.storage-capacity-bytes", Long.toString(minioProperties.getStorageCapacityBytes()));
             persistenceMessage = "설정이 저장되었습니다.";

@@ -51,6 +51,17 @@ public final class LedgerAiRemoteResponseValidator {
     private LedgerAiRemoteResponseValidator() {
     }
 
+    /** Plain-text safety check reused by non-ledger AI features (secret, auth header, secret URL, injection echo). */
+    public static boolean containsUnsafeText(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        return SECRET_DISCLOSURE_PATTERN.matcher(value).find()
+                || AUTHORIZATION_HEADER_PATTERN.matcher(value).find()
+                || SECRET_BEARING_URL_PATTERN.matcher(value).find()
+                || PROMPT_INJECTION_ECHO_PATTERN.matcher(value).find();
+    }
+
     public static Result requireUsable(Result response, String providerName) {
         String provider = hasText(providerName) ? providerName : "AI provider";
         if (response == null) {

@@ -8,12 +8,14 @@ import DiaryEditorMirror from './DiaryEditorMirror.vue'
 import DiaryLinkPicker from './DiaryLinkPicker.vue'
 import DiaryLinkChips from './DiaryLinkChips.vue'
 import DiaryReadView from './DiaryReadView.vue'
+import DiaryAssistPanel from './DiaryAssistPanel.vue'
 import { deleteCalendarDiary, fetchCalendarDiary, saveCalendarDiary } from '../../lib/api.js'
 import { useMediaQuery } from '../../lib/useMediaQuery.js'
 import {
   DIARY_MAX_LENGTH, DIARY_MAX_LINKS, adjustDiaryLinks, diaryDraftPrefix, diaryExcerpt, diaryInitialMode, diaryLinkOptions, diaryStatusLabel, diaryTitle,
   formatClockTime, formatDiarySavedAt, shouldAnnounceDiaryStatus, validateDiaryLink,
 } from '../../lib/calendarDiary.js'
+import { ASSIST_COPY, appendDiaryText } from '../../lib/diaryAssist.js'
 
 const NOTICE = '저장 전 초안은 이 브라우저에 암호화 없이 임시 보관되고, 서버에 저장되면 지워집니다. 같은 브라우저를 쓰는 사람이나 확장 프로그램이 읽을 수 있습니다. 금액 숨김은 연결 기록의 금액에만 적용되며 본문에 쓴 숫자는 가리지 않습니다.'
 const props = defineProps({ date: { type: String, required: true }, todayIso: { type: String, required: true }, userId: { type: [String, Number], required: true }, daySources: { type: Object, required: true }, hideAmounts: Boolean })
@@ -64,7 +66,14 @@ const selectionText = computed(() => {
 
 // Fullscreen on phones; the dialog follows the visual viewport so the footer stays above the keyboard.
 const compactDiary = useMediaQuery('(max-width: 47.99rem), (max-height: 30rem)')
-const variant = computed(() => compactDiary.value ? 'fullscreen' : 'wide')
+const assistOpen = ref(false), assistMounted = ref(false)
+const wideAssist = useMediaQuery('(min-width: 64rem) and (min-height: 30.01rem)')
+const assistLayout = computed(() => wideAssist.value && !compactDiary.value ? 'split' : 'step')
+const variant = computed(() => compactDiary.value ? 'fullscreen' : (assistOpen.value && assistLayout.value === 'split' ? 'split' : 'wide'))
+const showEditorArea = computed(() => !(assistOpen.value && assistLayout.value === 'step'))
+const assistUndo = ref(null) // { text, links, applied, revisionAfter }
+const assistNote = ref(''), assistToggle = ref(null), assistPanel = ref(null)
+let assistNoteFor = ''
 const visual = ref(null)
 function readViewport() { const v = window.visualViewport; visual.value = v ? { height: v.height, offsetTop: v.offsetTop } : null }
 const viewportStyle = computed(() => {
@@ -244,6 +253,67 @@ function pageHide() { persist(); if (!inFlight) flush(true) }
 function online() { if (dirty && !conflict.value) schedule() }
 const setOnline = () => { onlineNow.value = navigator.onLine !== false }
 
+// ---- AI helper: drafts enter the editor only through changed(), exactly like typing ----
+function assistRefusal() {
+  if (composing) return ASSIST_COPY.applyComposing
+  if (stopped || loading.value || !showBody.value) return ASSIST_COPY.applyUnavailable
+  if (conflict.value || saveState.value === 'recovered') return ASSIST_COPY.blockedByConflict
+  return ''
+}
+function showAssistNote(message) { assistNote.value = message; assistNoteFor = text.value }
+async function applyAssist({ action, draft }) {
+  let refusal = assistRefusal()
+  if (refusal) return { ok: false, message: refusal }
+  let next, nextLinks
+  if (action === 'insert') {
+    if (text.value.trim() || links.value.length) return { ok: false, message: ASSIST_COPY.applyNotEmpty }
+    next = draft; nextLinks = []
+  } else if (action === 'append') {
+    next = appendDiaryText(text.value, draft)
+    if (next == null) return { ok: false, message: ASSIST_COPY.appendTooLong }
+    nextLinks = adjustDiaryLinks(text.value, next, links.value, { start: text.value.length, end: text.value.length, type: 'insertText' })
+  } else if (action === 'replace') {
+    if (props.hideAmounts) return { ok: false, message: ASSIST_COPY.applyUnavailable }
+    const confirmed = await askConfirm({ title: ASSIST_COPY.confirmTitle, message: ASSIST_COPY.confirmMessage(text.value.length, links.value.length), confirmLabel: ASSIST_COPY.confirmLabel })
+    if (!confirmed) return { ok: false, message: '' }
+    // The editor may have changed while the confirmation was open.
+    refusal = assistRefusal()
+    if (refusal || props.hideAmounts) return { ok: false, message: refusal || ASSIST_COPY.applyUnavailable }
+    next = draft; nextLinks = []
+  } else return { ok: false, message: '' }
+  const before = { text: text.value, links: links.value }
+  pendingEdit = null; text.value = next; links.value = nextLinks; selection.value = null; error.value = ''
+  changed()
+  assistNote.value = ''
+  assistUndo.value = { ...before, applied: next, revisionAfter: revision }
+  if (assistLayout.value === 'step') assistOpen.value = false
+  await nextTick()
+  const caret = action === 'append' ? next.length : draft.length
+  if (window.matchMedia?.('(pointer: fine)').matches) focusEditor(caret); else rootEl.value?.querySelector('.diary-assist-applied')?.focus()
+  return { ok: true }
+}
+function undoAssist() {
+  const undo = assistUndo.value
+  if (!undo || revision !== undo.revisionAfter || text.value !== undo.applied) { assistUndo.value = null; showAssistNote(ASSIST_COPY.undoImpossible); return }
+  pendingEdit = null; text.value = undo.text; links.value = undo.links; selection.value = null
+  changed()
+  assistUndo.value = null; showAssistNote(ASSIST_COPY.undone)
+  nextTick(() => { if (window.matchMedia?.('(pointer: fine)').matches) focusEditor(undo.text.length) })
+}
+function dismissAssistNote() { assistUndo.value = null; assistNote.value = '' }
+async function toggleAssist() {
+  if (assistOpen.value) { assistOpen.value = false; await nextTick(); assistToggle.value?.focus(); return }
+  if (mode.value === 'read') await startEditing()
+  assistMounted.value = true; assistOpen.value = true
+  await nextTick()
+  assistPanel.value?.focusStart()
+}
+async function closeAssist() { assistOpen.value = false; await nextTick(); assistToggle.value?.focus() }
+watch(text, value => {
+  if (assistUndo.value && value !== assistUndo.value.applied) assistUndo.value = null
+  if (assistNote.value && value !== assistNoteFor) assistNote.value = ''
+})
+
 // ---- focus helpers (presentation only) ----
 async function startEditing() {
   mode.value = 'edit'
@@ -280,6 +350,7 @@ onBeforeUnmount(() => {
         <div class="diary__head-row">
           <h2 id="diary-title">{{ title }}</h2>
           <InfoTip :text="NOTICE" />
+          <button v-if="showBody" ref="assistToggle" type="button" class="diary__btn diary__btn--small diary__assist-toggle" :aria-expanded="assistOpen ? 'true' : 'false'" aria-controls="diary-assist" :aria-label="compactDiary ? ASSIST_COPY.toggle : undefined" @click="toggleAssist"><CalendarIcon name="sparkle" :size="16" /><span v-if="!compactDiary">{{ ASSIST_COPY.toggle }}</span></button>
           <button type="button" class="diary__close diary__icon-btn" aria-label="닫기" data-modal-close @click="close"><CalendarIcon name="close" :size="18" /></button>
         </div>
         <div class="diary-status" :data-tone="statusTone" aria-hidden="true">{{ statusLabel }}</div>
@@ -305,7 +376,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="diary__body">
+      <div class="diary__workspace" :data-layout="assistOpen ? assistLayout : 'none'">
+      <div v-show="showEditorArea" class="diary__body">
         <div v-if="loading" class="diary__skeleton" aria-hidden="true"><div /><div /><div /></div>
         <template v-else-if="showBody">
           <DiaryReadView v-if="mode === 'read'" :text="text" :links="links" :previews="previews" :hide-amounts="hideAmounts" />
@@ -322,6 +394,14 @@ onBeforeUnmount(() => {
             <DiaryLinkChips :links="links" :text="text" :titles="chipTitles" :scroll="compactDiary" @focus-link="activeKey = $event" @select-link="onChipSelect" @remove="onChipRemove" />
           </template>
         </template>
+        <div v-if="assistUndo || assistNote" class="diary-assist-applied" role="status" tabindex="-1">
+          <span>{{ assistUndo ? ASSIST_COPY.applied : assistNote }}</span>
+          <button v-if="assistUndo" type="button" class="diary__btn diary__btn--small" @click="undoAssist">{{ ASSIST_COPY.undo }}</button>
+          <button type="button" class="diary__icon-btn diary-assist-applied__close" :aria-label="ASSIST_COPY.dismiss" @click="dismissAssistNote"><CalendarIcon name="close" :size="16" /></button>
+        </div>
+      </div>
+      <DiaryAssistPanel v-if="assistMounted" v-show="assistOpen" ref="assistPanel" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts"
+        :editor-text="text" :link-count="links.length" :layout="assistLayout" :blocked="conflict || saveState === 'recovered'" :apply="applyAssist" @close="closeAssist" />
       </div>
 
       <footer class="diary__foot">
@@ -358,6 +438,8 @@ html body .app-shell .integrated-calendar .diary-banner:not(#ic-diary-boost) { b
 .diary-banner__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .diary__draft { display: grid; gap: .375rem; }
 .diary__draft-text { overflow-wrap: anywhere; }
+.diary__workspace { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.diary__workspace[data-layout='split'] { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); }
 .diary__body { display: flex; flex-direction: column; gap: .5rem; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .75rem 1rem; }
 .diary__skeleton { display: grid; gap: .625rem; }
 .diary__skeleton div { height: 1rem; background: var(--ic-surface-muted); }
@@ -370,7 +452,7 @@ html body .app-shell .integrated-calendar .diary-editor__input:not(#ic-diary-boo
   background: transparent !important; border: 1px solid var(--ic-line) !important; border-radius: .5rem !important;
   color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; caret-color: var(--ic-accent);
 }
-.diary__foot { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .5rem; padding: .625rem 1rem calc(.75rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--ic-grid-line); }
+.diary__foot { grid-row: 4; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .5rem; padding: .625rem 1rem calc(.75rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--ic-grid-line); }
 .diary__foot-mid { text-align: center; min-width: 0; }
 .diary__foot-start, .diary__foot-end { display: flex; align-items: center; gap: .5rem; }
 html body .app-shell .integrated-calendar .diary-count:not(#ic-diary-boost) { font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--ic-text-soft) !important; -webkit-text-fill-color: var(--ic-text-soft) !important; }
@@ -391,6 +473,12 @@ html body .app-shell .integrated-calendar .diary__btn--danger:not(#ic-diary-boos
 }
 html body .app-shell .integrated-calendar .diary__btn--danger:is(:hover, :focus-visible):not(#ic-diary-boost) { background: var(--ic-expense-soft) !important; }
 html body .app-shell .integrated-calendar .diary__btn:disabled:not(#ic-diary-boost) { opacity: .6; cursor: not-allowed; }
+.diary__assist-toggle { margin-left: auto; }
+.diary__assist-toggle + .diary__close { margin-left: 0; }
+html body .app-shell .integrated-calendar .diary__assist-toggle[aria-expanded='true']:not(#ic-diary-boost) { background: var(--ic-accent-soft) !important; border-color: var(--ic-accent) !important; }
+.diary-assist-applied { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; padding: .125rem .25rem .125rem .75rem; border-left: 3px solid var(--ic-accent); font-size: .875rem; line-height: 1.45; }
+html body .app-shell .integrated-calendar .diary-assist-applied:not(#ic-diary-boost) { background: var(--ic-accent-soft) !important; border-radius: 0 !important; color: var(--ic-text) !important; }
+.diary-assist-applied__close { margin-left: auto; }
 @media (max-width: 47.99rem) { .diary__head { padding-inline: .75rem; } .diary__banners, .diary__body { padding-inline: .75rem; } .diary__foot { padding-inline: .75rem; } }
 @media (max-width: 24rem) { .diary__btn-label { display: none; } }
 </style>

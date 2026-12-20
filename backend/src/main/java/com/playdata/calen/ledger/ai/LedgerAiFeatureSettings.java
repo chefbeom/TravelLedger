@@ -12,6 +12,12 @@ public class LedgerAiFeatureSettings {
     private Integer maxTokens;
     private boolean enabled = true;
 
+    public static LedgerAiFeatureSettings disabledByDefault() {
+        LedgerAiFeatureSettings settings = new LedgerAiFeatureSettings();
+        settings.setEnabled(false);
+        return settings;
+    }
+
     public String getProvider() { return provider; }
     public void setProvider(String provider) { this.provider = provider; }
     public String getModel() { return model; }

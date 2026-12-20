@@ -31,6 +31,9 @@ public record AdminAiControlResponse(
         AdminAiFeatureConfigResponse excelImport,
         List<AdminAiServerCandidateResponse> candidateServers,
         Map<String, String> featureConnections,
-        boolean routingConfigured
+        boolean routingConfigured,
+        AdminAiFeatureConfigResponse diaryAssist,
+        Map<String, String> featureModels,
+        Map<String, Boolean> featureEnabled
 ) {
 }

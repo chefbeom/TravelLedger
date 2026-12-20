@@ -53,6 +53,7 @@ if ($findings.Count -eq 0) {
         'DATA_RESTORE_UPLOAD',
         'USER_ACTIVE_UPDATE',
         'BLOCKED_IP_CLEAR',
+        'AI_CONFIG_UPDATE',
         'DRIVE_USER_STATUS_UPDATE',
         'DRIVE_STORAGE_CAPACITY_UPDATE'
     )

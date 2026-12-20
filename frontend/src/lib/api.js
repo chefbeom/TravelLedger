@@ -370,6 +370,14 @@ export function deleteAdminAiControlPresetSecret(presetKey) {
     method: 'DELETE',
   })
 }
+// Saves shared settings, servers and feature connections in one request.
+export function saveAdminAiConfig(payload) {
+  return request('/admin/ops-control/ai/config', { method: 'PUT', body: JSON.stringify(payload) })
+}
+// Tests a server before it is saved. Unreachable hosts return 200 with reachable: false.
+export function probeAdminAiServer(payload) {
+  return request('/admin/ops-control/ai/probe', { method: 'POST', body: JSON.stringify(payload) })
+}
 export function updateAdminDataStorageControl(payload) {
   return request('/admin/ops-control/data-storage', {
     method: 'PATCH',
@@ -645,6 +653,8 @@ export function fetchCalendarDiary(date) { return request(`/integrated-calendar/
 export function fetchCalendarDiaryDates(from, to) { return request(buildUrl('/integrated-calendar/diary', { from, to }).replace(API_BASE, ''), { cache: 'no-store' }) }
 export function saveCalendarDiary(date, draft, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}`, { method: 'PUT', body: JSON.stringify(draft), ...options }) }
 export function deleteCalendarDiary(date, version) { return request(buildUrl(`/integrated-calendar/diary/${encodeURIComponent(date)}`, { version }).replace(API_BASE, ''), { method: 'DELETE' }) }
+export function fetchDiaryAssistStatus() { return request('/integrated-calendar/diary/assist/status', { cache: 'no-store' }) }
+export function generateDiaryAssist(date, payload, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/assist`, { method: 'POST', body: JSON.stringify(payload), ...options }) }
 
 export function fetchCalendarPlaceSource(placeId, visitId) {
   return request(buildUrl(`/integrated-calendar/day/place-source/${encodeURIComponent(placeId)}`, { visitId }).replace(API_BASE, ''), { cache: 'no-store' })

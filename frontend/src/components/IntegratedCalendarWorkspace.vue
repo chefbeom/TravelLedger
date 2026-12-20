@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, toRaw, watch } from 'vue'
 import { calendarLedgerDay, calendarMonthGrid, calendarWeekday, monthTargetDate, overlapsCalendarDate, shiftCalendarDate, splitCalendarWeeks } from '../lib/integratedCalendarCore.js'
 import { layoutWeekBars } from '../lib/integratedCalendarBars.js'
 import { useMediaQuery } from '../lib/useMediaQuery.js'
@@ -16,7 +16,7 @@ import ConfirmDialog from './integrated-calendar/ConfirmDialog.vue'
 import MonthGrid from './integrated-calendar/MonthGrid.vue'
 import CalendarSettingsDrawer from './integrated-calendar/CalendarSettingsDrawer.vue'
 import DiaryDialog from './integrated-calendar/DiaryDialog.vue'
-import { deleteCalendarEvent, fetchCalendarDiaryDates, fetchLayoutSetting, saveCalendarEvent, saveLayoutSetting } from '../lib/api.js'
+import { deleteCalendarEvent, fetchCalendarDiary, fetchCalendarDiaryDates, fetchLayoutSetting, saveCalendarEvent, saveLayoutSetting } from '../lib/api.js'
 import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 
 const VIEW_SETTINGS_SCOPE = 'integrated-calendar-view'
@@ -44,6 +44,33 @@ function toggleAmountPrivacy() {
 const eventDialog = ref(null), confirmDelete = ref(null)
 const diaryDate = ref(null), diaryDates = ref(new Set()), diaryListError = ref('')
 let diaryListSeq = 0
+// date -> { status: 'loading' | 'ready' | 'error', text, updatedAt }; filled lazily for the selected day only.
+const diaryExcerpts = ref(new Map())
+const selectedDiary = computed(() => diaryDates.value.has(selectedDate.value)
+  ? { exists: true, ...(diaryExcerpts.value.get(selectedDate.value) || { status: 'loading', text: '', updatedAt: null }) }
+  : { exists: false })
+function setExcerpt(date, entry) { diaryExcerpts.value = new Map(diaryExcerpts.value).set(date, entry) }
+async function loadSelectedDiaryExcerpt() {
+  const date = selectedDate.value
+  if (!diaryDates.value.has(date)) return
+  const cached = diaryExcerpts.value.get(date)
+  if (cached && cached.status !== 'error') return
+  const entry = { status: 'loading', text: '', updatedAt: null }
+  setExcerpt(date, entry)
+  try {
+    const result = await fetchCalendarDiary(date)
+    if (!result || result.date !== date || typeof result.text !== 'string' || !Array.isArray(result.links)) throw new Error('Invalid diary response')
+    if (toRaw(diaryExcerpts.value.get(date)) === entry) setExcerpt(date, { status: 'ready', text: result.text, updatedAt: result.updatedAt ?? null })
+  } catch { if (toRaw(diaryExcerpts.value.get(date)) === entry) setExcerpt(date, { status: 'error', text: '', updatedAt: null }) }
+}
+function onDiaryChanged(payload) {
+  if (!payload?.date) { loadDiaryDates(); return }
+  diaryListSeq++ // a list request started before this save must not undo it
+  const dates = new Set(diaryDates.value), cache = new Map(diaryExcerpts.value)
+  if (payload.deleted) { dates.delete(payload.date); cache.delete(payload.date) }
+  else { dates.add(payload.date); cache.set(payload.date, { status: 'ready', text: payload.text ?? '', updatedAt: payload.updatedAt ?? null }) }
+  diaryDates.value = dates; diaryExcerpts.value = cache
+}
 async function loadDiaryDates() {
   const seq = ++diaryListSeq
   try {
@@ -52,10 +79,12 @@ async function loadDiaryDates() {
     const items = Array.isArray(result) ? result : result?.items
     if (!Array.isArray(items)) throw new Error('Invalid diary list')
     diaryDates.value = new Set(items.map(item => typeof item === 'string' ? item : item.date).filter(Boolean))
+    if (diaryExcerpts.value.size) diaryExcerpts.value = new Map([...diaryExcerpts.value].filter(([date]) => diaryDates.value.has(date)))
     diaryListError.value = ''
   } catch { if (seq === diaryListSeq) diaryListError.value = '일기 작성 표시를 불러오지 못했습니다.' }
 }
 watch(() => [grid.value.visibleStart, grid.value.visibleEnd, props.userId], loadDiaryDates, { immediate: true })
+watch([selectedDate, diaryDates], loadSelectedDiaryExcerpt, { immediate: true })
 const includeShared = ref(true)
 const sharedSource = ref(null) // { kind: 'travel', share: { type, shareId }, detail }
 const mapSource = ref(null) // { kind: 'map', grantId, focus }
@@ -233,7 +262,14 @@ function refreshWhenVisible() {
   lastVisibilityRefresh = Date.now()
   const current = new Date()
   today.value = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`
+  refreshEverything()
+}
+// A refresh also re-reads diary markers and drops cached excerpts so other devices' edits show up.
+function refreshEverything() {
   refreshAll()
+  diaryExcerpts.value = new Map()
+  loadDiaryDates()
+  loadSelectedDiaryExcerpt()
 }
 onMounted(() => {
   window.addEventListener('focus', refreshWhenVisible)
@@ -252,12 +288,12 @@ onBeforeUnmount(() => {
   <section class="integrated-calendar" :data-day-depth="dayDepthEnabled" aria-label="통합 달력">
     <CalendarToolbar :year="year" :month="month" :today-iso="today" :revalidating="monthBusy || dayBusy" :active-filter-count="activeFilterCount" :layers="layers" :include-shared="includeShared"
       :day-depth-enabled="dayDepthEnabled" :depth-busy="depthBusy" @toggle-depth="toggleDayDepth" @toggle-layer="toggleLayer" @toggle-shared="includeShared = !includeShared"
-      @move="moveMonth" @pick-month="pickMonth" @today="goToday" @refresh="refreshAll" @open-settings="toggleSettings" />
+      @move="moveMonth" @pick-month="pickMonth" @today="goToday" @refresh="refreshEverything" @open-settings="toggleSettings" />
     <p v-if="depthError" class="integrated-calendar__view-error" role="status">{{ depthError }}</p>
     <BaseDialog v-if="compact && sheetOpen" variant="sheet" class="integrated-calendar__sheet" labelledby="integrated-calendar-day-title" @close="sheetOpen = false">
       <div class="integrated-calendar__sheet-body">
         <DayPanel mode="sheet" :date="selectedDate" :today-iso="today" :timeline="timeline" :day-totals="dayTotals" :initial-loading="dayInitialLoading" :revalidating="dayRevalidating" :pending-sources="pendingDaySources" :hide-amounts="hideAmounts"
-          :no-layers="noLayers" :shared-busy="sharedSourceBusy" :currency="currency" @open="handleOpen" @open-diary="diaryDate = selectedDate" @add-event="openEvent()" @prev-day="shiftDay(-1)" @next-day="shiftDay(1)" @close="sheetOpen = false" />
+          :no-layers="noLayers" :shared-busy="sharedSourceBusy" :diary="selectedDiary" :currency="currency" @open="handleOpen" @open-diary="diaryDate = selectedDate" @add-event="openEvent()" @prev-day="shiftDay(-1)" @next-day="shiftDay(1)" @close="sheetOpen = false" />
       </div>
     </BaseDialog>
     <CalendarSettingsDrawer v-if="settingsOpen" :filters="filters" :layers="layers" :categories="categories" :payment-methods="paymentMethods" :collections="collections" :plans="plans"
@@ -276,14 +312,14 @@ onBeforeUnmount(() => {
       <MonthGrid :weeks="weeks" :selected-date="selectedDate" :today-iso="today" :hide-amounts="hideAmounts" :initial-loading="monthInitialLoading" :revalidating="monthRevalidating" :mini="miniCells" @select="onSelectDate" />
       <aside v-if="!compact" class="integrated-calendar__details" :aria-busy="dayBusy">
         <DayPanel mode="panel" :date="selectedDate" :today-iso="today" :timeline="timeline" :day-totals="dayTotals" :initial-loading="dayInitialLoading" :revalidating="dayRevalidating" :pending-sources="pendingDaySources" :hide-amounts="hideAmounts"
-          :no-layers="noLayers" :shared-busy="sharedSourceBusy" :currency="currency" @open="handleOpen" @open-diary="diaryDate = selectedDate" @add-event="openEvent()" @prev-day="shiftDay(-1)" @next-day="shiftDay(1)" />
+          :no-layers="noLayers" :shared-busy="sharedSourceBusy" :diary="selectedDiary" :currency="currency" @open="handleOpen" @open-diary="diaryDate = selectedDate" @add-event="openEvent()" @prev-day="shiftDay(-1)" @next-day="shiftDay(1)" />
       </aside>
     </div>
     <button v-if="compact" type="button" class="integrated-calendar__peek" aria-haspopup="dialog" @click="sheetOpen = true"><span class="integrated-calendar__peek-lead">{{ peekText }}</span><span class="integrated-calendar__peek-tail"> · 상세 보기</span></button>
     <SharedSourceOverlay v-if="sharedSource" :source="sharedSource" @close="sharedSource = null" />
     <SharedSourceOverlay v-if="mapSource" :source="mapSource" @close="mapSource = null" />
     <EventDialog v-if="eventDialog" :initial="eventInitial" :busy="eventBusy" :error="eventError" @submit="submitEvent" @delete="confirmDelete = eventDialog.event" @close="eventDialog = null" />
-    <DiaryDialog v-if="diaryDate" :date="diaryDate" :user-id="props.userId" :day-sources="daySources" :hide-amounts="hideAmounts" @close="diaryDate = null" @changed="loadDiaryDates" />
+    <DiaryDialog v-if="diaryDate" :date="diaryDate" :today-iso="today" :user-id="props.userId" :day-sources="daySources" :hide-amounts="hideAmounts" @close="diaryDate = null" @changed="onDiaryChanged" />
     <ConfirmDialog v-if="confirmDelete" title="일정을 삭제할까요?" :message="`‘${confirmDelete.title}’ 일정을 삭제합니다. 다른 원본 기록은 삭제되지 않습니다.`" :busy="eventBusy" @confirm="removeEvent" @close="confirmDelete = null" />
   </section>
 </template>

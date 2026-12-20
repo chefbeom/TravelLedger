@@ -5,7 +5,7 @@ import { pushEscape } from '../../lib/integratedCalendarEscape.js'
 const props = defineProps({
   labelledby: { type: String, default: null },
   label: { type: String, default: null },
-  variant: { type: String, default: 'center' }, // center | drawer | sheet | fullscreen
+  variant: { type: String, default: 'center' }, // center | wide | drawer | sheet | fullscreen
   role: { type: String, default: 'dialog' }, // dialog | alertdialog
   busy: { type: Boolean, default: false },
   closeOnBackdrop: { type: Boolean, default: true },
@@ -60,11 +60,13 @@ function onClick(event) {
 .integrated-calendar__dialog--center { width: min(32rem, calc(100vw - 2rem)); max-height: min(90dvh, 48rem); }
 .integrated-calendar__dialog--drawer { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(26rem, 100vw); max-width: 100vw; border-width: 0 0 0 1px; }
 .integrated-calendar__dialog--sheet { margin: auto 0 0 0; width: 100vw; max-width: 100vw; max-height: 85dvh; border-width: 1px 0 0; }
+.integrated-calendar__dialog--wide { width: min(46rem, calc(100vw - 2rem)); height: min(88dvh, 52rem); max-height: 88dvh; overflow: hidden; }
 .integrated-calendar__dialog--fullscreen { margin: 0; width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-width: 0; overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .integrated-calendar__dialog--drawer[open] { animation: ic-slide-left .18s ease-out; }
   .integrated-calendar__dialog--sheet[open] { animation: ic-slide-up .18s ease-out; }
   .integrated-calendar__dialog--center[open] { animation: ic-fade .15s ease-out; }
+  .integrated-calendar__dialog--wide[open] { animation: ic-fade .15s ease-out; }
 }
 @keyframes ic-slide-left { from { transform: translateX(2rem); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes ic-slide-up { from { transform: translateY(2rem); opacity: 0; } to { transform: none; opacity: 1; } }

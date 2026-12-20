@@ -25,6 +25,9 @@ const SHAPES = {
   warning: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
 }
 const shape = computed(() => SHAPES[props.name] || '')
 </script>

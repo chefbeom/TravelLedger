@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { formatDayHeading } from '../../lib/integratedCalendarView.js'
+import { diaryExcerpt, formatDiarySavedAt } from '../../lib/calendarDiary.js'
 import CalendarIcon from './CalendarIcon.vue'
 import DayTimelineRow from './DayTimelineRow.vue'
 
@@ -17,6 +18,7 @@ const props = defineProps({
   noLayers: { type: Boolean, default: false },
   sharedBusy: { type: Boolean, default: false },
   currency: { type: Function, required: true },
+  diary: { type: Object, default: () => ({ exists: false }) }, // { exists, status, text, updatedAt }
 })
 const emit = defineEmits(['open', 'add-event', 'open-diary', 'prev-day', 'next-day', 'close'])
 const GROUPS = [['allday', '종일·기간'], ['timed', '시간순'], ['untimed', '시간 미지정']]
@@ -29,6 +31,12 @@ const totalsText = computed(() => {
 })
 const showSkeleton = computed(() => props.initialLoading && !props.timeline.length)
 const showEmpty = computed(() => !props.initialLoading && !props.pendingSources.length && !props.timeline.length)
+const excerpt = computed(() => props.diary.status === 'ready' ? diaryExcerpt(props.diary.text) : '')
+const showDiaryCard = computed(() => props.diary.exists && (props.diary.status !== 'ready' || Boolean(excerpt.value)))
+const diaryCaption = computed(() => {
+  const savedAt = formatDiarySavedAt(props.diary.updatedAt, props.todayIso)
+  return savedAt ? `일기 · 마지막 저장 ${savedAt}` : '일기'
+})
 const showDetailed = ref(false)
 const dense = computed(() => props.timeline.length >= 9)
 const tiles = computed(() => dense.value && !showDetailed.value)
@@ -55,9 +63,15 @@ function tileLabel(item) {
       <p v-if="totalsText" class="integrated-calendar__panel-totals">{{ totalsText }}</p>
       <div class="integrated-calendar__panel-actions">
         <button type="button" class="integrated-calendar__control integrated-calendar__add" @click="emit('add-event')"><CalendarIcon name="plus" :size="16" />일정 추가</button>
-        <button type="button" class="integrated-calendar__control" @click="emit('open-diary')">일기</button>
+        <button type="button" class="integrated-calendar__control" :aria-describedby="showDiaryCard && diary.status === 'ready' ? 'integrated-calendar-diary-excerpt' : undefined" @click="emit('open-diary')">{{ diary.exists ? '일기 보기' : '일기 쓰기' }}</button>
         <button v-if="dense" type="button" class="integrated-calendar__density" @click="showDetailed = !showDetailed">{{ tiles ? '상세 목록' : '요약 타일' }}</button>
         <button v-if="mode === 'sheet'" type="button" class="integrated-calendar__close" @click="emit('close')">닫기</button>
+      </div>
+      <div v-if="showDiaryCard" class="integrated-calendar__diary-card" @click="emit('open-diary')">
+        <div class="integrated-calendar__diary-caption">{{ diaryCaption }}</div>
+        <p v-if="diary.status === 'ready'" id="integrated-calendar-diary-excerpt" class="integrated-calendar__diary-excerpt">{{ excerpt }}</p>
+        <div v-else-if="diary.status === 'error'" class="integrated-calendar__diary-note">일기 미리보기를 불러오지 못했습니다.</div>
+        <div v-else class="integrated-calendar__diary-bars" aria-hidden="true"><div /><div /></div>
       </div>
     </header>
     <div ref="timelineArea" class="integrated-calendar__timeline-area">
@@ -125,6 +139,13 @@ html body .app-shell.app-shell .integrated-calendar .integrated-calendar__add {
 .integrated-calendar .integrated-calendar__tile-amount[data-tone='expense'] { color: var(--ic-expense) !important; -webkit-text-fill-color: var(--ic-expense) !important; }
 .integrated-calendar__tile-amount[data-struck='true'] { text-decoration: line-through; }
 .integrated-calendar .integrated-calendar__timeline-group { margin-top: .375rem; color: var(--ic-text-soft); font-size: .8125rem; font-weight: 700; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__diary-card { display: grid; gap: .25rem; padding: .5rem .75rem; border: 1px solid var(--ic-line); border-left: 3px solid var(--ic-accent); border-radius: .5rem !important; background: var(--ic-surface); cursor: pointer; }
+html body .app-shell.app-shell .integrated-calendar .integrated-calendar__diary-card:hover { border-color: var(--ic-accent); }
+.integrated-calendar .integrated-calendar__diary-caption, .integrated-calendar .integrated-calendar__diary-note { color: var(--ic-text-soft); font-size: .75rem; font-weight: 700; }
+.integrated-calendar .integrated-calendar__diary-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }
+.integrated-calendar__diary-bars { display: grid; gap: .375rem; }
+.integrated-calendar__diary-bars div { height: .75rem; background: var(--ic-surface-muted); }
+.integrated-calendar__diary-bars div:last-child { width: 60%; }
 .integrated-calendar__skeleton-row { height: 3.25rem; background: var(--ic-surface-muted); }
 .integrated-calendar .integrated-calendar__panel-note, .integrated-calendar .integrated-calendar__panel-empty { margin: 0; color: var(--ic-text-soft); }
 .integrated-calendar__panel-empty { display: grid; justify-items: center; gap: .5rem; padding: 1rem .375rem; border-radius: .625rem !important; background: var(--ic-surface-muted); text-align: center; font-size: .875rem; }

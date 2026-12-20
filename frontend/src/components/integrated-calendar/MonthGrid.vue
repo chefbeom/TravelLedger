@@ -18,7 +18,7 @@ const MAX_CHIPS = 3, MAX_DOTS = 4
 function ariaLabel(day) {
   const summary = day.summary
   const total = summary?.total || 0
-  return `${formatDayHeading(day.date, props.todayIso)}${day.date === props.todayIso ? ', 오늘' : ''}, ${total}개 항목${total ? `: ${summary.items.map(item => item.text).join(', ')}` : ''}`
+  return `${formatDayHeading(day.date, props.todayIso)}${day.date === props.todayIso ? ', 오늘' : ''}${day.hasDiary ? ', 일기 있음' : ''}, ${total}개 항목${total ? `: ${summary.items.map(item => item.text).join(', ')}` : ''}`
 }
 function moneyLines(day) {
   const ledger = day.summary?.ledger
@@ -66,6 +66,7 @@ function onClick(event, day) {
           :data-date="day.date" :data-weekday="day.weekday" :aria-pressed="day.date === selectedDate" :aria-current="day.date === todayIso ? 'date' : undefined" :aria-label="ariaLabel(day)" @click="onClick($event, day)">
           <span class="integrated-calendar__cell-date">
             <strong class="integrated-calendar__cell-number">{{ Number(day.date.slice(-2)) }}</strong>
+            <span v-if="day.hasDiary" class="integrated-calendar__diary-dot" aria-hidden="true" title="일기 있음">●</span>
             <span v-if="day.date.endsWith('-01')" class="integrated-calendar__month-label">{{ Number(day.date.slice(5, 7)) }}월</span>
             <span v-if="day.date === todayIso && !mini" class="integrated-calendar__today-badge">오늘</span>
           </span>
@@ -89,6 +90,7 @@ function onClick(event, day) {
 </template>
 
 <style scoped>
+.integrated-calendar__diary-dot { color: var(--ic-accent); font-size: .5rem; }
 .integrated-calendar__month {
   --ic-date-row-h: 1.875rem;
   --ic-bar-h: 1.5rem;

@@ -1402,7 +1402,7 @@ onBeforeUnmount(() => {
           />
         </div>
         <AdminWorkspace v-else-if="activeRoute === 'admin'" :current-user="currentUser" @exit-admin-access="navigate('launcher')" />
-        <IntegratedCalendarWorkspace v-else-if="activeRoute === 'integrated-calendar'" @navigate="navigate" @open-travel-source="navigateCalendarTravelSource" @open-place-source="navigateCalendarPlaceSource" @open-ledger-source="navigateCalendarLedgerSource" />
+        <IntegratedCalendarWorkspace v-else-if="activeRoute === 'integrated-calendar'" :key="currentUser.id" :user-id="currentUser.id" @navigate="navigate" @open-travel-source="navigateCalendarTravelSource" @open-place-source="navigateCalendarPlaceSource" @open-ledger-source="navigateCalendarLedgerSource" />
 
         <HouseholdWorkspace
           v-else-if="activeRoute === 'household'"

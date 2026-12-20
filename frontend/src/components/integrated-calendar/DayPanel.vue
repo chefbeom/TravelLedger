@@ -18,7 +18,7 @@ const props = defineProps({
   sharedBusy: { type: Boolean, default: false },
   currency: { type: Function, required: true },
 })
-const emit = defineEmits(['open', 'add-event', 'prev-day', 'next-day', 'close'])
+const emit = defineEmits(['open', 'add-event', 'open-diary', 'prev-day', 'next-day', 'close'])
 const GROUPS = [['allday', '종일·기간'], ['timed', '시간순'], ['untimed', '시간 미지정']]
 const heading = computed(() => formatDayHeading(props.date, props.todayIso))
 const groups = computed(() => GROUPS.map(([key, label]) => ({ key, label, items: props.timeline.filter(item => item.group === key) })).filter(group => group.items.length))
@@ -55,6 +55,7 @@ function tileLabel(item) {
       <p v-if="totalsText" class="integrated-calendar__panel-totals">{{ totalsText }}</p>
       <div class="integrated-calendar__panel-actions">
         <button type="button" class="integrated-calendar__control integrated-calendar__add" @click="emit('add-event')"><CalendarIcon name="plus" :size="16" />일정 추가</button>
+        <button type="button" class="integrated-calendar__control" @click="emit('open-diary')">일기</button>
         <button v-if="dense" type="button" class="integrated-calendar__density" @click="showDetailed = !showDetailed">{{ tiles ? '상세 목록' : '요약 타일' }}</button>
         <button v-if="mode === 'sheet'" type="button" class="integrated-calendar__close" @click="emit('close')">닫기</button>
       </div>

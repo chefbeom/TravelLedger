@@ -33,6 +33,8 @@ public class AccountPreferenceWithdrawalCleanup {
                 .setParameter("userId", userId).executeUpdate();
         entities.createQuery("delete from CalendarEvent event where event.owner.id = :userId")
                 .setParameter("userId", userId).executeUpdate();
+        entities.createQuery("delete from CalendarDiary diary where diary.owner.id = :userId")
+                .setParameter("userId", userId).executeUpdate();
         entities.createQuery("delete from CalendarMapGrant mapping where mapping.viewer.id = :userId or mapping.shareOwnerId = :userId")
                 .setParameter("userId", userId).executeUpdate();
         entities.createQuery("delete from HouseholdGoal goal where goal.owner.id = :userId")

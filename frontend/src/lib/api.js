@@ -641,6 +641,11 @@ export function fetchCalendarEvents(date) {
   return request(buildUrl('/integrated-calendar/events', { from: date, to: date }).replace(API_BASE, ''), { cache: 'no-store' })
 }
 
+export function fetchCalendarDiary(date) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}`, { cache: 'no-store' }) }
+export function fetchCalendarDiaryDates(from, to) { return request(buildUrl('/integrated-calendar/diary', { from, to }).replace(API_BASE, ''), { cache: 'no-store' }) }
+export function saveCalendarDiary(date, draft, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}`, { method: 'PUT', body: JSON.stringify(draft), ...options }) }
+export function deleteCalendarDiary(date, version) { return request(buildUrl(`/integrated-calendar/diary/${encodeURIComponent(date)}`, { version }).replace(API_BASE, ''), { method: 'DELETE' }) }
+
 export function fetchCalendarPlaceSource(placeId, visitId) {
   return request(buildUrl(`/integrated-calendar/day/place-source/${encodeURIComponent(placeId)}`, { visitId }).replace(API_BASE, ''), { cache: 'no-store' })
 }

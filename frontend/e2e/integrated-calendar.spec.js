@@ -41,6 +41,7 @@ test('mobile browser back closes native calendar settings before navigation', as
 
 async function mockCalendar(page, { theme = 'default', dense = false, accountView = { payload: null } } = {}) {
   const state = { requests: [], delayMs: 0, conflict: false, events: [], errors: [], writes: [], selected: false, sharedAvailable: true, failPlaces: false, failRecordOptions: false, failCategories: false, importedPlace: false, mapAdded: false, mapSelected: false, mapAvailable: true, routeMode: false, adjustments: false, depthWrites: [], failDepthSave: false }
+  state.diary = null; state.diaryWrites = []; state.diaryDelay = 0; state.diaryConflict = false; state.diaryReadFail = false
   await serveCalendarStaticBuild(page)
   page.on('pageerror', error => state.errors.push(error.message))
   if (theme === 'toss') await page.addInitScript(() => localStorage.setItem('calen-theme-mode', 'toss'))
@@ -77,6 +78,16 @@ async function mockCalendar(page, { theme = 'default', dense = false, accountVie
     else if (path === '/api/travel/portfolio' && state.routeMode) json = { plans: [{ id: 10, name: '여행' }], planCount: 1, memoryRecords: [], mediaItems: [], routeSegments: [] }
     else if (path === '/api/travel/plans' && state.routeMode) json = [{ id: 10, name: '여행', status: 'PLANNED', startDate: '2024-02-14', endDate: '2024-02-16' }]
     else if (path === '/api/travel/plans/10' && state.routeMode) json = { id: 10, name: '여행', status: 'PLANNED', startDate: '2024-02-14', endDate: '2024-02-16', records: [], memoryRecords: [{ id: 17, title: '여행 원본', memoryDate: '2024-02-15', category: '장소' }], mediaItems: [], budgetItems: [], routeSegments: [{ id: 33, title: '원본 산책 경로', routeDate: '2024-02-15', transportMode: 'WALK', points: [] }] }
+    else if (path === '/api/integrated-calendar/diary') json = state.diary ? [{ date: '2024-02-15' }] : []
+    else if (path === '/api/integrated-calendar/diary/2024-02-15') {
+      if (req.method() === 'GET') { if (state.diaryReadFail) return route.fulfill({ status: 503 }); json = state.diary || { date: '2024-02-15', version: null, text: '', links: [], previews: [], updatedAt: null } }
+      else if (req.method() === 'PUT') {
+        const body = req.postDataJSON(); state.diaryWrites.push(body)
+        if (state.diaryDelay) await new Promise(resolve => setTimeout(resolve, state.diaryDelay))
+        if (state.diaryConflict || body.version !== (state.diary?.version ?? null)) return route.fulfill({ status: 409, json: {} })
+        state.diary = { ...body, date: '2024-02-15', version: (state.diary?.version ?? -1) + 1, previews: body.links.map(link => ({ kind: link.kind, id: link.id, available: true, title: '기록 미리보기', amount: 12345, currency: 'KRW' })) }; json = state.diary
+      } else if (req.method() === 'DELETE') { state.diary = null; return route.fulfill({ status: 204 }) }
+    }
     else if (path === '/api/integrated-calendar/summary/ledger') json = [{ date: '2024-02-15', income: 0, expense: 50000, rowCount: 2, transactionCount: 1 }, { date: '2024-03-01', income: 0, expense: 100000, rowCount: 1, transactionCount: 1 }]
     else if (path === '/api/integrated-calendar/summary/places') {
       if (state.failPlaces) return route.fulfill({ status: 503, json: { message: '일시적인 오류' } })
@@ -141,6 +152,146 @@ async function mockCalendar(page, { theme = 'default', dense = false, accountVie
   await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /지출/)
   return state
 }
+
+test('diary auto-save detects 409 and retains the local edit', async ({ page }) => {
+  const state = await mockCalendar(page)
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '2024-02-15 일기' })
+  const editor = dialog.getByLabel('일기 내용')
+  await editor.fill('첫 일기')
+  await page.clock.fastForward(701)
+  await expect.poll(() => state.diary?.text).toBe('첫 일기')
+  state.diaryConflict = true
+  await editor.fill('충돌 중인 입력')
+  await page.clock.fastForward(701)
+  await expect(dialog.getByText(/다른 탭 또는 기기에서/)).toBeVisible()
+  await expect(editor).toHaveValue('충돌 중인 입력')
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('calen:diary-draft:2:2024-02-15:')).length)).toBeGreaterThan(0)
+  state.diaryConflict = false
+  await dialog.getByRole('button', { name: '내 내용으로 최신 버전에 저장' }).click()
+  await expect.poll(() => state.diary?.text).toBe('충돌 중인 입력')
+})
+
+test('diary saves during continuous editing by the five second deadline', async ({ page }) => {
+  const state = await mockCalendar(page)
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '2024-02-15 일기' }).getByLabel('일기 내용')
+  await editor.fill('0')
+  for (let i = 1; i <= 9; i++) { await page.clock.fastForward(500); await editor.fill(String(i)) }
+  expect(state.diaryWrites).toHaveLength(0)
+  await page.clock.fastForward(500)
+  await expect.poll(() => state.diaryWrites.length).toBe(1)
+  expect(state.diaryWrites[0].text).toBe('9')
+})
+
+test('diary offers local recovery when server read fails and warns on storage refusal', async ({ page }) => {
+  const state = await mockCalendar(page)
+  state.diaryReadFail = true
+  await page.evaluate(() => localStorage.setItem('calen:diary-draft:2:2024-02-15:offline', JSON.stringify({ text: '오프라인 초안', links: [], version: null, savedAt: 1 })))
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '2024-02-15 일기' })
+  await expect(dialog.getByText(/일기를 불러오지 못했습니다/)).toBeVisible()
+  await dialog.getByRole('button', { name: '복구' }).click()
+  await expect(dialog.getByLabel('일기 내용')).toHaveValue('오프라인 초안')
+  await page.evaluate(() => { const original = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key.startsWith('calen:diary-draft:')) throw new Error('quota'); return original.call(this, key, value) } })
+  await dialog.getByLabel('일기 내용').fill('추가 초안')
+  await expect(dialog.getByText(/브라우저가 로컬 초안 저장을 거부했습니다/)).toBeVisible()
+})
+
+test('diary recovery removes only an unchanged unlocked source draft', async ({ page }) => {
+  const state = await mockCalendar(page)
+  const key = 'calen:diary-draft:2:2024-02-15:old-tab'
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({ text: '복구 내용', links: [], version: null, savedAt: 1 })), key)
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '2024-02-15 일기' })
+  await dialog.getByRole('button', { name: '복구' }).click()
+  await dialog.getByRole('button', { name: '내 내용으로 최신 버전에 저장' }).click()
+  await expect.poll(() => state.diary?.text).toBe('복구 내용')
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), key)).toBeNull()
+})
+
+test('diary recovery keeps a source draft locked by another editor', async ({ page }) => {
+  const state = await mockCalendar(page)
+  const key = 'calen:diary-draft:2:2024-02-15:live-tab'
+  await page.evaluate(async key => {
+    localStorage.setItem(key, JSON.stringify({ text: '다른 탭 내용', links: [], version: null, savedAt: 1 }))
+    await new Promise(resolve => navigator.locks.request(key, () => { resolve(); return new Promise(release => { window.releaseDiaryTestLock = release }) }))
+  }, key)
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '2024-02-15 일기' })
+  await dialog.getByRole('button', { name: '복구' }).click()
+  await dialog.getByRole('button', { name: '내 내용으로 최신 버전에 저장' }).click()
+  await expect.poll(() => state.diary?.text).toBe('다른 탭 내용')
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).not.toBeNull()
+  await page.evaluate(() => window.releaseDiaryTestLock())
+})
+
+test('diary hides preview amounts and shows unavailable records without HTML rendering', async ({ page }) => {
+  const state = await mockCalendar(page)
+  state.diary = { date: '2024-02-15', version: 0, text: '<img> 거래 삭제', links: [{ start: 6, end: 8, kind: 'LEDGER_ENTRY', id: 1 }, { start: 9, end: 11, kind: 'PLACE_VISIT', id: 18 }], previews: [{ kind: 'LEDGER_ENTRY', id: 1, available: true, title: '가계 기록', amount: 12345, currency: 'KRW' }, { kind: 'PLACE_VISIT', id: 18, available: false }] }
+  await page.getByRole('button', { name: '금액 숨기기' }).click()
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '2024-02-15 일기' })
+  await dialog.getByRole('button', { name: '거래', exact: true }).click()
+  await expect(dialog.getByText('금액 숨김', { exact: true })).toBeVisible()
+  await expect(dialog.locator('.diary__preview')).not.toContainText('12,345')
+  await expect(dialog.locator('.diary__text img')).toHaveCount(0)
+  await dialog.getByRole('button', { name: '삭제', exact: true }).focus()
+  await expect(dialog.getByText('기록을 사용할 수 없습니다.')).toBeVisible()
+})
+
+test('diary links use backend enum and keep new input during delayed save', async ({ page }) => {
+  const state = await mockCalendar(page)
+  state.importedPlace = true
+  await reload(page)
+  await openDayPanel(page)
+  await page.getByRole('button', { name: '일기', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '2024-02-15 일기' })
+  const editor = dialog.getByLabel('일기 내용')
+  await editor.fill('가계 여행 위치')
+  for (const [start, end, value] of [[0, 2, 'LEDGER_ENTRY:1'], [3, 5, 'TRAVEL_RECORD:17'], [6, 8, 'PLACE_VISIT:18']]) {
+    await editor.evaluate((el, range) => { el.focus(); el.setSelectionRange(...range); el.dispatchEvent(new Event('select', { bubbles: true })) }, [start, end])
+    await dialog.getByLabel('연결할 기록').selectOption(value)
+    await dialog.getByRole('button', { name: '선택 텍스트 연결' }).click()
+  }
+  state.diaryDelay = 500
+  await dialog.getByRole('button', { name: '지금 저장' }).click()
+  await expect.poll(() => state.diaryWrites.length).toBe(1)
+  await editor.focus()
+  await editor.press('End')
+  await editor.pressSequentially(' 추가')
+  await expect.poll(() => state.diary?.text).toBe('가계 여행 위치')
+  await expect(editor).toHaveValue('가계 여행 위치 추가')
+  await dialog.getByRole('button', { name: '지금 저장' }).click()
+  await expect.poll(() => state.diary?.text).toBe('가계 여행 위치 추가')
+  expect(state.diaryWrites[0].version).toBeNull()
+  expect(state.diaryWrites[0].links.map(link => link.kind)).toEqual(['LEDGER_ENTRY', 'TRAVEL_RECORD', 'PLACE_VISIT'])
+  expect(state.diaryWrites[1].version).toBe(0)
+  await dialog.getByRole('button', { name: '가계', exact: true }).focus()
+  await expect(dialog.getByText('기록 미리보기', { exact: true })).toBeVisible()
+})
+
+test('calendar amount privacy persists and expires after the selected time', async ({ page }) => {
+  await mockCalendar(page)
+  const toggle = page.getByRole('button', { name: '금액 숨기기' })
+  await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /50,000/)
+  await page.getByLabel('금액 숨김 시간').fill('12')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(dayCell(page, '2024-02-15')).not.toHaveAttribute('aria-label', /50,000/)
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(dayCell(page, '2024-02-15')).not.toHaveAttribute('aria-label', /50,000/)
+  await page.clock.fastForward('12:00:00')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /50,000/)
+})
 
 test('day depth is a saved account view option and changes no cell geometry', async ({ page, browser, baseURL }, info) => {
   const accountView = { payload: null }

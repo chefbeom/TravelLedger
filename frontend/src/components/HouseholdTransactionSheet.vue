@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 import { ledgerEntryCapabilities, splitPartIntents } from '../lib/ledgerEntryCapabilities'
 import {
   adjustmentsForEntry, ledgerEntryStatusLabel, rowContainsEntryId,
@@ -50,6 +51,7 @@ const emit = defineEmits([
 ])
 
 const managedRow = ref(null)
+const { hidden } = useAmountPrivacy()
 const managedSplit = ref(null)
 const managedInitialStep = ref('menu')
 const sheetRoot = ref(null)
@@ -72,6 +74,7 @@ const activeSplit = computed(() => props.entries.find(row => row.key === activeS
 const splitParts = computed(() => [...(activeSplit.value?.parts || [])].sort((a, b) => (a.splitPaymentIndex || 0) - (b.splitPaymentIndex || 0)))
 
 watch(activeSplit, row => { if (!row) activeSplitKey.value = '' })
+watch(hidden, value => { if (value) { activeSplitKey.value = ''; managedRow.value = null; managedSplit.value = null } })
 
 async function openSplit(row, event, intent = 'view') {
   splitTrigger = event.currentTarget
@@ -100,6 +103,7 @@ function splitCount(row) {
   return expected > row.parts.length ? `${row.parts.length}/${expected}개 표시` : `${row.parts.length}개 수단`
 }
 function splitTitle(row) {
+  if (hidden.value) return '분할 거래'
   const titles = new Set(row.parts.map(entry => entry.title || '제목 없음'))
   return titles.size > 1 ? `${row.parts[0].title || '제목 없음'} 외` : (row.parts[0].title || '제목 없음')
 }
@@ -108,6 +112,7 @@ function splitCategory(row) {
   return labels.size === 1 ? [...labels][0] : '수단별로 다름'
 }
 function splitMemo(row) {
+  if (hidden.value) return '숨김'
   const values = new Set(row.parts.map(entry => entry.visibleMemo || ''))
   return values.size === 1 ? ([...values][0] || '-') : '수단별로 다름'
 }
@@ -199,6 +204,7 @@ function manageDelete(payload) {
 function shareSplitPart(entry) { closeSplit(false); emit('share-entry', entry) }
 
 function money(value) {
+  if (hidden.value) return '•••'
   return new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 2 }).format(Number(value || 0))
 }
 
@@ -261,6 +267,7 @@ function updatePage(offset) {
               <input
                 class="sheet-table__checkbox"
                 type="checkbox"
+                :disabled="hidden"
                 :checked="selection.allVisibleSelected"
                 :indeterminate.prop="selection.someVisibleSelected"
                 @change="selection.toggleAllVisible()"
@@ -280,7 +287,7 @@ function updatePage(offset) {
           <template v-for="{ row, summary, caps } in rowViews" :key="row.key">
           <tr v-if="row.isSplit" class="split-sheet-row" :data-calendar-focused-entry="rowContainsEntryId(row, focusEntryId)" tabindex="-1">
             <td class="sheet-table__select"><input class="sheet-table__checkbox" type="checkbox"
-              :aria-label="`${splitTitle(row)} 분할 거래 선택`" :disabled="!selectableParts(row).length"
+              :aria-label="`${splitTitle(row)} 분할 거래 선택`" :disabled="hidden || !selectableParts(row).length"
               :checked="selectableParts(row).length > 0 && selectedPartCount(row) === selectableParts(row).length"
               :indeterminate.prop="selectedPartCount(row) > 0 && selectedPartCount(row) < selectableParts(row).length"
               @change="toggleSplit(row)" /></td>
@@ -293,9 +300,9 @@ function updatePage(offset) {
             <td v-if="hasMemoColumn" class="sheet-table__memo split-sheet-row__memo"><span class="split-sheet-row__clip">{{ splitMemo(row) }}</span></td>
             <td class="sheet-table__actions">
               <div class="sheet-table__actions-inner split-sheet-actions">
-                <button type="button" class="button button--ghost" aria-haspopup="dialog" @click="openSplitManager(row, $event)">관리</button>
-                <button v-if="row.parts.some(part => !part.financiallyExcluded && !part.adjustmentType)" type="button" class="button button--ghost" @click="openSplit(row, $event, 'share')">공유</button>
-                <button type="button" class="button button--ghost split-sheet-actions__view" @click="openSplit(row, $event)"><span>분할 결제</span> <span>보기</span></button>
+                <button type="button" class="button button--ghost" aria-haspopup="dialog" :disabled="hidden" @click="openSplitManager(row, $event)">관리</button>
+                <button v-if="row.parts.some(part => !part.financiallyExcluded && !part.adjustmentType)" type="button" class="button button--ghost" :disabled="hidden" @click="openSplit(row, $event, 'share')">공유</button>
+                <button type="button" class="button button--ghost split-sheet-actions__view" :disabled="hidden" @click="openSplit(row, $event)"><span>분할 결제</span> <span>보기</span></button>
               </div>
             </td>
           </tr>
@@ -304,9 +311,9 @@ function updatePage(offset) {
               <input
                 class="sheet-table__checkbox"
                 type="checkbox"
-                :aria-label="`${entry.title || '제목 없음'} 선택`"
+                :aria-label="hidden ? '거래 선택' : `${entry.title || '제목 없음'} 선택`"
                 :title="caps && !caps.bulkSelectable || entry.adjustmentType ? '처리 이력이 있어 일괄 작업에서 제외됩니다' : null"
-                :disabled="!(caps?.bulkSelectable)"
+                :disabled="hidden || !(caps?.bulkSelectable)"
                 :checked="selection.isSelected(entry)"
                 @change="selection.toggleItem(entry)"
               />
@@ -319,7 +326,7 @@ function updatePage(offset) {
             </td>
             <td class="sheet-table__title">
               <div class="adjustment-title-content">
-                <div class="adjustment-title-line"><span class="sheet-table__title-text">{{ entry.title }}</span><span v-if="row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label" class="adjustment-status">{{ row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label }}</span><span v-if="entry.splitPaymentGroupId" class="adjustment-status">분할 {{ entry.splitPaymentIndex }}/{{ entry.splitPaymentCount }}</span><span v-if="entry.installmentMonths" class="adjustment-status">{{ entry.installmentMonths }}개월 {{ entry.installmentInterestType === 'FREE' ? '무이자 ' : entry.installmentInterestType === 'INTEREST' ? '유이자 ' : '' }}할부</span></div>
+                <div class="adjustment-title-line"><span class="sheet-table__title-text">{{ hidden ? '거래' : entry.title }}</span><span v-if="row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label" class="adjustment-status">{{ row.kind === 'adjustment' ? ledgerEntryStatusLabel(entry) : summary.label }}</span><span v-if="entry.splitPaymentGroupId" class="adjustment-status">분할 {{ entry.splitPaymentIndex }}/{{ entry.splitPaymentCount }}</span><span v-if="entry.installmentMonths" class="adjustment-status">{{ entry.installmentMonths }}개월 {{ entry.installmentInterestType === 'FREE' ? '무이자 ' : entry.installmentInterestType === 'INTEREST' ? '유이자 ' : '' }}할부</span></div>
                 <small v-if="entry.splitPaymentGroupId" class="adjustment-detail">묶음 {{ entry.splitPaymentGroupId.slice(0, 8) }} · 수단별 개별 거래</small>
                 <small v-if="row.kind === 'adjustment'" class="adjustment-detail">{{ adjustmentRowDetail(entry) }}</small>
                 <small v-else-if="historyLine(entry, summary.items)" class="adjustment-detail">{{ historyLine(entry, summary.items) }}</small>
@@ -332,8 +339,8 @@ function updatePage(offset) {
             <td>{{ formatPaymentMethod(entry) }}</td>
             <td :class="['sheet-table__amount', entry.entryType === 'INCOME' ? 'is-income' : 'is-expense']">
               <span class="sheet-table__amount-stack">
-                <span :class="['sheet-table__amount-main', { 'is-struck': entry.financiallyExcluded }]">{{ formatAmountMain(entry) }}</span>
-                <small v-if="formatAmountSub(entry)" :class="['sheet-table__amount-sub', { 'is-struck': entry.financiallyExcluded }]">{{ formatAmountSub(entry) }}</small>
+                <span :class="['sheet-table__amount-main', { 'is-struck': entry.financiallyExcluded }]">{{ hidden ? '•••' : formatAmountMain(entry) }}</span>
+                <small v-if="!hidden && formatAmountSub(entry)" :class="['sheet-table__amount-sub', { 'is-struck': entry.financiallyExcluded }]">{{ formatAmountSub(entry) }}</small>
                 <template v-if="row.kind === 'adjustment'">
                   <small v-if="adjustmentRowNote(entry)" class="sheet-table__amount-sub">{{ adjustmentRowNote(entry) }}</small>
                 </template>
@@ -345,7 +352,8 @@ function updatePage(offset) {
               </span>
             </td>
             <td v-if="hasMemoColumn" class="sheet-table__memo">
-              <details v-if="(entry.visibleMemo || '').length > 80" class="household-sheet-memo">
+              <span v-if="hidden">숨김</span>
+              <details v-else-if="(entry.visibleMemo || '').length > 80" class="household-sheet-memo">
                 <summary><span>{{ entry.visibleMemo }}</span><small>메모 펼치기 / 접기</small></summary>
                 <p>{{ entry.visibleMemo }}</p>
               </details>
@@ -353,8 +361,8 @@ function updatePage(offset) {
             </td>
             <td class="sheet-table__actions">
               <div class="sheet-table__actions-inner household-sheet-actions--adjustment">
-                <button type="button" class="button button--ghost" aria-haspopup="dialog" @click="openManager(row, $event)">관리</button>
-                <button v-if="caps ? caps.canShare : (!entry.financiallyExcluded && !entry.adjustmentType)" type="button" class="button button--ghost" @click="emit('share-entry', entry)">공유</button>
+                <button type="button" class="button button--ghost" aria-haspopup="dialog" :disabled="hidden" @click="openManager(row, $event)">관리</button>
+                <button v-if="caps ? caps.canShare : (!entry.financiallyExcluded && !entry.adjustmentType)" type="button" class="button button--ghost" :disabled="hidden" @click="emit('share-entry', entry)">공유</button>
               </div>
             </td>
           </tr>
@@ -373,7 +381,7 @@ function updatePage(offset) {
     </div>
 
     <Teleport to="body">
-      <div v-if="activeSplit" class="split-detail-overlay" role="dialog" aria-modal="true" aria-labelledby="split-detail-title" @click.self="closeSplit()" @keydown.esc.stop="closeSplit()">
+      <div v-if="activeSplit && !hidden" class="split-detail-overlay" role="dialog" aria-modal="true" aria-labelledby="split-detail-title" @click.self="closeSplit()" @keydown.esc.stop="closeSplit()">
         <section class="split-detail-dialog panel">
           <header class="split-detail-header">
             <div><h2 id="split-detail-title">분할 결제 상세</h2><p>{{ splitTitle(activeSplit) }} · {{ splitCount(activeSplit) }}</p></div>
@@ -418,7 +426,7 @@ function updatePage(offset) {
         </section>
       </div>
       <LedgerManageDialog
-        v-if="managedRow"
+        v-if="managedRow && !hidden"
         :key="managedRow.key"
         :row="managedRow"
         :split="Boolean(managedSplit)"

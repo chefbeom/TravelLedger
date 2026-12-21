@@ -26,23 +26,23 @@ const clock = value => value ? `${String(value).slice(0, 5)} · ` : ''
 <template>
   <li class="integrated-calendar__entry" :data-layer="item.layer" :data-shared="item.shared ? 'true' : 'false'" :data-key="item.key">
     <div class="integrated-calendar__entry-row">
-      <button type="button" class="integrated-calendar__control integrated-calendar__entry-main" :aria-label="`${item.primary.label}: ${item.title}`" :aria-busy="busy" :disabled="busy" @click="emit('open', item.primary.action)">
+      <button type="button" class="integrated-calendar__control integrated-calendar__entry-main" :aria-label="hideAmounts ? '숨겨진 기록' : `${item.primary.label}: ${item.title}`" :aria-busy="busy" :disabled="busy || hideAmounts" @click="emit('open', item.primary.action)">
         <span class="integrated-calendar__entry-time">{{ item.timeLabel }}</span>
         <span class="integrated-calendar__entry-stripe" aria-hidden="true"><CalendarIcon :name="item.shared ? 'shared' : ICON[item.layer]" :size="14" /></span>
         <span class="integrated-calendar__entry-body">
-          <span class="integrated-calendar__entry-title">{{ item.title }}</span>
-          <span v-if="item.subtitle" class="integrated-calendar__entry-sub">{{ item.subtitle }}</span>
-          <span v-if="item.memo" class="integrated-calendar__entry-memo">{{ item.memo }}</span>
-          <span v-if="item.badges.length" class="integrated-calendar__entry-badges"><span v-for="badge in item.badges" :key="badge" class="integrated-calendar__badge">{{ badge }}</span></span>
+          <span class="integrated-calendar__entry-title">{{ hideAmounts ? '숨겨진 기록' : item.title }}</span>
+          <span v-if="!hideAmounts && item.subtitle" class="integrated-calendar__entry-sub">{{ item.subtitle }}</span>
+          <span v-if="!hideAmounts && item.memo" class="integrated-calendar__entry-memo">{{ item.memo }}</span>
+          <span v-if="!hideAmounts && item.badges.length" class="integrated-calendar__entry-badges"><span v-for="badge in item.badges" :key="badge" class="integrated-calendar__badge">{{ badge }}</span></span>
         </span>
-        <span v-if="item.amount" class="integrated-calendar__entry-amount" :data-tone="item.amount.tone" :data-struck="item.amount.struck ? 'true' : null">{{ hideAmounts ? '금액 숨김' : item.amount.text }}</span>
+        <span v-if="item.amount" class="integrated-calendar__entry-amount" :data-tone="item.amount.tone" :data-struck="item.amount.struck ? 'true' : null">{{ hideAmounts ? '•••' : item.amount.text }}</span>
       </button>
-      <InfoTip v-if="item.timeNote" :text="item.timeNote" />
-      <RowMenu v-if="item.secondary.length" :label="item.title" :items="item.secondary" @select="emit('open', $event)" />
+      <InfoTip v-if="!hideAmounts && item.timeNote" :text="item.timeNote" />
+      <RowMenu v-if="!hideAmounts && item.secondary.length" :label="item.title" :items="item.secondary" @select="emit('open', $event)" />
     </div>
-    <a v-if="item.thumb?.href" class="integrated-calendar__entry-thumb" :href="item.thumb.href" target="_blank" rel="noopener noreferrer"><img :src="item.thumb.src" :alt="item.thumb.alt" width="40" height="40" loading="lazy"></a>
-    <img v-else-if="item.thumb" class="integrated-calendar__entry-thumb" :src="item.thumb.src" :alt="item.thumb.alt" width="40" height="40" loading="lazy">
-    <details v-if="item.kind === 'ledger'" class="integrated-calendar__entry-more">
+    <a v-if="!hideAmounts && item.thumb?.href" class="integrated-calendar__entry-thumb" :href="item.thumb.href" target="_blank" rel="noopener noreferrer"><img :src="item.thumb.src" :alt="item.thumb.alt" width="40" height="40" loading="lazy"></a>
+    <img v-else-if="!hideAmounts && item.thumb" class="integrated-calendar__entry-thumb" :src="item.thumb.src" :alt="item.thumb.alt" width="40" height="40" loading="lazy">
+    <details v-if="!hideAmounts && item.kind === 'ledger'" class="integrated-calendar__entry-more">
       <summary>{{ detailSummary() }}</summary>
       <div v-for="part in item.data.parts" :key="part.id" class="integrated-calendar__entry-part">{{ part.entryTime ? `${String(part.entryTime).slice(0, 5)} · ` : '' }}{{ part.paymentMethodName }} · {{ currency(part.amount) }} <span v-if="partStatus(part)">· {{ partStatus(part) }} </span><span v-if="part.installmentMonths">· {{ part.installmentMonths }}개월 {{ part.installmentInterestType === 'FREE' ? '무이자' : part.installmentInterestType === 'INTEREST' ? '유이자' : '' }} 할부</span><span v-if="part.adjustmentType === 'REFUND'"> · 기준 {{ currency(part.adjustmentPrincipal) }} · 차감 {{ currency(part.adjustmentDeduction) }} · 추가 {{ currency(part.adjustmentExtra) }}</span><span v-if="part.foreignCurrencyCode && part.foreignAmount != null && !hideAmounts"> · {{ part.foreignCurrencyCode }} {{ part.foreignAmount }}</span><span v-if="part.financiallyExcluded"> · 합계 제외</span></div>
       <div v-for="adjustment in item.data.adjustments || []" :key="`adjustment-${adjustment.id}`" class="integrated-calendar__entry-part" data-adjustment="true">{{ clock(adjustment.entryTime) }}{{ adjustmentItemLabel(adjustment) }} · {{ currency(adjustment.amount) }}<span v-if="adjustment.adjustmentType === 'REFUND'"> · 기준 {{ currency(adjustment.adjustmentPrincipal) }} · 차감 {{ currency(adjustment.adjustmentDeduction) }} · 추가 {{ currency(adjustment.adjustmentExtra) }}</span><span v-if="adjustment.financiallyExcluded"> · 합계 제외</span></div>

@@ -18,7 +18,7 @@ const MAX_CHIPS = 3, MAX_DOTS = 4
 function ariaLabel(day) {
   const summary = day.summary
   const total = summary?.total || 0
-  return `${formatDayHeading(day.date, props.todayIso)}${day.date === props.todayIso ? ', 오늘' : ''}${day.hasDiary ? ', 일기 있음' : ''}, ${total}개 항목${total ? `: ${summary.items.map(item => item.text).join(', ')}` : ''}`
+  return `${formatDayHeading(day.date, props.todayIso)}${day.date === props.todayIso ? ', 오늘' : ''}${day.hasDiary ? ', 일기 있음' : ''}, ${total}개 항목${total && !props.hideAmounts ? `: ${summary.items.map(item => item.text).join(', ')}` : ''}`
 }
 function moneyLines(day) {
   const ledger = day.summary?.ledger
@@ -56,7 +56,7 @@ function onClick(event, day) {
             :style="{ gridColumn: `${bar.startCol + 1} / span ${bar.span}`, gridRow: bar.lane + 1 }">
             <template v-if="!mini">
               <CalendarIcon v-if="bar.shared" name="shared" :size="12" />
-              <span class="integrated-calendar__bar-title">{{ bar.title }}</span>
+              <span class="integrated-calendar__bar-title">{{ hideAmounts ? '일정' : bar.title }}</span>
               <time v-if="bar.startTime" class="integrated-calendar__bar-time" :datetime="bar.startTime">{{ bar.startTime }}</time>
             </template>
           </span>

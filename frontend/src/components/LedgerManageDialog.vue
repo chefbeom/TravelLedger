@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { createLedgerAdjustment, fetchLedgerAdjustmentGroup, revertLedgerAdjustment, updateEntry } from '../lib/api'
 import {
   buildLimitedEditPayload, ledgerEntryCapabilities, splitRowCapabilities, validateLimitedEditDraft,
@@ -293,7 +295,7 @@ onBeforeUnmount(resetGroup)
 </script>
 
 <template>
-  <div class="ledger-manage-overlay" role="dialog" aria-modal="true" aria-labelledby="ledger-manage-title" @click.self="onOverlayClick" @keydown.esc.stop="onEscape">
+  <div v-if="!hidden" class="ledger-manage-overlay" role="dialog" aria-modal="true" aria-labelledby="ledger-manage-title" @click.self="onOverlayClick" @keydown.esc.stop="onEscape">
     <section ref="dialogEl" class="ledger-manage-dialog panel">
       <header class="ledger-manage-header">
         <div>

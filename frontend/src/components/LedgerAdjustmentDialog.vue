@@ -1,5 +1,7 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import LedgerAdjustmentForm from './LedgerAdjustmentForm.vue'
 
 const props = defineProps({
@@ -17,7 +19,7 @@ const formatMoney = value => new Intl.NumberFormat('ko-KR', { style: 'currency',
 
 <template>
   <Teleport to="body">
-    <div class="adjustment-overlay" @click.self="!busy && emit('close')" @keydown.esc.stop="!busy && emit('close')">
+    <div v-if="!hidden" class="adjustment-overlay" @click.self="!busy && emit('close')" @keydown.esc.stop="!busy && emit('close')">
       <section class="panel adjustment-dialog" role="dialog" aria-modal="true" aria-labelledby="adjustment-title">
         <div class="panel__header">
           <div><h2 id="adjustment-title">{{ isRefund ? '환불 기록' : '결제 취소 기록' }}</h2><p>{{ entry.title }} · {{ formatMoney(entry.amount) }}</p></div>

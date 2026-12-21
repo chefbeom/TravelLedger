@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -26,6 +29,8 @@ const chart = computed(() => {
 </script>
 
 <template>
+  <p v-if="hidden">금액 숨김 중에는 이 분석을 표시하지 않습니다.</p>
+  <template v-else>
   <figure class="report-bars" role="img" :aria-label="[label, ...rows.map(row => `${row.label} ${formatCurrency(row.amount)} ${row.meta || ''}`)].join(' · ')">
     <div v-for="(row, index) in chart.rows" :key="index" class="report-bar-row">
       <div class="report-bar-label">
@@ -38,6 +43,7 @@ const chart = computed(() => {
       </div>
     </div>
   </figure>
+  </template>
 </template>
 
 <style scoped>

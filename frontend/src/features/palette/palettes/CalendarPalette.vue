@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../../../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   config: {
@@ -30,6 +33,7 @@ const flatDays = computed(() => {
 })
 
 function dayTone(day) {
+  if (hidden.value) return 'empty'
   const income = Number(day?.summary?.income ?? 0)
   const expense = Number(day?.summary?.expense ?? 0)
   if (income > expense) return 'positive'
@@ -82,8 +86,8 @@ function expenseCompact(day) {
         ]"
       >
         <span class="calendar-palette__number">{{ day.dayNumber }}</span>
-        <span v-if="expenseCompact(day)" class="calendar-palette__expense">{{ expenseCompact(day) }}</span>
-        <span class="calendar-palette__marker"></span>
+        <span v-if="expenseCompact(day)" class="calendar-palette__expense">{{ hidden ? '•••' : expenseCompact(day) }}</span>
+        <span v-if="!hidden" class="calendar-palette__marker"></span>
       </div>
     </div>
   </div>

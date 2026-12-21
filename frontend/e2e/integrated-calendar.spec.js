@@ -264,21 +264,29 @@ test('diary recovery keeps a source draft locked by another editor', async ({ pa
   await page.evaluate(() => window.releaseDiaryTestLock())
 })
 
-test('diary hides preview amounts and shows unavailable records without HTML rendering', async ({ page }) => {
+test('diary hides saved content with global privacy and restores safe previews on reveal', async ({ page }) => {
   const state = await mockCalendar(page, { diary: { date: '2024-02-15', version: 0, text: '<img> 거래 삭제', updatedAt: '2024-02-15T12:04:05.123', links: [{ start: 6, end: 8, kind: 'LEDGER_ENTRY', id: 1 }, { start: 9, end: 11, kind: 'PLACE_VISIT', id: 18 }], previews: [{ kind: 'LEDGER_ENTRY', id: 1, available: true, title: '가계 기록', amount: 12345, currency: 'KRW' }, { kind: 'PLACE_VISIT', id: 18, available: false }] } })
-  await page.getByRole('button', { name: '금액 숨기기' }).click()
-  const dialog = await openDiary(page, '일기 보기')
+  await page.locator('.amount-privacy-control summary').click()
+  await page.getByRole('radio', { name: '무기한' }).check()
+  await page.getByRole('button', { name: '숨김 적용' }).click()
+  let dialog = await openDiary(page, '일기 보기')
+  await expect(dialog.getByRole('status').filter({ hasText: '저장된 일기와 초안' })).toBeVisible()
+  await expect(dialog).not.toContainText('12,345')
+  await expect(dialog).not.toContainText('<img>')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await closeOverlays(page)
+  await page.getByRole('button', { name: '수동 해제' }).click()
+  dialog = await openDiary(page, '일기 보기')
   await dialog.getByRole('button', { name: '거래', exact: true }).click()
-  await expect(dialog.getByText('금액 숨김', { exact: true })).toBeVisible()
-  await expect(dialog.locator('.diary__preview')).not.toContainText('12,345')
+  await expect(dialog.locator('.diary__preview')).toContainText('12,345')
   await expect(dialog.locator('.diary__text img')).toHaveCount(0)
   await dialog.getByRole('button', { name: '삭제', exact: true }).focus()
   await expect(dialog.getByText('기록을 사용할 수 없습니다.')).toBeVisible()
-  // The edit view shows the same links as chips, still without amounts or rendered HTML.
+  // Revealing restores the original links without interpreting the diary as HTML.
   await dialog.getByRole('button', { name: '수정' }).click()
   await expect(dialog.getByRole('button', { name: '‘거래’ → 가계 기록' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '‘삭제’ → 사용할 수 없는 기록' })).toBeVisible()
-  await expect(dialog).not.toContainText('12,345')
   await expect(dialog.locator('img')).toHaveCount(0)
   expect(state.errors).toEqual([])
 })
@@ -556,17 +564,18 @@ test('day panel shows the diary excerpt', async ({ page }) => {
 
 test('calendar amount privacy persists and expires after the selected time', async ({ page }) => {
   await mockCalendar(page)
-  const toggle = page.getByRole('button', { name: '금액 숨기기' })
+  const toggle = page.locator('.amount-privacy-control summary')
   await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /50,000/)
-  await page.getByLabel('금액 숨김 시간').fill('12')
   await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await page.getByLabel('시간', { exact: true }).fill('12')
+  await page.getByRole('button', { name: '숨김 적용' }).click()
+  await expect(toggle).toContainText('숨김 중')
   await expect(dayCell(page, '2024-02-15')).not.toHaveAttribute('aria-label', /50,000/)
   await page.reload()
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(toggle).toContainText('숨김 중')
   await expect(dayCell(page, '2024-02-15')).not.toHaveAttribute('aria-label', /50,000/)
   await page.clock.fastForward('12:00:00')
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(toggle).toContainText('표시 중')
   await expect(dayCell(page, '2024-02-15')).toHaveAttribute('aria-label', /50,000/)
 })
 
@@ -1124,7 +1133,9 @@ async function openAssist(dialog) {
   return panel
 }
 async function enableAmountPrivacy(page) {
-  await page.getByRole('button', { name: '금액 숨기기' }).click()
+  await page.locator('.amount-privacy-control summary').click()
+  await page.getByRole('radio', { name: '무기한' }).check()
+  await page.getByRole('button', { name: '숨김 적용' }).click()
 }
 const editorOf = dialog => dialog.locator('#diary-text')
 
@@ -1433,6 +1444,14 @@ test('diary assist under amount privacy hides items and replace-all', async ({ p
   await page.waitForTimeout(500)
   expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('calen:diary-assist:')))).toEqual([])
   expect(state.errors).toEqual([])
+})
+
+test('diary assist is unavailable for a saved diary while amounts are hidden', async ({ page }) => {
+  await mockCalendar(page, { diary: sampleDiary() })
+  await enableAmountPrivacy(page)
+  const dialog = await openDiary(page, '일기 보기')
+  await expect(dialog.getByRole('status').filter({ hasText: '저장된 일기와 초안' })).toBeVisible()
+  await expect(assistToggle(dialog)).toHaveCount(0)
 })
 
 test('diary assist keyboard flow', async ({ page }) => {

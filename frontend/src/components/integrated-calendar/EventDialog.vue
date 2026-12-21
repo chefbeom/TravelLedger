@@ -3,13 +3,14 @@ import { nextTick, reactive, ref } from 'vue'
 import { validCalendarDate } from '../../lib/integratedCalendarCore.js'
 import BaseDialog from './BaseDialog.vue'
 
-const props = defineProps({ initial: { type: Object, required: true }, busy: { type: Boolean, default: false }, error: { type: String, default: '' } })
+const props = defineProps({ initial: { type: Object, required: true }, busy: { type: Boolean, default: false }, error: { type: String, default: '' }, hideAmounts: Boolean })
 const emit = defineEmits(['submit', 'delete', 'close'])
 const draft = reactive({ ...props.initial })
 const localError = ref('')
 const form = ref(null)
 
 async function submit() {
+  if (props.hideAmounts && draft.id) return
   localError.value = ''
   const endDate = draft.endDate || draft.startDate
   const titleInvalid = !draft.title.trim()
@@ -28,7 +29,8 @@ async function submit() {
 
 <template>
   <BaseDialog variant="center" labelledby="integrated-calendar-event-title" :busy="busy" @close="emit('close')">
-    <form ref="form" class="integrated-calendar__form" novalidate @submit.prevent="submit">
+    <div v-if="hideAmounts && draft.id" class="integrated-calendar__form"><h2 id="integrated-calendar-event-title">일정 수정 숨김</h2><p>금액 숨김을 해제하면 작성 중인 내용을 다시 볼 수 있습니다.</p><button type="button" class="button button--ghost" @click="emit('close')">닫기</button></div>
+    <form v-else ref="form" class="integrated-calendar__form" novalidate @submit.prevent="submit">
       <h2 id="integrated-calendar-event-title">{{ draft.id ? '일정 수정' : '개인 일정 추가' }}</h2>
       <p v-if="localError || error" role="alert" class="integrated-calendar__form-error">{{ localError || error }}</p>
       <label>제목 <input v-model="draft.title" name="title" maxlength="160" autofocus></label>

@@ -1,10 +1,13 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useAmountPrivacy } from '../../../lib/amountPrivacy.js'
 import {
   fetchLatestWeeklySpendingDigest,
   fetchLedgerAiAnalysisHistory,
   requestWeeklySpendingDigest,
 } from '../../../lib/api'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -71,6 +74,7 @@ const buttonLabel = computed(() => {
 })
 
 function formatCurrency(value) {
+  if (hidden.value) return '•••'
   return new Intl.NumberFormat('ko-KR', {
     style: 'currency',
     currency: 'KRW',
@@ -152,21 +156,22 @@ onBeforeUnmount(clearPollTimer)
       </div>
       <div class="weekly-digest__metric">
         <span>전주 대비</span>
-        <strong :class="'is-' + comparisonTone">
-          {{ result ? comparisonText : '비교 대기' }}
+        <strong :class="'is-' + (hidden ? 'neutral' : comparisonTone)">
+          {{ hidden ? '•••' : (result ? comparisonText : '비교 대기') }}
         </strong>
         <small v-if="result">비교 지출 {{ formatCurrency(previousExpense) }}</small>
       </div>
     </div>
 
     <div class="weekly-digest__body">
-      <p v-if="summary" class="weekly-digest__summary">{{ summary }}</p>
-      <ul v-if="insights.length" class="weekly-digest__insights">
+      <p v-if="hidden && (summary || insights.length || history?.status === 'FAILED')" class="weekly-digest__empty">브리핑 내용 숨김</p>
+      <p v-else-if="!hidden && summary" class="weekly-digest__summary">{{ summary }}</p>
+      <ul v-if="!hidden && insights.length" class="weekly-digest__insights">
         <li v-for="(insight, index) in insights" :key="index + '-' + insight">{{ insight }}</li>
       </ul>
       <p v-else-if="loading" class="weekly-digest__empty">최근 브리핑을 확인하고 있습니다.</p>
       <p v-else-if="isProcessing" class="weekly-digest__empty">지난주 지출 내역을 정리하고 있습니다.</p>
-      <p v-else-if="history?.status === 'FAILED'" class="weekly-digest__empty">
+      <p v-else-if="!hidden && history?.status === 'FAILED'" class="weekly-digest__empty">
         {{ history.errorMessage || '요약 생성에 실패했습니다. 다시 요청해 주세요.' }}
       </p>
       <p v-else-if="!history" class="weekly-digest__empty">
@@ -182,7 +187,7 @@ onBeforeUnmount(clearPollTimer)
         {{ buttonLabel }}
       </button>
     </footer>
-    <p v-if="errorMessage" class="weekly-digest__error" role="alert">{{ errorMessage }}</p>
+    <p v-if="errorMessage" class="weekly-digest__error" role="alert">{{ hidden ? '브리핑을 불러오지 못했습니다.' : errorMessage }}</p>
   </section>
 </template>
 

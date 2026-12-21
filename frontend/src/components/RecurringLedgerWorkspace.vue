@@ -1,4 +1,6 @@
 <script setup>
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { formatLedgerAmount } from '../lib/format'
 import { sortRecurringRulesNearToday } from '../lib/recurringRuleOrder.js'
@@ -45,6 +47,7 @@ const action = ref('')
 const errorMessage = ref('')
 const feedback = ref('')
 const editingRuleId = ref(null)
+const existingDraft = ref(false)
 const RECURRING_RULES_PAGE_SIZE = 10
 const ruleFilter = ref('ALL')
 const ruleSort = ref('default')
@@ -138,6 +141,7 @@ watch(() => form.categoryGroupId, syncSelections)
 watch(() => [props.categoryGroups, props.paymentMethods], syncSelections, { deep: true })
 
 function resetForm() {
+  existingDraft.value = false
   Object.assign(form, {
     title: '',
     memo: '',
@@ -198,6 +202,8 @@ async function loadAll() {
 }
 
 function applyPrefill(prefill = {}) {
+  if (hidden.value) { emit('prefill-applied'); return }
+  existingDraft.value = true
   const startDate = String(prefill.entryDate || getToday()).slice(0, 10)
   const parsedDay = Number(startDate.slice(8, 10))
   const entryType = prefill.entryType === 'INCOME' ? 'INCOME' : 'EXPENSE'
@@ -291,6 +297,7 @@ function buildRulePayload(rule, active = rule.active) {
 }
 
 async function saveRule() {
+  if (hidden.value && (editingRuleId.value || existingDraft.value)) return
   setMessage()
   const title = String(form.title || '').trim()
   const amount = Number(form.amount)
@@ -359,6 +366,8 @@ async function saveRule() {
 }
 
 function editRule(rule) {
+  if (hidden.value) return
+  existingDraft.value = true
   Object.assign(form, {
     title: rule.title || '',
     memo: rule.memo || '',
@@ -381,6 +390,7 @@ function editRule(rule) {
 }
 
 function copyRule(rule) {
+  if (hidden.value) return
   editRule(rule)
   editingRuleId.value = null
   form.active = true
@@ -542,7 +552,7 @@ function formatRuleSchedule(rule) {
     <div v-if="errorMessage" class="feedback feedback--error">{{ errorMessage }}</div>
 
     <div class="recurring-ledger-layout">
-      <form class="panel panel--compact recurring-ledger-form" data-testid="recurring-ledger-form" @submit.prevent="saveRule">
+      <form v-if="!hidden || (!editingRuleId && !existingDraft)" class="panel panel--compact recurring-ledger-form" data-testid="recurring-ledger-form" @submit.prevent="saveRule">
         <div class="panel__header">
           <div>
             <h3>{{ editingRuleId ? '정기 입출금 수정' : '정기 입출금 등록' }}</h3>
@@ -672,14 +682,14 @@ function formatRuleSchedule(rule) {
             <article v-for="occurrence in pendingOccurrences" :key="occurrence.id" :class="['recurring-ledger-item', 'recurring-ledger-item--pending', entryTypeClass(occurrence.entryType)]">
               <div>
                 <div class="recurring-ledger-item__title">
-                  <strong>{{ occurrence.ruleTitle }}</strong>
+                  <strong>{{ hidden ? '정기 거래' : occurrence.ruleTitle }}</strong>
                   <span :class="['chip', occurrence.entryType === 'INCOME' ? 'chip--income' : 'chip--expense']">{{ entryTypeLabel(occurrence.entryType) }}</span>
                 </div>
-                <p>{{ formatDate(occurrence.scheduledDate) }} 예정 · {{ formatLedgerAmount(occurrence.amount) }}</p>
+                <p>{{ formatDate(occurrence.scheduledDate) }} 예정 · {{ hidden ? '•••' : formatLedgerAmount(occurrence.amount) }}</p>
               </div>
               <div class="recurring-ledger-item__actions">
-                <button class="button button--primary" type="button" :disabled="isSubmitting" @click="approveOccurrence(occurrence)">등록</button>
-                <button class="button button--secondary" type="button" :disabled="isSubmitting" @click="skipOccurrence(occurrence)">건너뛰기</button>
+                <button class="button button--primary" type="button" :disabled="isSubmitting || hidden" @click="approveOccurrence(occurrence)">등록</button>
+                <button class="button button--secondary" type="button" :disabled="isSubmitting || hidden" @click="skipOccurrence(occurrence)">건너뛰기</button>
               </div>
             </article>
           </div>
@@ -697,12 +707,12 @@ function formatRuleSchedule(rule) {
           <div class="recurring-ledger-totals" data-testid="recurring-rule-totals" aria-label="정기 입출금 등록 금액 합계">
             <article class="recurring-ledger-total-card recurring-ledger-total-card--income">
               <span>정기 입금 총액</span>
-              <strong>{{ formatLedgerAmount(recurringTotals.income) }}</strong>
+              <strong>{{ hidden ? '•••' : formatLedgerAmount(recurringTotals.income) }}</strong>
               <small>등록된 입금 규칙 금액 합계</small>
             </article>
             <article class="recurring-ledger-total-card recurring-ledger-total-card--expense">
               <span>정기 출금 총액</span>
-              <strong>{{ formatLedgerAmount(recurringTotals.expense) }}</strong>
+              <strong>{{ hidden ? '•••' : formatLedgerAmount(recurringTotals.expense) }}</strong>
               <small>등록된 출금 규칙 금액 합계</small>
             </article>
             <article class="recurring-ledger-total-card">
@@ -750,7 +760,7 @@ function formatRuleSchedule(rule) {
             >
               <div class="recurring-ledger-item__copy">
                 <div class="recurring-ledger-item__title">
-                  <strong :title="`${rule.title} · 시작 ${formatDate(rule.startDate)}${rule.endDate ? ` · 종료 ${formatDate(rule.endDate)}` : ''}`">{{ rule.title }}</strong>
+                  <strong :title="hidden ? null : `${rule.title} · 시작 ${formatDate(rule.startDate)}${rule.endDate ? ` · 종료 ${formatDate(rule.endDate)}` : ''}`">{{ hidden ? '정기 거래' : rule.title }}</strong>
                   <span :class="['chip', rule.entryType === 'INCOME' ? 'chip--income' : 'chip--expense']">{{ entryTypeLabel(rule.entryType) }}</span>
                   <span v-if="!rule.active" class="chip chip--neutral">일시정지</span>
                 </div>
@@ -759,9 +769,9 @@ function formatRuleSchedule(rule) {
               <div class="recurring-ledger-item__details">
                 <span class="recurring-ledger-item__due">{{ rule.active && rule.nextDueDate ? `다음 예정 ${formatDate(rule.nextDueDate)}` : '예정일 없음' }}</span>
                 <span class="recurring-ledger-item__mode">{{ modeLabel(rule.mode) }}</span>
-                <strong :class="rule.entryType === 'INCOME' ? 'recurring-ledger-amount--income' : 'recurring-ledger-amount--expense'">{{ formatLedgerAmount(rule.amount) }}</strong>
+                <strong :class="rule.entryType === 'INCOME' ? 'recurring-ledger-amount--income' : 'recurring-ledger-amount--expense'">{{ hidden ? '•••' : formatLedgerAmount(rule.amount) }}</strong>
               </div>
-              <div class="recurring-ledger-item__actions">
+              <div v-if="!hidden" class="recurring-ledger-item__actions">
                 <button class="button button--secondary" type="button" :disabled="isSubmitting" @click="editRule(rule)">수정</button>
                 <button class="button button--secondary" type="button" :disabled="isSubmitting" @click="copyRule(rule)">복사해서 새 등록</button>
                 <button class="button" type="button" :disabled="isSubmitting" @click="toggleRule(rule)">

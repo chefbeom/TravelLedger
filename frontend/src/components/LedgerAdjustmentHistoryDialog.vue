@@ -1,4 +1,6 @@
 <script setup>
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 defineProps({
   entry: { type: Object, required: true },
   items: { type: Array, default: () => [] },
@@ -13,7 +15,7 @@ const label = item => item.adjustmentType === 'REFUND' ? '환불' : '결제 취�
 
 <template>
   <Teleport to="body">
-    <div class="history-overlay" @click.self="!busy && emit('close')" @keydown.esc.stop="!busy && emit('close')">
+    <div v-if="!hidden" class="history-overlay" @click.self="!busy && emit('close')" @keydown.esc.stop="!busy && emit('close')">
       <section class="panel history-dialog" role="dialog" aria-modal="true" aria-labelledby="adjustment-history-title">
         <div class="panel__header history-header"><div><h2 id="adjustment-history-title">취소·환불 처리 내역</h2><p>{{ entry.title }} · 원거래 {{ money(entry.amount) }}</p></div><button class="button button--ghost" type="button" :disabled="busy" @click="emit('close')">닫기</button></div>
         <p>원거래와 처리 기록은 보존되어 일반 수정·삭제할 수 없습니다. 잘못 기록한 처리는 되돌릴 수 있으며, 되돌린 내역도 남습니다.</p>

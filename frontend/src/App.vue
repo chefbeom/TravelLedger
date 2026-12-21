@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isPreferenceNavigationAllowed } from './lib/calendarPersonalization'
 import PinPadInput from './components/PinPadInput.vue'
+import AmountPrivacyControl from './components/AmountPrivacyControl.vue'
 import { MOBILE_LAYOUT_QUERY, resolveLayoutMode } from './lib/responsiveLayout'
 import { createModalMutationFilter } from './lib/modalMutationFilter'
 import { createMobileModalHistory } from './lib/mobileModalHistory'
@@ -1043,6 +1044,15 @@ function handleGlobalModalEscape(event) {
     return
   }
 
+  const privacy = event.target.closest?.('.amount-privacy-control[open]')
+  if (privacy) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    privacy.open = false
+    privacy.querySelector('summary')?.focus()
+    return
+  }
+
   const modal = [...document.querySelectorAll(MODAL_ESCAPE_SELECTOR)]
     .filter(isVisibleModal)
     .sort((left, right) => modalStackOrder(left) - modalStackOrder(right))
@@ -1128,6 +1138,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell" :class="{ 'app-shell--login': isLoginScreen }" :data-layout-mode="layoutMode">
+    <AmountPrivacyControl />
     <div class="theme-switcher">
       <div class="theme-switcher__actions">
         <div class="layout-mode-toggle" role="group" aria-label="보기 환경 전환">

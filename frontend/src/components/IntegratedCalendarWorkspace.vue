@@ -31,17 +31,8 @@ const layers = reactive({ ledger: true, places: true, travel: true, routes: true
 const filters = reactive({ entryType: '', categoryId: '', paymentMethodId: '', collectionId: '', planId: '' })
 const settingsOpen = ref(false)
 const dayDepthEnabled = ref(true), depthBusy = ref(true), depthError = ref('')
-const amountPrivacy = useAmountPrivacy()
-const hideAmounts = amountPrivacy.hidden
-const amountHideHours = ref('12')
-const amountHideError = ref('')
+const { hidden: hideAmounts } = useAmountPrivacy()
 const eventBusy = ref(false), eventError = ref('')
-function toggleAmountPrivacy() {
-  amountHideError.value = ''
-  if (hideAmounts.value) { amountPrivacy.show(); return }
-  const hours = amountHideHours.value === '' ? null : Number(amountHideHours.value)
-  try { amountPrivacy.hide(hours) } catch { amountHideError.value = '시간은 0보다 크고 8760 이하여야 합니다.' }
-}
 const eventDialog = ref(null), confirmDelete = ref(null)
 const diaryDate = ref(null), diaryDates = ref(new Set()), diaryListError = ref('')
 let diaryListSeq = 0
@@ -119,7 +110,7 @@ async function toggleDayDepth() {
 }
 
 const visible = source => isLayerVisible(layers, source)
-const currency = value => hideAmounts.value ? '금액 숨김' : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 0 }).format(Number(value) || 0)
+const currency = value => hideAmounts.value ? '•••' : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 0 }).format(Number(value) || 0)
 
 const sources = useIntegratedCalendarSources({ grid, selectedDate, filters, includeShared, isVisible: visible })
 const {
@@ -205,6 +196,7 @@ const pendingDaySources = computed(() => Object.keys(daySources).filter(source =
 function shiftDay(step) { chooseDate(shiftCalendarDate(selectedDate.value, step)) }
 function handleOpen(action) {
   const { type, payload } = action
+  if (hideAmounts.value) return
   if (type === 'ledger') emit('open-ledger-source', payload)
   else if (type === 'place') emit('open-place-source', payload)
   else if (type === 'travel') emit('open-travel-source', payload)
@@ -230,6 +222,7 @@ function chooseDate(date) {
 function goToday() { const current = new Date(); year.value = current.getFullYear(); month.value = current.getMonth() + 1; today.value = `${year.value}-${String(month.value).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`; selectedDate.value = today.value }
 function toggleSettings() { settingsOpen.value = !settingsOpen.value }
 function openEvent(event = null) {
+  if (event && hideAmounts.value) return
   eventError.value = ''
   eventDialog.value = { mode: event ? 'edit' : 'create', event }
 }
@@ -239,6 +232,7 @@ const eventInitial = computed(() => {
     : { id: null, version: null, title: '', startDate: selectedDate.value, endDate: selectedDate.value, allDay: true, startTime: '', endTime: '', memo: '' }
 })
 async function submitEvent(draft) {
+  if (draft.id && hideAmounts.value) return
   eventError.value = ''
   const endDate = draft.endDate || draft.startDate
   eventBusy.value = true
@@ -303,18 +297,13 @@ onBeforeUnmount(() => {
           :no-layers="noLayers" :shared-busy="sharedSourceBusy" :diary="selectedDiary" :currency="currency" @open="handleOpen" @open-diary="diaryDate = selectedDate" @add-event="openEvent()" @prev-day="shiftDay(-1)" @next-day="shiftDay(1)" @close="sheetOpen = false" />
       </div>
     </BaseDialog>
-    <CalendarSettingsDrawer v-if="settingsOpen" :filters="filters" :layers="layers" :categories="categories" :payment-methods="paymentMethods" :collections="collections" :plans="plans"
+    <CalendarSettingsDrawer v-if="settingsOpen && !hideAmounts" :filters="filters" :layers="layers" :categories="categories" :payment-methods="paymentMethods" :collections="collections" :plans="plans"
       :shared-options="sharedOptions" :shared-loading="sharedLoading" :shared-busy="sharedBusy" :shared-action-error="sharedErrors.action" :map-options="mapOptions" :map-loading="mapLoading" :map-busy="mapBusy" :map-action-error="mapErrors.action"
       :undated="undated" :undated-error="undatedError" :undated-busy="undatedBusy" :toggle-shared="sources.toggleShared" :toggle-map="sources.toggleSharedMap" :add-map="sources.addSharedMap"
       @close="settingsOpen = false" @reset="resetFilters" @load-undated="loadUndated" @undated-page="changeUndatedPage" @open-place="openUndated('open-place-source', $event)" @open-travel="openUndated('open-travel-source', $event)" />
     <CalendarIssuesBanner :issues="issues" :retrying="retrying" @retry="retryFailed" />
     <p v-if="diaryListError" role="status">{{ diaryListError }} <button type="button" @click="loadDiaryDates">다시 시도</button></p>
-    <div class="integrated-calendar__privacy-options">
-      <label>금액 숨김 시간 <input v-model="amountHideHours" type="number" min="0.01" max="8760" step="any" style="width: 5rem" /> 시간</label>
-      <span>비워 두면 직접 해제할 때까지 유지 · 현재 통합 달력에만 적용</span>
-      <span v-if="amountHideError" role="alert">{{ amountHideError }}</span>
-    </div>
-    <MonthSummaryStrip :summary="monthSummary" :month-sources="monthSources" :month-errors="monthErrors" :layers="layerState" :include-shared="includeShared" :shared-loading="sharedLoading" :shared-failed="Boolean(sharedErrorText)" :hide-amounts="hideAmounts" :currency="currency" @toggle-hide="toggleAmountPrivacy" />
+    <MonthSummaryStrip :summary="monthSummary" :month-sources="monthSources" :month-errors="monthErrors" :layers="layerState" :include-shared="includeShared" :shared-loading="sharedLoading" :shared-failed="Boolean(sharedErrorText)" :hide-amounts="hideAmounts" :currency="currency" />
     <div class="integrated-calendar__layout">
       <MonthGrid :weeks="weeks" :selected-date="selectedDate" :today-iso="today" :hide-amounts="hideAmounts" :initial-loading="monthInitialLoading" :revalidating="monthRevalidating" :mini="miniCells" @select="onSelectDate" />
       <aside v-if="!compact" class="integrated-calendar__details" :aria-busy="dayBusy">
@@ -323,11 +312,11 @@ onBeforeUnmount(() => {
       </aside>
     </div>
     <button v-if="compact" type="button" class="integrated-calendar__peek" aria-haspopup="dialog" @click="sheetOpen = true"><span class="integrated-calendar__peek-lead">{{ peekText }}</span><span class="integrated-calendar__peek-tail"> · 상세 보기</span></button>
-    <SharedSourceOverlay v-if="sharedSource" :source="sharedSource" @close="sharedSource = null" />
-    <SharedSourceOverlay v-if="mapSource" :source="mapSource" @close="mapSource = null" />
-    <EventDialog v-if="eventDialog" :initial="eventInitial" :busy="eventBusy" :error="eventError" @submit="submitEvent" @delete="confirmDelete = eventDialog.event" @close="eventDialog = null" />
+    <SharedSourceOverlay v-if="sharedSource && !hideAmounts" :source="sharedSource" @close="sharedSource = null" />
+    <SharedSourceOverlay v-if="mapSource && !hideAmounts" :source="mapSource" @close="mapSource = null" />
+    <EventDialog v-if="eventDialog" :hide-amounts="hideAmounts" :initial="eventInitial" :busy="eventBusy" :error="eventError" @submit="submitEvent" @delete="confirmDelete = eventDialog.event" @close="eventDialog = null" />
     <DiaryDialog v-if="diaryDate" :date="diaryDate" :today-iso="today" :user-id="props.userId" :day-sources="daySources" :hide-amounts="hideAmounts" @close="diaryDate = null" @changed="onDiaryChanged" />
-    <ConfirmDialog v-if="confirmDelete" title="일정을 삭제할까요?" :message="`‘${confirmDelete.title}’ 일정을 삭제합니다. 다른 원본 기록은 삭제되지 않습니다.`" :busy="eventBusy" @confirm="removeEvent" @close="confirmDelete = null" />
+    <ConfirmDialog v-if="confirmDelete && !hideAmounts" title="일정을 삭제할까요?" :message="`‘${confirmDelete.title}’ 일정을 삭제합니다. 다른 원본 기록은 삭제되지 않습니다.`" :busy="eventBusy" @confirm="removeEvent" @close="confirmDelete = null" />
   </section>
 </template>
 

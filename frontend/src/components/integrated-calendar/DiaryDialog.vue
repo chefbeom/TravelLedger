@@ -17,13 +17,16 @@ import {
 } from '../../lib/calendarDiary.js'
 import { ASSIST_COPY, appendDiaryText } from '../../lib/diaryAssist.js'
 
-const NOTICE = '저장 전 초안은 이 브라우저에 암호화 없이 임시 보관되고, 서버에 저장되면 지워집니다. 같은 브라우저를 쓰는 사람이나 확장 프로그램이 읽을 수 있습니다. 금액 숨김은 연결 기록의 금액에만 적용되며 본문에 쓴 숫자는 가리지 않습니다.'
+const NOTICE = '저장 전 초안은 이 브라우저에 암호화 없이 임시 보관되고, 서버에 저장되면 지워집니다. 같은 브라우저를 쓰는 사람이나 확장 프로그램이 읽을 수 있습니다.'
 const props = defineProps({ date: { type: String, required: true }, todayIso: { type: String, required: true }, userId: { type: [String, Number], required: true }, daySources: { type: Object, required: true }, hideAmounts: Boolean })
 const emit = defineEmits(['close', 'changed'])
 const text = ref(''), links = ref([]), previews = ref([]), version = ref(null)
 const loading = ref(true), loaded = ref(false), busy = ref(false), error = ref(''), conflict = ref(false), storageError = ref(false)
 const saveState = ref('loading'), savedClock = ref(''), mode = ref('edit'), onlineNow = ref(typeof navigator === 'undefined' ? true : navigator.onLine !== false)
 const drafts = ref([]), editor = ref(null), selection = ref(null), rootEl = ref(null), editButton = ref(null)
+// This exception belongs only to this open dialog, never to a saved diary or recovered draft.
+const privateNewSession = ref(false)
+const privacyBlocked = computed(() => props.hideAmounts && !privateNewSession.value)
 const closing = ref(false), confirmDelete = ref(false), confirmState = ref(null), linkError = ref(''), menuOpen = ref(false), activeKey = ref(null)
 let timer = null, maxTimer = null, dirty = false, revision = 0, composing = false, stopped = false, inFlight = null
 let pendingEdit = null
@@ -114,6 +117,15 @@ function schedule() {
   clearTimeout(timer); timer = setTimeout(flush, 700)
   if (!maxTimer) maxTimer = setTimeout(flush, 5000)
 }
+watch(() => props.hideAmounts, hidden => {
+  if (hidden) {
+    privateNewSession.value = loaded.value && !loading.value && version.value == null && !text.value && !links.value.length && !drafts.value.length && !storageError.value && !dirty
+    if (!privateNewSession.value) clearTimers()
+  } else {
+    privateNewSession.value = false
+    if (dirty) schedule()
+  }
+})
 function changed() { revision++; dirty = true; persist(); saveState.value = 'pending'; schedule() }
 function onInput(event) {
   const next = event.target.value
@@ -155,6 +167,7 @@ async function onChipRemove(link) {
 }
 function onChipSelect(link) { focusEditor(link.start, link.end) }
 async function flush(keepalive = false) {
+  if (privacyBlocked.value) return
   clearTimers()
   if (!dirty || composing || conflict.value || loading.value || stopped) return inFlight
   if (inFlight) return inFlight
@@ -175,7 +188,7 @@ async function flush(keepalive = false) {
       emit('changed', { date: props.date, deleted: false, version: result.version, text: typeof result.text === 'string' ? result.text : payload.text, updatedAt: result.updatedAt })
     } catch (e) {
       persist()
-      if (e.status === 409) { conflict.value = true; saveState.value = 'conflict'; error.value = '다른 탭 또는 기기에서 일기가 변경되었습니다. 서버 내용을 확인한 후 선택해 주세요.' }
+      if (e.status === 409) { privateNewSession.value = false; conflict.value = true; saveState.value = 'conflict'; error.value = '다른 탭 또는 기기에서 일기가 변경되었습니다. 서버 내용을 확인한 후 선택해 주세요.' }
       else { saveState.value = 'failed'; error.value = '서버에 저장하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.' }
     } finally { busy.value = false; inFlight = null }
     if (dirty && !conflict.value && revision !== sentRevision && !stopped) schedule()
@@ -183,6 +196,7 @@ async function flush(keepalive = false) {
   return inFlight
 }
 async function load() {
+  privateNewSession.value = false
   loading.value = true; error.value = ''; saveState.value = 'loading'
   try {
     const result = await fetchCalendarDiary(props.date)
@@ -193,10 +207,12 @@ async function load() {
     saveState.value = 'idle'; savedClock.value = version.value != null ? formatDiarySavedAt(result.updatedAt, props.todayIso) : ''
     mode.value = diaryInitialMode({ loaded: true, version: version.value, text: text.value, restored: false })
     loaded.value = true; scanDrafts()
+    privateNewSession.value = props.hideAmounts && version.value == null && !text.value && !links.value.length && !drafts.value.length && !storageError.value
   } catch { error.value = '일기를 불러오지 못했습니다. 다시 시도해 주세요.'; saveState.value = 'idle'; mode.value = 'edit' }
   finally { loading.value = false }
 }
 function restoreDraft(draft) {
+  privateNewSession.value = false
   recoveredDraft = { key: draft.key, raw: draft.raw }
   text.value = draft.text; links.value = draft.links; version.value = draft.version ?? null
   dirty = true; revision++; persist(); conflict.value = true
@@ -256,7 +272,7 @@ const setOnline = () => { onlineNow.value = navigator.onLine !== false }
 // ---- AI helper: drafts enter the editor only through changed(), exactly like typing ----
 function assistRefusal() {
   if (composing) return ASSIST_COPY.applyComposing
-  if (stopped || loading.value || !showBody.value) return ASSIST_COPY.applyUnavailable
+  if (stopped || privacyBlocked.value || loading.value || !showBody.value) return ASSIST_COPY.applyUnavailable
   if (conflict.value || saveState.value === 'recovered') return ASSIST_COPY.blockedByConflict
   return ''
 }
@@ -313,6 +329,7 @@ watch(text, value => {
   if (assistUndo.value && value !== assistUndo.value.applied) assistUndo.value = null
   if (assistNote.value && value !== assistNoteFor) assistNote.value = ''
 })
+watch(privacyBlocked, blocked => { if (blocked) assistOpen.value = false })
 
 // ---- focus helpers (presentation only) ----
 async function startEditing() {
@@ -350,14 +367,14 @@ onBeforeUnmount(() => {
         <div class="diary__head-row">
           <h2 id="diary-title">{{ title }}</h2>
           <InfoTip :text="NOTICE" />
-          <button v-if="showBody" ref="assistToggle" type="button" class="diary__btn diary__btn--small diary__assist-toggle" :aria-expanded="assistOpen ? 'true' : 'false'" aria-controls="diary-assist" :aria-label="compactDiary ? ASSIST_COPY.toggle : undefined" @click="toggleAssist"><CalendarIcon name="sparkle" :size="16" /><span v-if="!compactDiary">{{ ASSIST_COPY.toggle }}</span></button>
+          <button v-if="showBody && !privacyBlocked" ref="assistToggle" type="button" class="diary__btn diary__btn--small diary__assist-toggle" :aria-expanded="assistOpen ? 'true' : 'false'" aria-controls="diary-assist" :aria-label="compactDiary ? ASSIST_COPY.toggle : undefined" @click="toggleAssist"><CalendarIcon name="sparkle" :size="16" /><span v-if="!compactDiary">{{ ASSIST_COPY.toggle }}</span></button>
           <button type="button" class="diary__close diary__icon-btn" aria-label="닫기" data-modal-close @click="close"><CalendarIcon name="close" :size="18" /></button>
         </div>
         <div class="diary-status" :data-tone="statusTone" aria-hidden="true">{{ statusLabel }}</div>
         <p class="sr-only diary-status-live" role="status" aria-live="polite" aria-atomic="true">{{ announced }}</p>
       </header>
 
-      <div class="diary__banners">
+      <div v-if="!hideAmounts" class="diary__banners">
         <div v-if="storageError" class="diary-banner" role="alert">브라우저가 로컬 초안 저장을 거부했습니다. 창을 닫거나 새로고침하면 미저장 내용이 사라질 수 있습니다.</div>
         <div v-if="error" class="diary-banner" role="alert">
           <div class="diary-banner__msg">{{ error }}</div>
@@ -378,7 +395,8 @@ onBeforeUnmount(() => {
 
       <div class="diary__workspace" :data-layout="assistOpen ? assistLayout : 'none'">
       <div v-show="showEditorArea" class="diary__body">
-        <div v-if="loading" class="diary__skeleton" aria-hidden="true"><div /><div /><div /></div>
+        <p v-if="privacyBlocked" role="status">금액 숨김 중에는 저장된 일기와 초안을 볼 수 없습니다.</p>
+        <div v-else-if="loading" class="diary__skeleton" aria-hidden="true"><div /><div /><div /></div>
         <template v-else-if="showBody">
           <DiaryReadView v-if="mode === 'read'" :text="text" :links="links" :previews="previews" :hide-amounts="hideAmounts" />
           <template v-else>
@@ -389,9 +407,9 @@ onBeforeUnmount(() => {
                 @beforeinput="pendingEdit = { start: $event.target.selectionStart, end: $event.target.selectionEnd, type: $event.inputType }" @input="onInput" @select="syncSelection" @keyup="syncSelection" @mouseup="syncSelection" @touchend="syncSelection"
                 @compositionstart="composing = true" @compositionend="composing = false; schedule()" />
             </div>
-            <DiaryLinkPicker :options="options" :sources-ready="optionData.sourcesReady" :selection-text="selectionText" :linked-keys="linkedKeys" :full="links.length >= DIARY_MAX_LINKS" :date-label="dateLabel" @pick="addLink" @open-change="menuOpen = $event" />
+            <DiaryLinkPicker v-if="!hideAmounts" :options="options" :sources-ready="optionData.sourcesReady" :selection-text="selectionText" :linked-keys="linkedKeys" :full="links.length >= DIARY_MAX_LINKS" :date-label="dateLabel" @pick="addLink" @open-change="menuOpen = $event" />
             <div v-if="linkError" class="diary-banner" role="alert">{{ linkError }}</div>
-            <DiaryLinkChips :links="links" :text="text" :titles="chipTitles" :scroll="compactDiary" @focus-link="activeKey = $event" @select-link="onChipSelect" @remove="onChipRemove" />
+            <DiaryLinkChips v-if="!hideAmounts" :links="links" :text="text" :titles="chipTitles" :scroll="compactDiary" @focus-link="activeKey = $event" @select-link="onChipSelect" @remove="onChipRemove" />
           </template>
         </template>
         <div v-if="assistUndo || assistNote" class="diary-assist-applied" role="status" tabindex="-1">
@@ -400,12 +418,12 @@ onBeforeUnmount(() => {
           <button type="button" class="diary__icon-btn diary-assist-applied__close" :aria-label="ASSIST_COPY.dismiss" @click="dismissAssistNote"><CalendarIcon name="close" :size="16" /></button>
         </div>
       </div>
-      <DiaryAssistPanel v-if="assistMounted" v-show="assistOpen" ref="assistPanel" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts"
+      <DiaryAssistPanel v-if="assistMounted && !privacyBlocked" v-show="assistOpen" ref="assistPanel" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts"
         :editor-text="text" :link-count="links.length" :layout="assistLayout" :blocked="conflict || saveState === 'recovered'" :apply="applyAssist" @close="closeAssist" />
       </div>
 
-      <footer class="diary__foot">
-        <div class="diary__foot-start"><button v-if="version != null && showBody" type="button" class="diary__btn diary__btn--danger" aria-label="일기 삭제" :disabled="busy" @click="confirmDelete = true"><CalendarIcon name="trash" :size="16" /><span class="diary__btn-label">일기 삭제</span></button></div>
+      <footer v-if="!privacyBlocked" class="diary__foot">
+        <div class="diary__foot-start"><button v-if="!hideAmounts && version != null && showBody" type="button" class="diary__btn diary__btn--danger" aria-label="일기 삭제" :disabled="busy" @click="confirmDelete = true"><CalendarIcon name="trash" :size="16" /><span class="diary__btn-label">일기 삭제</span></button></div>
         <div class="diary__foot-mid"><div v-if="showBody && mode === 'edit'" id="diary-count" class="diary-count" :data-near-limit="text.length >= 15000 ? 'true' : undefined">{{ countText }}</div></div>
         <div class="diary__foot-end">
           <template v-if="!showBody"><button type="button" class="diary__btn" :disabled="closing" @click="close">닫기</button></template>
@@ -418,8 +436,8 @@ onBeforeUnmount(() => {
       </footer>
     </div>
   </BaseDialog>
-  <ConfirmDialog v-if="confirmState" :title="confirmState.title" :message="confirmState.message" :confirm-label="confirmState.confirmLabel" @confirm="settleConfirm(true)" @close="settleConfirm(false)" />
-  <ConfirmDialog v-if="confirmDelete" title="일기를 삭제할까요?" message="이 날짜의 일기 본문과 연결이 삭제되며 되돌릴 수 없습니다. 연결된 원본 기록은 삭제되지 않습니다." confirm-label="삭제" :busy="busy" @confirm="removeDiary" @close="confirmDelete = false" />
+  <ConfirmDialog v-if="confirmState && !hideAmounts" :title="confirmState.title" :message="confirmState.message" :confirm-label="confirmState.confirmLabel" @confirm="settleConfirm(true)" @close="settleConfirm(false)" />
+  <ConfirmDialog v-if="confirmDelete && !hideAmounts" title="일기를 삭제할까요?" message="이 날짜의 일기 본문과 연결이 삭제되며 되돌릴 수 없습니다. 연결된 원본 기록은 삭제되지 않습니다." confirm-label="삭제" :busy="busy" @confirm="removeDiary" @close="confirmDelete = false" />
 </template>
 
 <style scoped>

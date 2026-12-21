@@ -37,7 +37,7 @@ function calendarDayAmount(kind, value) {
   }
 }
 
-export function buildLedgerCalendarView(weeks, mode, monthOnly) {
+export function buildLedgerCalendarView(weeks, mode, monthOnly, hideAmounts = false) {
   const totals = { income: 0, expense: 0, balance: 0, count: 0 }
   const byDate = new Map()
   const displayWeeks = weeks.map(week => week.map((day, weekday) => {
@@ -52,8 +52,8 @@ export function buildLedgerCalendarView(weeks, mode, monthOnly) {
     if (expense !== 0 && mode !== 'income') amounts.push(calendarDayAmount('expense', -expense))
     if (income !== 0 && mode !== 'expense') amounts.push(calendarDayAmount('income', income))
     const details = [describeCalendarDate(day.date, 'full'), count ? `거래 ${count}건` : '거래 없음']
-    if (expense !== 0) details.push(`지출 ${calendarMoney(expense)}원`)
-    if (income !== 0) details.push(`수입 ${calendarMoney(income)}원`)
+    if (!hideAmounts && expense !== 0) details.push(`지출 ${calendarMoney(expense)}원`)
+    if (!hideAmounts && income !== 0) details.push(`수입 ${calendarMoney(income)}원`)
     const cell = { ...day, weekday, income, expense, balance, count, amounts, description: details.join(', ') }
     byDate.set(cell.date, cell)
     return cell

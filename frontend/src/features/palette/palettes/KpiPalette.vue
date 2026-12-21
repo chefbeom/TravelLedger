@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../../../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   config: {
@@ -25,22 +28,22 @@ const canShowBars = computed(() => ['3x2', '3x3'].includes(props.config.size))
       <strong v-if="!data.hideTitle">{{ data.title || '가계부' }}</strong>
     </div>
 
-    <div class="kpi-palette__metric" :class="`kpi-palette__metric--${data.tone || 'neutral'}`">
-      <strong>{{ data.value || '0' }}</strong>
-      <small>{{ data.meta || '-' }}</small>
+    <div class="kpi-palette__metric" :class="`kpi-palette__metric--${hidden ? 'neutral' : (data.tone || 'neutral')}`">
+      <strong>{{ hidden ? '•••' : (data.value || '0') }}</strong>
+      <small>{{ hidden && data.sensitiveText ? '거래 정보 숨김' : (data.meta || '-') }}</small>
     </div>
 
     <div v-if="!isCompact && rows.length" class="kpi-palette__rows">
       <div v-for="row in rows" :key="row.id ?? `${row.label}-${row.value}`" class="kpi-palette__row">
         <div class="kpi-palette__row-copy">
-          <span :title="row.label">{{ row.label }}</span>
-          <small v-if="row.meta" :title="row.meta">{{ row.meta }}</small>
+          <span :title="hidden && data.sensitiveText ? null : row.label">{{ hidden && data.sensitiveText ? '거래' : row.label }}</span>
+          <small v-if="row.meta && !(hidden && data.sensitiveText)" :title="row.meta">{{ row.meta }}</small>
         </div>
-        <strong :class="`is-${row.tone || 'neutral'}`">{{ row.value }}</strong>
+        <strong :class="`is-${hidden ? 'neutral' : (row.tone || 'neutral')}`">{{ hidden ? '•••' : row.value }}</strong>
       </div>
     </div>
 
-    <div v-if="canShowBars && bars.length" class="kpi-palette__bars">
+    <div v-if="!hidden && canShowBars && bars.length" class="kpi-palette__bars">
       <div v-for="bar in bars" :key="bar.label" class="kpi-palette__bar">
         <div class="kpi-palette__bar-label">
           <span>{{ bar.label }}</span>

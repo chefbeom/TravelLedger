@@ -4,10 +4,12 @@ import { fetchRecordShares, fetchRecordShareGroups, respondToRecordShare, fetchR
   fetchCategories, fetchPaymentMethods, searchTravelShareRecipients, saveTravelShareGroup, deleteTravelShareGroup } from '../lib/api'
 import { buildSharedLedgerDraft, buildSharedLedgerPayload } from '../lib/recordSharing'
 import { formatCurrency, formatDateTime } from '../lib/uiFormat'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 
 const TravelSharedExhibitWorkspace = defineAsyncComponent(() => import('./TravelSharedExhibitWorkspace.vue'))
 const props = defineProps({ kind: { type: String, default: 'LEDGER' }, initialShareId: [String, Number] })
 const emit = defineEmits(['imported', 'initial-share-consumed'])
+const { hidden } = useAmountPrivacy()
 const sent = ref(false)
 const status = ref(props.kind === 'LEDGER' ? 'PENDING' : '')
 const page = ref(0)
@@ -72,10 +74,12 @@ async function act(item, action, payload) {
   finally { busy.value = false }
 }
 async function openLedger(item) {
+  if (hidden.value) return
   busy.value = true
   error.value = ''
   try {
     const [groupList, paymentList] = await Promise.all([fetchCategories(), fetchPaymentMethods()])
+    if (hidden.value) return
     categories.value = groupList
     payments.value = paymentList.filter((payment) => payment.active !== false)
     Object.assign(draft, buildSharedLedgerDraft(item.ledger, categories.value, payments.value))
@@ -89,6 +93,7 @@ async function openTravel(item) {
   catch (ex) { error.value = ex.message }
 }
 async function submitLedger() {
+  if (hidden.value || !selected.value || busy.value) return
   if (!draft.categoryGroupId || draft.entryType === 'EXPENSE' && !draft.paymentMethodId) {
     error.value = '본인 가계부의 분류와 결제수단을 선택해 주세요.'
     return
@@ -194,12 +199,13 @@ onMounted(async () => {
       <div class="record-share-inbox">
       <div class="record-share-toolbar"><div class="scope-toggle"><button class="button" :class="{ 'button--primary': !sent }" :disabled="busy" @click="switchList(false)">받은 기록</button><button class="button" :class="{ 'button--primary': sent }" :disabled="busy" @click="switchList(true)">보낸 기록</button></div><label class="field"><span>처리 상태</span><select v-model="status" :disabled="busy" @change="page = 0; load()"><option value="">전체</option><option v-for="(label, value) in statusLabels" :key="value" :value="value">{{ label }}</option></select></label><span>{{ result.totalElements }}건</span></div>
       <p v-if="error" role="alert" class="record-share-error">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
+      <p v-if="hidden" role="status">금액 숨김 중에는 공유 내용과 기존 거래 편집을 볼 수 없습니다.</p>
       <p v-if="loading" aria-live="polite">공유 기록을 불러오는 중…</p>
       <div v-else class="record-share-list">
         <article v-for="item in result.items" :key="item.id" class="record-share-card">
-          <div><span class="panel__eyebrow">{{ item.groupName }} · {{ sent ? `받는 사람 ${item.recipientName}` : `보낸 사람 ${item.senderName}` }}</span><h3>{{ item.title }}</h3><p v-if="item.ledger" :class="item.ledger.entryType === 'INCOME' ? 'is-income' : 'is-expense'">{{ item.ledger.entryType === 'INCOME' ? '수입' : '지출' }} {{ formatCurrency(item.ledger.amount) }} · {{ item.ledger.entryDate }} · {{ item.ledger.paymentMethodName }}</p><p v-if="item.ledger">{{ item.ledger.categoryGroupName }} / {{ item.ledger.categoryDetailName || '미분류' }}<span v-if="item.ledger.memo"> · {{ item.ledger.memo }}</span></p><section v-if="item.shareMemo" class="record-share-note" aria-label="공유 메모"><strong>공유 메모</strong><p>{{ item.shareMemo }}</p></section><div class="record-share-card__status"><span class="record-share-state" :data-status="item.status">{{ statusLabels[item.status] }}</span><small>요청 {{ formatDateTime(item.createdAt) }}</small></div><p v-if="item.importedLedgerEntryId">내 가계부에 등록된 독립 거래 #{{ item.importedLedgerEntryId }}</p></div>
+          <div><span class="panel__eyebrow">{{ item.groupName }} · {{ sent ? `받는 사람 ${item.recipientName}` : `보낸 사람 ${item.senderName}` }}</span><h3>{{ hidden ? '기록 제목 숨김' : item.title }}</h3><p v-if="item.ledger" :class="item.ledger.entryType === 'INCOME' ? 'is-income' : 'is-expense'">{{ item.ledger.entryType === 'INCOME' ? '수입' : '지출' }} {{ hidden ? '금액 숨김' : formatCurrency(item.ledger.amount) }} · {{ item.ledger.entryDate }} · {{ item.ledger.paymentMethodName }}</p><p v-if="item.ledger">{{ item.ledger.categoryGroupName }} / {{ item.ledger.categoryDetailName || '미분류' }}<span v-if="item.ledger.memo"> · {{ hidden ? '메모 숨김' : item.ledger.memo }}</span></p><section v-if="item.shareMemo" class="record-share-note" aria-label="공유 메모"><strong>공유 메모</strong><p>{{ hidden ? '메모 숨김' : item.shareMemo }}</p></section><div class="record-share-card__status"><span class="record-share-state" :data-status="item.status">{{ statusLabels[item.status] }}</span><small>요청 {{ formatDateTime(item.createdAt) }}</small></div><p v-if="item.importedLedgerEntryId">내 가계부에 등록된 독립 거래 #{{ item.importedLedgerEntryId }}</p></div>
           <div class="record-share-card__actions">
-            <template v-if="!sent && item.status === 'PENDING'"><button class="button button--primary" :disabled="busy" @click="kind === 'LEDGER' ? openLedger(item) : act(item, 'accept-travel')">{{ kind === 'LEDGER' ? '확인 후 내 가계부에 기록' : '여행 수락' }}</button><button class="button button--ghost" :disabled="busy" @click="act(item, 'reject')">거절</button></template>
+            <template v-if="!sent && item.status === 'PENDING'"><button class="button button--primary" :disabled="busy || (hidden && kind === 'LEDGER')" @click="kind === 'LEDGER' ? openLedger(item) : act(item, 'accept-travel')">{{ kind === 'LEDGER' ? '확인 후 내 가계부에 기록' : '여행 수락' }}</button><button class="button button--ghost" :disabled="busy" @click="act(item, 'reject')">거절</button></template>
             <button v-if="!sent && kind === 'TRAVEL' && item.status === 'ACCEPTED'" class="button button--primary" :disabled="busy" @click="openTravel(item)">여행 열기</button>
             <button v-if="sent && (item.status === 'PENDING' || kind === 'TRAVEL' && item.status === 'ACCEPTED')" class="button button--ghost" :disabled="busy" @click="act(item, 'cancel')">공유 취소</button>
           </div>
@@ -258,8 +264,9 @@ onMounted(async () => {
       </div>
     </details>
 
-    <TravelSharedExhibitWorkspace v-if="travelDetail" embedded :selected-exhibit="travelDetail" />
-    <Teleport to="body"><div v-if="selected" class="record-share-modal" @click.self="!busy && (selected = null)" @keydown.esc="!busy && (selected = null)"><form class="panel record-share-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="import-shared-title" @submit.prevent="submitLedger">
+    <p v-if="travelDetail && hidden" role="status">금액 숨김을 해제하면 공유 여행을 볼 수 있습니다.</p>
+    <TravelSharedExhibitWorkspace v-if="travelDetail && !hidden" embedded :selected-exhibit="travelDetail" />
+    <Teleport to="body"><div v-if="selected && !hidden" class="record-share-modal" @click.self="!busy && (selected = null)" @keydown.esc="!busy && (selected = null)"><form class="panel record-share-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="import-shared-title" @submit.prevent="submitLedger">
       <div class="panel__header"><h2 id="import-shared-title">확인 후 내 가계부에 기록</h2><button class="button button--ghost" type="button" :disabled="busy" @click="selected = null">닫기</button></div><p>결제수단과 분류는 본인 가계부 기준입니다. 저장 후에도 자유롭게 수정할 수 있습니다.</p>
       <section v-if="selected.shareMemo" class="record-share-note" aria-label="공유 메모"><strong>{{ selected.senderName }}님이 남긴 공유 메모</strong><p>{{ selected.shareMemo }}</p><small>아래 거래 메모와 별개이며, 가계부에 자동으로 복사되지 않습니다.</small></section>
       <label class="field"><span>제목</span><input v-model="draft.title" required maxlength="120" /></label>

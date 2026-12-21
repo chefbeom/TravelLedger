@@ -118,6 +118,7 @@ function buildRecentFlowKpi(context, options = {}) {
 
   return {
     title: '최근 흐름',
+    sensitiveText: true,
     eyebrow: flowLabel,
     hideTitle: true,
     value: latestEntry ? formatCurrency(latestEntry.amount) : '-',

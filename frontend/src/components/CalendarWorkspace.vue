@@ -29,6 +29,7 @@ import HouseholdPersonalizationDialog from './HouseholdPersonalizationDialog.vue
 import CalendarInlineEditor from './CalendarInlineEditor.vue'
 import HouseholdTransactionSheet from './HouseholdTransactionSheet.vue'
 import LedgerMonthCalendar from './LedgerMonthCalendar.vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 import LedgerPaymentOptions from './LedgerPaymentOptions.vue'
 import ReceiptHistoryThumbnail from './ReceiptHistoryThumbnail.vue'
 import { pendingReceiptReviewIds, unreadReceiptReviewIds, receiptReviewPage, selectReceiptAnalysisItems } from '../lib/receiptReview'
@@ -339,6 +340,18 @@ const emit = defineEmits([
   'apply-title-suggestion',
   'change-anchor-month',
 ])
+
+const { hidden } = useAmountPrivacy()
+// A draft present before privacy was enabled may contain a previously applied suggestion.
+// Keep it intact, but do not expose it until amounts are shown again.
+const preexistingDraftHidden = ref(false)
+watch(hidden, value => {
+  preexistingDraftHidden.value = value && Boolean(
+    props.isEditingEntry || props.receiptOcr?.lastAppliedMode === 'form' ||
+    props.entryForm?.title || props.entryForm?.memo || props.amountInput || props.entryForm?.amount || props.entryForm?.foreignAmount,
+  )
+}, { immediate: true, flush: 'sync' })
+const blockQuickEntry = computed(() => hidden.value && (preexistingDraftHidden.value || props.isEditingEntry || props.receiptOcr?.lastAppliedMode === 'form'))
 
 function requestRecurringLedgerRegistration() {
   const entry = props.entryForm || {}
@@ -3463,8 +3476,8 @@ defineExpose({
       @duplicate="addPersonalizationWidget(true); inlineEditor = null" @delete="deletePersonalizationWidget(); inlineEditor = null"
       @move="movePersonalizationWidget($event); inlineEditor = null" />
     <Teleport to="body">
-      <div v-if="directGesture?.type?.endsWith('move')" class="calendar-direct-ghost" :style="directGhostStyle" aria-hidden="true">{{ directGesture.label }}</div>
-      <div v-if="directGesture?.type === 'widget-resize'" class="calendar-widget-resize-hint" :style="directGhostStyle" role="status"><strong>{{ directGesture.label }}</strong><small>놓으면 적용 · Esc 취소</small></div>
+      <div v-if="directGesture?.type?.endsWith('move')" class="calendar-direct-ghost" :style="directGhostStyle" aria-hidden="true">{{ hidden ? '위젯' : directGesture.label }}</div>
+      <div v-if="directGesture?.type === 'widget-resize'" class="calendar-widget-resize-hint" :style="directGhostStyle" role="status"><strong>{{ hidden ? '위젯' : directGesture.label }}</strong><small>놓으면 적용 · Esc 취소</small></div>
     </Teleport>
 
     <section class="calendar-overview-toolbar" aria-label="대시보드 설정">
@@ -3589,8 +3602,8 @@ defineExpose({
           <span class="panel__badge household-entry-panel__date-badge">{{ formatIsoDate(entryForm.entryDate) }}</span>
         </div>
         <div class="household-entry-panel__tools" data-no-drag="true">
-          <button v-if="isReceiptOcrPanelEnabled" type="button" class="button button--secondary household-entry-panel__receipt-button" data-no-drag="true" @click="openReceiptOcrModal">영수증·거래내역 인식</button>
-          <button type="button" class="button button--secondary entry-recurring-inline-button" :disabled="isSubmitting" @click="requestRecurringLedgerRegistration">정기결제로 등록</button>
+          <button v-if="isReceiptOcrPanelEnabled" type="button" class="button button--secondary household-entry-panel__receipt-button" data-no-drag="true" :disabled="hidden" @click="openReceiptOcrModal">영수증·거래내역 인식</button>
+          <button type="button" class="button button--secondary entry-recurring-inline-button" :disabled="isSubmitting || blockQuickEntry || hidden" @click="requestRecurringLedgerRegistration">정기결제로 등록</button>
         </div>
         <p v-if="isEditingEntry" class="household-entry-panel__editing" role="status">거래 수정 중</p>
         <p v-if="isReceiptOcrPanelEnabled && receiptOcr?.isAnalyzing" class="household-entry-panel__receipt-status" role="status">
@@ -3601,6 +3614,8 @@ defineExpose({
           검토 가능한 거래 제안 {{ receiptTotalSuggestionCount }}건이 있습니다.
         </p>
 
+        <p v-if="blockQuickEntry" role="status">기존 입력 내용은 금액 숨김을 해제한 뒤 확인할 수 있습니다.</p>
+        <template v-else>
         <div class="entry-editor">
           <div class="entry-editor__amount">
             <div class="entry-editor__amount-controls">
@@ -3804,7 +3819,7 @@ defineExpose({
                 placeholder="예: 식사, 택시, 급여"
               />
               <div
-                v-if="entrySuggestions.length"
+                v-if="!hidden && entrySuggestions.length"
                 class="entry-title-suggestions"
                 data-no-drag="true"
                 role="listbox"
@@ -3901,7 +3916,7 @@ defineExpose({
           <button v-if="isShareAfterSaveEnabled && !entryForm.splitMode" type="button" class="button button--ghost" :disabled="isSubmitting" @click="emit('submit-entry-share')">{{ isEditingEntry ? '수정 후 공유' : '등록 후 공유' }}</button>
 
           <button
-            v-if="canUndoLastEntryAction"
+            v-if="canUndoLastEntryAction && !hidden"
             type="button"
             class="button button--secondary"
             :disabled="isSubmitting"
@@ -3910,6 +3925,7 @@ defineExpose({
             {{ undoEntryActionLabel }}
           </button>
         </div>
+        </template>
         </div>
       </section>
 
@@ -3982,30 +3998,31 @@ defineExpose({
             :data-widget-drop-target="directGesture?.type === 'widget-move' && directGesture.index === card.index"
             @pointerdown="handleWidgetPointer($event, card)"
           >
-            <button v-if="isAggregateEditMode" type="button" class="button button--secondary calendar-widget-edit" data-no-drag="true" data-inline-editor-trigger :aria-label="`${card.config.title || card.title} 위젯 설정`" @click="selectPersonalizationWidget(card.index, $event)">설정</button>
-            <button v-if="isLayoutEditMode" type="button" class="calendar-widget-resize" data-no-drag="true" :aria-label="`${card.config.title || card.title} 위젯 크기 조절`" title="모서리를 끌거나 방향키로 한 칸씩 크기 조절" @pointerdown="resizeWidget($event, card)" @keydown="resizeWidgetByKey($event, card)"></button>
+            <button v-if="isAggregateEditMode" type="button" class="button button--secondary calendar-widget-edit" data-no-drag="true" data-inline-editor-trigger :aria-label="hidden ? '위젯 설정' : `${card.config.title || card.title} 위젯 설정`" @click="selectPersonalizationWidget(card.index, $event)">설정</button>
+            <button v-if="isLayoutEditMode" type="button" class="calendar-widget-resize" data-no-drag="true" :aria-label="hidden ? '위젯 크기 조절' : `${card.config.title || card.title} 위젯 크기 조절`" title="모서리를 끌거나 방향키로 한 칸씩 크기 조절" @pointerdown="resizeWidget($event, card)" @keydown="resizeWidgetByKey($event, card)"></button>
             <div class="household-aggregate-card__copy">
               <div class="calendar-widget-heading">
-                <span v-if="isLayoutEditMode" class="calendar-widget-move-handle" role="button" tabindex="0" :aria-label="`${card.config.title || card.title} 위젯 이동`" title="빈 칸이나 다른 카드 위치로 이동" data-no-drag="true" @pointerdown="moveWidgetDirect($event, card)" @keydown.left.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.up.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.right.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)" @keydown.down.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)">⠿</span>
-                <span class="household-aggregate-card__eyebrow" :title="card.config.title || card.title" :contenteditable="isLayoutEditMode ? 'plaintext-only' : 'false'" :role="isLayoutEditMode ? 'textbox' : null" :aria-label="isLayoutEditMode ? '위젯 제목 직접 수정' : null" data-no-drag="true" @blur="isLayoutEditMode && $event.target.textContent !== (card.config.title || card.title) && updatePersonalizationWidget({ index: card.index, field: 'title', value: $event.target.textContent })" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.stop.prevent="$event.target.textContent = card.config.title || card.title; $event.target.blur()">{{ card.config.title || card.title }}</span>
+                <span v-if="isLayoutEditMode" class="calendar-widget-move-handle" role="button" tabindex="0" :aria-label="hidden ? '위젯 이동' : `${card.config.title || card.title} 위젯 이동`" title="빈 칸이나 다른 카드 위치로 이동" data-no-drag="true" @pointerdown="moveWidgetDirect($event, card)" @keydown.left.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.up.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(-1)" @keydown.right.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)" @keydown.down.prevent="personalizationSelectedIndex = card.index; movePersonalizationWidget(1)">⠿</span>
+                <span v-if="hidden" class="household-aggregate-card__eyebrow">집계 위젯</span>
+                <span v-else class="household-aggregate-card__eyebrow" :title="card.config.title || card.title" :contenteditable="isLayoutEditMode ? 'plaintext-only' : 'false'" :role="isLayoutEditMode ? 'textbox' : null" :aria-label="isLayoutEditMode ? '위젯 제목 직접 수정' : null" data-no-drag="true" @blur="isLayoutEditMode && $event.target.textContent !== (card.config.title || card.title) && updatePersonalizationWidget({ index: card.index, field: 'title', value: $event.target.textContent })" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.stop.prevent="$event.target.textContent = card.config.title || card.title; $event.target.blur()">{{ card.config.title || card.title }}</span>
               </div>
               <template v-if="card.config.kind === 'NONE'">
                 <strong>-</strong>
                 <small>이 슬롯은 저장 후 화면에서 숨김 처리됩니다.</small>
               </template>
               <template v-else-if="card.chart">
-                <strong :title="formatLedgerAmount(card.chart.headlineAmount)">{{ formatAggregateChartHeadline(card.chart.headlineAmount, card) }}</strong>
-                <small v-if="card.config.showPeriod || card.config.showDetails" class="household-aggregate-card__chart-caption"><span v-if="card.config.showPeriod">{{ card.chart.rangeLabel }}</span><template v-if="card.config.showPeriod && card.config.showDetails"> · </template><span v-if="card.config.showDetails">{{ card.chart.headlineCaption }}</span></small>
+                <strong :title="hidden ? undefined : formatLedgerAmount(card.chart.headlineAmount)">{{ hidden ? '•••' : formatAggregateChartHeadline(card.chart.headlineAmount, card) }}</strong>
+                <small v-if="!hidden && (card.config.showPeriod || card.config.showDetails)" class="household-aggregate-card__chart-caption"><span v-if="card.config.showPeriod">{{ card.chart.rangeLabel }}</span><template v-if="card.config.showPeriod && card.config.showDetails"> · </template><span v-if="card.config.showDetails">{{ card.chart.headlineCaption }}</span></small>
               </template>
               <template v-else-if="card.goal">
-                <strong :title="formatLedgerAmount(card.goal.expense)">{{ formatCurrency(card.goal.expense) }}</strong>
-                <small v-if="card.config.showPeriod || card.config.showDetails"><span v-if="card.config.showPeriod">{{ card.periodLabel }} 기준 </span><span v-if="card.config.showDetails">{{ card.goal.target ? `월 목표 ${formatCurrency(card.goal.target)} 중 ${card.goal.progress}%` : '목표 설정 후 진행률 표시' }}</span></small>
+                <strong :title="hidden ? undefined : formatLedgerAmount(card.goal.expense)">{{ hidden ? '•••' : formatCurrency(card.goal.expense) }}</strong>
+                <small v-if="!hidden && (card.config.showPeriod || card.config.showDetails)"><span v-if="card.config.showPeriod">{{ card.periodLabel }} 기준 </span><span v-if="card.config.showDetails">{{ card.goal.target ? `월 목표 ${formatCurrency(card.goal.target)} 중 ${card.goal.progress}%` : '목표 설정 후 진행률 표시' }}</span></small>
               </template>
               <template v-else>
-                <strong :title="formatLedgerAmount(card.totalAmount)">{{ formatCurrency(card.totalAmount) }}</strong>
+                <strong :title="hidden ? undefined : formatLedgerAmount(card.totalAmount)">{{ hidden ? '•••' : formatCurrency(card.totalAmount) }}</strong>
                 <small v-if="card.config.showPeriod || card.config.showDetails"><span v-if="card.config.showPeriod">{{ card.periodLabel }} 기준 </span><span v-if="card.config.showDetails">{{ card.overview.count }}건</span></small>
               </template>
-              <div v-if="card.goal" class="household-aggregate-goal">
+              <div v-if="card.goal && !hidden" class="household-aggregate-goal">
                 <div class="household-aggregate-goal__bar" :aria-label="`월 목표 사용률 ${card.goal.progress}%`">
                   <span :style="{ width: `${card.goal.progressWidth}%` }"></span>
                 </div>
@@ -4018,13 +4035,13 @@ defineExpose({
               </div>
 
               <div v-if="card.config.kind !== 'NONE' && card.config.showDetails" class="household-aggregate-card__meta">
-                <span :title="`수입 ${formatLedgerAmount(card.overview.income)}`">수입 {{ formatCurrency(card.overview.income) }}</span>
-                <span :title="`지출 ${formatLedgerAmount(card.overview.expense)}`">지출 {{ formatCurrency(card.overview.expense) }}</span>
+                <span :title="hidden ? undefined : `수입 ${formatLedgerAmount(card.overview.income)}`">수입 {{ hidden ? '•••' : formatCurrency(card.overview.income) }}</span>
+                <span :title="hidden ? undefined : `지출 ${formatLedgerAmount(card.overview.expense)}`">지출 {{ hidden ? '•••' : formatCurrency(card.overview.expense) }}</span>
               </div>
             </div>
 
             <button
-              v-if="card.chart"
+              v-if="card.chart && !hidden"
               type="button"
               class="household-aggregate-chart-preview-button"
               :aria-label="`${card.title} 상세 보기`"
@@ -4063,7 +4080,7 @@ defineExpose({
       </section>
 
       <Teleport to="body"><div
-        v-if="aggregateChartDetailCard"
+        v-if="aggregateChartDetailCard && !hidden"
         class="household-aggregate-chart-modal"
         role="dialog"
         aria-modal="true"
@@ -4286,7 +4303,7 @@ defineExpose({
 
         <Teleport to=".app-shell">
         <div
-      v-if="receiptOcr?.isOpen"
+      v-if="receiptOcr?.isOpen && !hidden"
       class="receipt-ocr-modal"
       data-no-drag="true" @keydown.esc="closeReceiptOcrModal"
       @wheel="handleReceiptOcrModalWheel"

@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   review: { type: Object, required: true },
@@ -65,6 +68,8 @@ function axisValue(value) { return KR.format(chart.value.unit === '만원' ? val
 </script>
 
 <template>
+  <p v-if="hidden">금액 숨김 중에는 이 분석을 표시하지 않습니다.</p>
+  <template v-else>
   <section class="annual-overview" aria-labelledby="annual-review-heading">
     <h3 id="annual-review-heading">연간 심화 요약</h3>
     <p class="annual-periods"><b>{{ yearNames.current }}년 집계</b> {{ span(review.currentPeriod) }}<br />
@@ -156,6 +161,7 @@ function axisValue(value) { return KR.format(chart.value.unit === '만원' ? val
     <h3>{{ focus.label }}의 주요 하위 분류 · 올해 집계 기준</h3>
     <ul><li v-for="item in focus.details" :key="item.label">{{ item.label }} · {{ money(item.amount) }} · {{ item.count }}건</li></ul>
   </section>
+  </template>
 </template>
 
 <style scoped>

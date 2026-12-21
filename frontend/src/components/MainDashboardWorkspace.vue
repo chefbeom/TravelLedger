@@ -24,6 +24,10 @@ import { buildThumbnailUrl, THUMBNAIL_VARIANTS } from '../lib/mediaPreview'
 const TravelMiniLocationMap = defineAsyncComponent(() => import('./TravelMiniLocationMap.vue'))
 import { formatDateTime } from '../lib/uiFormat'
 import { selectPhotoFrameDisplayItems } from '../lib/photoFrameSelection'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+import { createQuickEntryDrafts } from '../features/palette/utils/quickEntryDrafts.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   currentUser: {
@@ -213,12 +217,12 @@ const cellHeight = ref(92)
 const quickEntry = reactive({
   entryDate: todayIso(),
   entryType: 'EXPENSE',
-  title: '',
-  amount: '',
   categoryGroupId: '',
   categoryDetailId: '',
   paymentMethodId: '',
 })
+const quickDrafts = createQuickEntryDrafts(hidden)
+const quickDraft = quickDrafts.current
 
 let grid = null
 let resizeObserver = null
@@ -416,7 +420,7 @@ const dashboardOverviewCards = computed(() => {
       label: '이번 달 현금흐름',
       value: formatCurrency(monthBalance),
       meta: `수입 ${formatCurrency(month.income)} · 지출 ${formatCurrency(month.expense)}`,
-      tone: monthBalance >= 0 ? 'positive' : 'negative',
+      tone: hidden.value ? 'neutral' : (monthBalance >= 0 ? 'positive' : 'negative'),
     },
     {
       key: 'week-expense',
@@ -460,6 +464,7 @@ function clone(value) {
 }
 
 function formatCurrency(value) {
+  if (hidden.value) return '•••'
   return new Intl.NumberFormat('ko-KR', {
     style: 'currency',
     currency: 'KRW',
@@ -1320,7 +1325,7 @@ function householdMetric(palette) {
     label: definition.label,
     value: formatCurrency(rawValue),
     meta: `${formatNumber(overview.entryCount ?? 0)}건`,
-    tone,
+    tone: hidden.value ? 'neutral' : tone,
   }
 }
 
@@ -1330,7 +1335,7 @@ function monthOverviewRows() {
   return [
     { label: '수입', value: formatCurrency(overview.income), tone: 'positive' },
     { label: '지출', value: formatCurrency(overview.expense), tone: 'negative' },
-    { label: '순액', value: formatCurrency(balance), tone: balance >= 0 ? 'positive' : 'negative' },
+    { label: '순액', value: formatCurrency(balance), tone: hidden.value ? 'neutral' : (balance >= 0 ? 'positive' : 'negative') },
     { label: '거래', value: `${formatNumber(overview.entryCount)}건`, tone: 'neutral' },
   ]
 }
@@ -1590,15 +1595,18 @@ function syncQuickEntryDefaults() {
 }
 
 function fillQuickAmount(value) {
-  quickEntry.amount = String(Number(value || 0))
+  quickDraft.value.amount = String(Number(value || 0))
 }
 
 function addQuickAmount(value) {
-  quickEntry.amount = String(Number(quickEntry.amount || 0) + Number(value || 0))
+  quickDraft.value.amount = String(Number(quickDraft.value.amount || 0) + Number(value || 0))
 }
 
 async function submitQuickEntry() {
-  const amount = Number(quickEntry.amount || 0)
+  const submittedDraft = quickDraft.value
+  const submittedTitle = submittedDraft.title
+  const submittedAmount = submittedDraft.amount
+  const amount = Number(submittedAmount || 0)
   if (!amount || amount <= 0) {
     feedbackMessage.value = ''
     errorMessage.value = '금액을 입력해주세요.'
@@ -1618,7 +1626,7 @@ async function submitQuickEntry() {
     await createEntry({
       entryDate: quickEntry.entryDate || todayIso(),
       entryTime: '00:00',
-      title: quickEntry.title.trim() || '빠른 입력',
+      title: submittedTitle.trim() || '빠른 입력',
       memo: null,
       amount,
       entryType: quickEntry.entryType,
@@ -1626,8 +1634,10 @@ async function submitQuickEntry() {
       categoryDetailId: quickEntry.categoryDetailId ? Number(quickEntry.categoryDetailId) : null,
       paymentMethodId: Number(quickEntry.paymentMethodId),
     })
-    quickEntry.title = ''
-    quickEntry.amount = ''
+    if (submittedDraft.title === submittedTitle && submittedDraft.amount === submittedAmount) {
+      submittedDraft.title = ''
+      submittedDraft.amount = ''
+    }
     feedbackMessage.value = '빠른 금액 입력을 저장했습니다.'
     await loadSummaries()
   } catch (error) {
@@ -1755,6 +1765,12 @@ watch(
 )
 
 watch(selectedPaymentMethodId, persistPaymentSelection)
+watch(hidden, (value) => {
+  if (value) {
+    closePhotoFrameDetail()
+    closePhotoFrameSettings()
+  }
+})
 watch(() => quickEntry.entryType, syncQuickEntryDefaults)
 watch(() => quickEntry.categoryGroupId, syncQuickEntryDefaults)
 watch(layoutKey, queueGridRebuild)
@@ -1818,7 +1834,7 @@ onBeforeUnmount(() => {
     </section>
 
     <div v-if="feedbackMessage" class="feedback feedback--success">{{ feedbackMessage }}</div>
-    <div v-if="errorMessage" class="feedback feedback--error">{{ errorMessage }}</div>
+    <div v-if="errorMessage" class="feedback feedback--error">{{ hidden ? '요청을 처리하지 못했습니다.' : errorMessage }}</div>
 
     <section
       class="main-dashboard__palette-zone"
@@ -1859,7 +1875,7 @@ onBeforeUnmount(() => {
                 <strong>{{ paletteTitle(palette) }}</strong>
                 <div class="main-palette__head-actions" data-no-drag="true">
                   <button
-                    v-if="palette.type === 'photo-frame'"
+                    v-if="palette.type === 'photo-frame' && !hidden"
                     class="main-palette__settings-button"
                     type="button"
                     @click="openPhotoFrameSettings(palette)"
@@ -1902,11 +1918,11 @@ onBeforeUnmount(() => {
                     <select v-model="selectedPaymentMethodId" aria-label="결제수단 선택">
                       <option value="">가장 많이 사용한 결제수단</option>
                       <option v-for="method in paymentOptions" :key="method.id" :value="String(method.id)">
-                        {{ method.name }}{{ method.kind ? ` (${method.kind})` : '' }}
+                        {{ hidden ? '결제수단' : `${method.name}${method.kind ? ` (${method.kind})` : ''}` }}
                       </option>
                     </select>
                     <div class="main-palette__single-metric is-negative">
-                      <span>{{ selectedPaymentSummary?.paymentMethodName || '결제수단' }}</span>
+                      <span>{{ hidden ? '결제수단' : (selectedPaymentSummary?.paymentMethodName || '결제수단') }}</span>
                       <strong>{{ formatCurrency(selectedPaymentSummary?.totalAmount) }}</strong>
                       <small>{{ formatNumber(selectedPaymentSummary?.entryCount) }}건</small>
                     </div>
@@ -1924,7 +1940,7 @@ onBeforeUnmount(() => {
                         <span>{{ row.label }}</span>
                         <strong>{{ formatCurrency(row.expense) }}</strong>
                       </div>
-                      <div class="main-palette__bar">
+                      <div v-if="!hidden" class="main-palette__bar">
                         <span class="is-negative" :style="{ width: `${Math.max(4, Math.round((Number(row.expense || 0) / compareMax(compareRowsFor(palette))) * 100))}%` }"></span>
                       </div>
                       <small>수입 {{ formatCurrency(row.income) }}</small>
@@ -1942,8 +1958,14 @@ onBeforeUnmount(() => {
                       </select>
                       <input v-model="quickEntry.entryDate" type="date" aria-label="거래일" />
                     </div>
-                    <input v-model="quickEntry.title" type="text" placeholder="내용" />
-                    <input v-model="quickEntry.amount" type="number" min="0" step="100" placeholder="금액" />
+                    <label v-if="!hidden && quickDrafts.drafts.length > 1">
+                      <span>입력 초안</span>
+                      <select v-model.number="quickDrafts.visibleIndex.value" aria-label="빠른 입력 초안 선택">
+                        <option v-for="(_, index) in quickDrafts.drafts" :key="index" :value="index">초안 {{ index + 1 }}</option>
+                      </select>
+                    </label>
+                    <input v-model="quickDraft.title" type="text" placeholder="내용" />
+                    <input v-model="quickDraft.amount" type="number" min="0" step="100" placeholder="금액" />
                     <div class="main-palette__quick-buttons">
                       <button type="button" @click="fillQuickAmount(10000)">1만</button>
                       <button type="button" @click="addQuickAmount(10000)">+1만</button>
@@ -1952,19 +1974,19 @@ onBeforeUnmount(() => {
                     <div class="main-palette__quick-row">
                       <select v-model="quickEntry.categoryGroupId" aria-label="카테고리 그룹">
                         <option v-for="group in quickGroups" :key="group.id" :value="String(group.id)">
-                          {{ group.name }}
+                          {{ hidden ? '카테고리' : group.name }}
                         </option>
                       </select>
                       <select v-model="quickEntry.categoryDetailId" aria-label="상세 카테고리">
                         <option value="">상세 없음</option>
                         <option v-for="detail in quickDetails" :key="detail.id" :value="String(detail.id)">
-                          {{ detail.name }}
+                          {{ hidden ? '상세 카테고리' : detail.name }}
                         </option>
                       </select>
                     </div>
                     <select v-model="quickEntry.paymentMethodId" aria-label="결제수단">
                       <option v-for="method in paymentMethods" :key="method.id" :value="String(method.id)">
-                        {{ method.name }}
+                        {{ hidden ? '결제수단' : method.name }}
                       </option>
                     </select>
                     <button class="button button--primary" type="submit" :disabled="quickSubmitting">
@@ -1982,7 +2004,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div v-if="recentTravelPlansFor(palette).length" class="main-palette__list">
                     <div v-for="plan in recentTravelPlansFor(palette)" :key="plan.id" class="main-palette__list-row">
-                      <span>{{ plan.name || plan.destination || '-' }}</span>
+                      <span>{{ hidden ? '여행' : (plan.name || plan.destination || '-') }}</span>
                       <strong>{{ plan.status || 'PLANNED' }}</strong>
                     </div>
                   </div>
@@ -1997,7 +2019,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div v-if="recentDriveFilesFor(palette).length" class="main-palette__list">
                     <div v-for="file in recentDriveFilesFor(palette)" :key="file.id" class="main-palette__list-row">
-                      <span>{{ file.fileOriginName || file.name || '-' }}</span>
+                      <span>{{ hidden ? '파일' : (file.fileOriginName || file.name || '-') }}</span>
                       <strong>{{ formatBytes(file.fileSize) }}</strong>
                     </div>
                   </div>
@@ -2010,16 +2032,16 @@ onBeforeUnmount(() => {
                       class="main-palette__photo-hero"
                       type="button"
                       data-no-drag="true"
-                      @click="openPhotoFrameDetail(photoFrameHeroFor(palette))"
+                      @click="!hidden && openPhotoFrameDetail(photoFrameHeroFor(palette))"
                     >
-                      <img :src="photoFrameDashboardImageUrl(photoFrameHeroFor(palette))" :alt="photoFrameHeroFor(palette).title" loading="lazy" decoding="async" />
+                      <img v-if="!hidden" :src="photoFrameDashboardImageUrl(photoFrameHeroFor(palette))" :alt="photoFrameHeroFor(palette).title" loading="lazy" decoding="async" />
                       <div class="main-palette__photo-caption">
                         <span>{{ photoFrameModeLabel(palette) }}</span>
-                        <strong>{{ photoFrameHeroFor(palette).title }}</strong>
-                        <small v-if="photoFrameInfoLine(photoFrameHeroFor(palette))">{{ photoFrameInfoLine(photoFrameHeroFor(palette)) }}</small>
+                        <strong>{{ hidden ? '사진' : photoFrameHeroFor(palette).title }}</strong>
+                        <small v-if="!hidden && photoFrameInfoLine(photoFrameHeroFor(palette))">{{ photoFrameInfoLine(photoFrameHeroFor(palette)) }}</small>
                       </div>
                     </button>
-                    <button v-else class="main-palette__photo-empty" type="button" data-no-drag="true" @click="openPhotoFrameSettings(palette)">
+                    <button v-else class="main-palette__photo-empty" type="button" data-no-drag="true" :disabled="hidden" @click="openPhotoFrameSettings(palette)">
                       <strong>표시할 사진이 없습니다.</strong>
                       <span>드라이브 또는 여행 사진을 선택해 액자를 설정하세요.</span>
                     </button>
@@ -2053,9 +2075,9 @@ onBeforeUnmount(() => {
                       rel="noreferrer"
                       data-no-drag="true"
                     >
-                      <img v-if="isImageFile(file)" :src="buildDriveThumbnailPath(file)" :alt="fileName(file)" loading="lazy" decoding="async" />
-                      <span v-else class="main-palette__file-icon">{{ fileExtension(file).toUpperCase() || 'FILE' }}</span>
-                      <strong>{{ fileName(file) }}</strong>
+                      <img v-if="!hidden && isImageFile(file)" :src="buildDriveThumbnailPath(file)" :alt="fileName(file)" loading="lazy" decoding="async" />
+                      <span v-else class="main-palette__file-icon">{{ hidden ? 'FILE' : (fileExtension(file).toUpperCase() || 'FILE') }}</span>
+                      <strong>{{ hidden ? '파일' : fileName(file) }}</strong>
                       <small>{{ formatBytes(file.fileSize) }}</small>
                     </a>
                     <p v-if="!recentDriveFilesFor(palette).length" class="main-palette__empty">최근 저장한 파일이 없습니다.</p>
@@ -2156,7 +2178,7 @@ onBeforeUnmount(() => {
         <button class="main-dashboard__primary" type="button" @click="toggleEditMode">편집 완료</button>
       </template>
     </aside>
-    <div v-if="photoFrameDetail.open && photoFrameDetail.photo" class="main-photo-frame-modal main-photo-frame-detail-modal" data-no-drag="true" @keydown.esc="closePhotoFrameDetail">
+    <div v-if="!hidden && photoFrameDetail.open && photoFrameDetail.photo" class="main-photo-frame-modal main-photo-frame-detail-modal" data-no-drag="true" @keydown.esc="closePhotoFrameDetail">
       <section class="main-photo-frame-modal__dialog main-photo-frame-detail-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="main-photo-frame-detail-title">
         <header class="main-photo-frame-modal__header">
           <div>
@@ -2213,7 +2235,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
-    <div v-if="photoFrameSettings.open" class="main-photo-frame-modal" data-no-drag="true" @keydown.esc="closePhotoFrameSettings">
+    <div v-if="!hidden && photoFrameSettings.open" class="main-photo-frame-modal" data-no-drag="true" @keydown.esc="closePhotoFrameSettings">
       <section class="main-photo-frame-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="main-photo-frame-title">
         <header class="main-photo-frame-modal__header">
           <div>

@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { commitLedgerExcelImport, inspectLedgerAiExcelImport, previewLedgerAiExcelImport, previewLedgerExcelImport } from '../lib/api'
 
 const emit = defineEmits(['imported'])
@@ -354,7 +356,8 @@ async function handleImport() {
 </script>
 
 <template>
-  <section class="panel ledger-import-panel">
+  <section v-if="hidden" class="panel" role="status">금액 숨김 중에는 가져오기 미리보기를 사용할 수 없습니다.</section>
+  <section v-else class="panel ledger-import-panel">
     <div class="panel__header">
       <div>
         <h2>엑셀 가져오기</h2>

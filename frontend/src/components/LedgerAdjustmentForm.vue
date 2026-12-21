@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { toIsoDate } from '../lib/format'
 
 const props = defineProps({
@@ -49,7 +51,7 @@ const validationError = computed(() => {
 })
 const formatMoney = value => new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 2 }).format(Number(value || 0))
 function submit() {
-  if (props.busy || validationError.value) return
+  if (hidden.value || props.busy || validationError.value) return
   emit('submit', {
     type: props.mode, date: form.date, time: form.time || null, memo: form.memo, requestKey: requestKey.value,
     ...(isRefund.value ? { principal: form.principal, deduction: form.deduction, extra: form.extra,
@@ -59,7 +61,7 @@ function submit() {
 </script>
 
 <template>
-  <div class="adjustment-form-body">
+  <div v-if="!hidden" class="adjustment-form-body">
       <p v-if="isRefund" class="adjustment-note">원 지출은 유지하고, 실제 수령액을 처리일의 수입으로 기록합니다. 기존에 다른 사람에게 공유한 기록은 자동 변경되지 않습니다.</p>
       <p v-else class="adjustment-note">결제 전액이 청구되지 않은 경우에 사용합니다. 원거래와 취소 기록은 남고, 원거래 지출은 해당 원거래 날짜의 집계에서 제외됩니다. 기존 공유 내역은 자동 변경되지 않습니다.</p>
       <p v-if="entry.foreignCurrencyCode && isRefund" class="adjustment-note">외화 원거래도 원화 환산 금액을 기준으로 처리합니다. 실제 수령액을 원화로 입력해 주세요.</p>

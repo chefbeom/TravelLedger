@@ -1,6 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import { formatCurrency } from '../lib/format'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   newestFirst: Boolean,
@@ -50,10 +53,10 @@ function formatChangeRate(value) {
       <tbody>
         <tr v-for="row in rowsWithChangeRate" :key="`${row.label}-${row.startDate}`">
           <td>{{ row.label }}</td>
-          <td class="is-income">{{ formatCurrency(row.income) }}</td>
-          <td class="is-expense">{{ formatCurrency(row.expense) }}</td>
-          <td :class="row.changeRate === null ? '' : (row.changeRate >= 0 ? 'is-expense' : 'is-income')">
-            {{ formatChangeRate(row.changeRate) }}
+          <td class="is-income">{{ hidden ? '•••' : formatCurrency(row.income) }}</td>
+          <td class="is-expense">{{ hidden ? '•••' : formatCurrency(row.expense) }}</td>
+          <td :class="hidden || row.changeRate === null ? '' : (row.changeRate >= 0 ? 'is-expense' : 'is-income')">
+            {{ hidden ? '•••' : formatChangeRate(row.changeRate) }}
           </td>
         </tr>
         <tr v-if="!rowsWithChangeRate.length">

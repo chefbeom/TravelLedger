@@ -16,6 +16,23 @@ import { resolveStandardBrief } from '../lib/ledgerStandardBrief'
 import { useTableSelection } from '../lib/tableSelection'
 import { ledgerEntryStatusLabel } from '../lib/ledgerSheetGroups'
 import { ledgerEntryCapabilities } from '../lib/ledgerEntryCapabilities'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
+// Keep the actual filters intact when privacy is enabled. Only text entered
+// during this hidden session is echoed back into the visible controls.
+const privateSearchInputs = reactive({ keyword: '', minAmount: '', maxAmount: '' })
+watch(hidden, () => {
+  privateSearchInputs.keyword = ''
+  privateSearchInputs.minAmount = ''
+  privateSearchInputs.maxAmount = ''
+}, { flush: 'sync' })
+
+function updateSearchInput(field, value) {
+  if (hidden.value) privateSearchInputs[field] = value
+  if (field === 'keyword') emit('update-search-keyword-draft', value)
+  else props.searchForm[field] = value
+}
 
 const chartPalette = ['#3182f6', '#12b886', '#f59f00', '#ff6b6b', '#7c5cff', '#00b8d9', '#fd7e14', '#5c7cfa']
 const SEARCH_OTHER_FILTER_VALUE = '__OTHER__'
@@ -2430,7 +2447,8 @@ watch(
         <SummaryCard v-for="card in statsCards" :key="card.key" :card="card" />
       </section>
 
-      <section class="period-stats__grid">
+      <p v-if="hidden">금액 숨김 중에는 통계 차트가 표시되지 않습니다.</p>
+      <section v-else class="period-stats__grid">
         <BarChartCard
           title="구간별 지출 추이"
           :items="overviewChartItems"
@@ -2492,7 +2510,7 @@ watch(
           </div>
           <div class="search-header-actions">
             <button
-              class="button button--ghost search-bulk-toggle"
+              v-if="!hidden" class="button button--ghost search-bulk-toggle"
               type="button"
               :class="{ 'search-bulk-toggle--active': isSearchBulkToolbarVisible }"
               @click="toggleSearchBulkToolbar"
@@ -2509,20 +2527,22 @@ watch(
         </div>
 
         <div class="search-grid">
+          <p v-if="hidden" class="field--full">기존 검색어와 금액 조건은 숨겨져 있지만 검색에 적용됩니다. 새 값을 입력하거나 지우기를 누르면 해당 조건이 변경됩니다.</p>
           <div v-show="searchMode === 'basic'" class="field field--full search-keyword-field">
             <label class="field__label" for="stats-search-keyword">키워드</label>
             <div class="search-keyword-field__control">
               <input
                 id="stats-search-keyword"
-                :value="searchKeywordDraft"
+                :value="hidden ? privateSearchInputs.keyword : searchKeywordDraft"
                 type="text"
                 placeholder="제목, 메모, 카테고리, 결제수단 검색"
-                @input="emit('update-search-keyword-draft', $event.target.value)"
+                @input="updateSearchInput('keyword', $event.target.value)"
                 @keydown.enter.prevent="emit('submit-search')"
               />
               <button class="button button--primary search-keyword-field__button" type="button" @click="emit('submit-search')">
                 검색
               </button>
+              <button v-if="hidden" class="button button--ghost" type="button" @click="updateSearchInput('keyword', '')">검색어 지우기</button>
             </div>
             <label class="search-keyword-field__option">
               <input v-model="searchForm.keywordSpaceAnd" type="checkbox" />
@@ -2578,16 +2598,19 @@ watch(
           <label class="field">
             <span class="field__label">최소 금액</span>
             <input
-              v-model="searchForm.minAmount"
+              :value="hidden ? privateSearchInputs.minAmount : searchForm.minAmount"
               type="number"
               min="0"
               placeholder="0"
+              @input="updateSearchInput('minAmount', $event.target.value)"
             />
+            <button v-if="hidden" type="button" class="button button--ghost" @click="updateSearchInput('minAmount', '')">최소 금액 지우기</button>
           </label>
 
           <label class="field">
             <span class="field__label">최대 금액</span>
-            <input v-model="searchForm.maxAmount" type="number" min="0" placeholder="제한 없음" />
+            <input :value="hidden ? privateSearchInputs.maxAmount : searchForm.maxAmount" type="number" min="0" placeholder="제한 없음" @input="updateSearchInput('maxAmount', $event.target.value)" />
+            <button v-if="hidden" type="button" class="button button--ghost" @click="updateSearchInput('maxAmount', '')">최대 금액 지우기</button>
           </label>
 
           <label class="field">
@@ -2607,16 +2630,16 @@ watch(
             <span>검색 결과</span>
           </div>
           <div>
-            <strong class="is-income">{{ formatCurrency(searchSummary.income) }}</strong>
+            <strong class="is-income">{{ hidden ? '•••' : formatCurrency(searchSummary.income) }}</strong>
             <span>수입 합계</span>
           </div>
           <div>
-            <strong class="is-expense">{{ formatCurrency(searchSummary.expense) }}</strong>
+            <strong class="is-expense">{{ hidden ? '•••' : formatCurrency(searchSummary.expense) }}</strong>
             <span>지출 합계</span>
           </div>
         </div>
 
-        <div v-if="isSearchBulkToolbarVisible" class="search-bulk-toolbar">
+        <div v-if="isSearchBulkToolbarVisible && !hidden" class="search-bulk-toolbar">
           <div class="search-bulk-toolbar__status">
             <strong>{{ selectedSearchCount }}건 선택</strong>
             <span>일괄 변경</span>
@@ -2701,7 +2724,7 @@ watch(
                     @change="searchResultSelection.toggleItem(entry)"
                   />
                 </td>
-                <template v-if="editingSearchEntryId === entry.id">
+                <template v-if="!hidden && editingSearchEntryId === entry.id">
                   <td>
                     <input v-model="searchEditDraft.entryDate" class="sheet-table__input stats-search-edit__date" type="date" />
                   </td>
@@ -2754,22 +2777,22 @@ watch(
                   <td>{{ formatTime(entry.entryTime) }}</td>
                   <td class="sheet-table__title">
                     <div class="stats-search-title-cell">
-                      <strong>{{ entry.title }}</strong>
-                      <small v-if="paymentInfoLabel(entry)">{{ paymentInfoLabel(entry) }}</small>
-                      <small v-if="adjustmentLabel(entry)">{{ adjustmentLabel(entry) }}<template v-if="entry.adjustmentOriginId"> · 원거래 #{{ entry.adjustmentOriginId }}</template></small>
-                      <span v-if="entry.memo" class="stats-search-title-cell__memo">{{ entry.memo }}</span>
+                      <strong>{{ hidden ? '거래' : entry.title }}</strong>
+                      <small v-if="!hidden && paymentInfoLabel(entry)">{{ paymentInfoLabel(entry) }}</small>
+                      <small v-if="!hidden && adjustmentLabel(entry)">{{ adjustmentLabel(entry) }}<template v-if="entry.adjustmentOriginId"> · 원거래 #{{ entry.adjustmentOriginId }}</template></small>
+                      <span v-if="!hidden && entry.memo" class="stats-search-title-cell__memo">{{ entry.memo }}</span>
                     </div>
                   </td>
                   <td class="sheet-table__category">{{ entry.categoryGroupName }}<template v-if="entry.categoryDetailName"> / {{ entry.categoryDetailName }}
 </template></td>
                   <td class="sheet-table__textwrap">{{ entry.paymentMethodName }}</td>
                   <td :class="entry.entryType === 'INCOME' ? 'is-income' : 'is-expense'">
-                    {{ formatCurrency(entry.amount) }}
+                    {{ hidden ? '•••' : formatCurrency(entry.amount) }}
                   </td>
 </template>
                 <td>
                   <div class="sheet-table__actions">
-                    <template v-if="editingSearchEntryId === entry.id">
+                    <template v-if="!hidden && editingSearchEntryId === entry.id">
                       <button
                         type="button"
                         class="button button--primary"
@@ -2781,12 +2804,12 @@ watch(
                       <button type="button" class="button button--ghost" @click="cancelSearchEntryEdit">취소</button>
 </template>
                     <template v-else>
-                      <button v-if="ledgerEntryCapabilities(entry).editMode === 'FULL'" type="button" class="button button--ghost" @click="startSearchEntryEdit(entry)">수정</button>
-                      <button type="button" class="button button--ghost" @click="emit('move-search-entry', entry)">이동</button>
+                      <button v-if="!hidden && ledgerEntryCapabilities(entry).editMode === 'FULL'" type="button" class="button button--ghost" @click="startSearchEntryEdit(entry)">수정</button>
+                      <button v-if="!hidden" type="button" class="button button--ghost" @click="emit('move-search-entry', entry)">이동</button>
 </template>
                     <button v-if="ledgerEntryCapabilities(entry).canDelete" type="button" class="button button--danger" @click="emit('delete-search-entry', entry)">삭제</button>
                   </div>
-                  <p v-if="editingSearchEntryId === entry.id && searchEditErrors.length" class="stats-search-edit__hint">
+                  <p v-if="!hidden && editingSearchEntryId === entry.id && searchEditErrors.length" class="stats-search-edit__hint">
                     {{ searchEditErrors.join(', ') }} 값을 확인해 주세요.
                   </p>
                 </td>
@@ -2874,12 +2897,12 @@ watch(
                 </td>
                 <td>{{ formatFullDate(entry.entryDate) }}</td>
                 <td>{{ formatTime(entry.entryTime) }}</td>
-                <td class="sheet-table__title">{{ entry.title }}<small v-if="paymentInfoLabel(entry)"> · {{ paymentInfoLabel(entry) }}</small></td>
+                <td class="sheet-table__title">{{ hidden ? '거래' : entry.title }}<small v-if="!hidden && paymentInfoLabel(entry)"> · {{ paymentInfoLabel(entry) }}</small></td>
                 <td class="sheet-table__category">{{ entry.categoryGroupName }}<template v-if="entry.categoryDetailName"> / {{ entry.categoryDetailName }}
 </template></td>
                 <td class="sheet-table__textwrap">{{ entry.paymentMethodName }}</td>
                 <td :class="entry.entryType === 'INCOME' ? 'is-income' : 'is-expense'">
-                  {{ formatCurrency(entry.amount) }}
+                  {{ hidden ? '•••' : formatCurrency(entry.amount) }}
                 </td>
                 <td>
                   <div class="sheet-table__actions">
@@ -2916,6 +2939,7 @@ watch(
       </section>
 </template>
 
+    <template v-else-if="hidden"><p>금액 숨김 중에는 분석을 표시하지 않습니다.</p></template>
     <template v-else-if="route === 'stats-insights'">
       <section class="analysis-context">
         <div class="analysis-context__heading">
@@ -3126,7 +3150,7 @@ watch(
   </div>
 
   <Teleport to="body">
-    <div v-if="aiAnalysisModalOpen" v-show="!aiResultModalOpen" class="ledger-ai-modal" @keydown.esc="closeAiAnalysisModal" @wheel.stop>
+    <div v-if="aiAnalysisModalOpen && !hidden" v-show="!aiResultModalOpen" class="ledger-ai-modal" @keydown.esc="closeAiAnalysisModal" @wheel.stop>
       <section id="ledger-ai-analysis-dialog" class="ledger-ai-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-ai-modal-title">
         <header class="ledger-ai-modal__header">
           <div>
@@ -3176,7 +3200,7 @@ watch(
     </div>
   </Teleport>
   <Teleport to="body">
-    <div v-if="aiResultModalOpen && aiHasResult" class="ai-result-modal" @keydown.esc="closeAiResultModal">
+    <div v-if="aiResultModalOpen && aiHasResult && !hidden" class="ai-result-modal" @keydown.esc="closeAiResultModal">
       <section id="ledger-ai-result-dialog" class="ai-result-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ai-result-modal-title">
         <header class="ai-result-modal__header">
           <div>

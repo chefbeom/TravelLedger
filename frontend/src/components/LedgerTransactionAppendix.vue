@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   appendix: { type: Object, required: true },
@@ -31,6 +34,8 @@ const amount = value => `${preciseWon.format(value)}원`
 </script>
 
 <template>
+  <p v-if="hidden">금액 숨김 중에는 이 분석을 표시하지 않습니다.</p>
+  <template v-else>
   <section id="deep-transaction-appendix" class="deep-appendix" tabindex="-1">
     <h3>부록 · 집계에 사용한 거래 명세</h3>
     <p>분석 시점에 기록된 지출입니다. 삭제·집계 제외 거래는 포함하지 않으며, 수입·메모는 명세에 표시하지 않습니다. 전년 동기 비교의 ‘공통 월’에 포함된 거래와 확인 대상은 근거 표시로 구분합니다.</p>
@@ -63,6 +68,7 @@ const amount = value => `${preciseWon.format(value)}원`
       <p v-else>기록된 지출이 없습니다.</p>
     </section>
   </section>
+  </template>
 </template>
 
 <style scoped>

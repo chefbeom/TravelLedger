@@ -44,7 +44,7 @@ const timelineArea = ref(null)
 watch(() => props.date, () => { showDetailed.value = false; if (timelineArea.value) timelineArea.value.scrollTop = 0 })
 const ICON = { ledger: 'ledger', places: 'places', travel: 'travel', routes: 'routes', events: 'events' }
 function tileLabel(item) {
-  return [item.timeLabel, item.title, item.amount && (props.hideAmounts ? '금액 숨김' : item.amount.text)].filter(Boolean).join(' · ')
+  return props.hideAmounts ? '숨겨진 기록' : [item.timeLabel, item.title, item.amount && item.amount.text].filter(Boolean).join(' · ')
 }
 </script>
 
@@ -69,7 +69,7 @@ function tileLabel(item) {
       </div>
       <div v-if="showDiaryCard" class="integrated-calendar__diary-card" @click="emit('open-diary')">
         <div class="integrated-calendar__diary-caption">{{ diaryCaption }}</div>
-        <p v-if="diary.status === 'ready'" id="integrated-calendar-diary-excerpt" class="integrated-calendar__diary-excerpt">{{ excerpt }}</p>
+        <p v-if="diary.status === 'ready'" id="integrated-calendar-diary-excerpt" class="integrated-calendar__diary-excerpt">{{ hideAmounts ? '일기 내용 숨김' : excerpt }}</p>
         <div v-else-if="diary.status === 'error'" class="integrated-calendar__diary-note">일기 미리보기를 불러오지 못했습니다.</div>
         <div v-else class="integrated-calendar__diary-bars" aria-hidden="true"><div /><div /></div>
       </div>
@@ -83,10 +83,10 @@ function tileLabel(item) {
         <li role="presentation" class="integrated-calendar__timeline-group">{{ group.label }}</li>
         <template v-if="tiles">
           <li v-for="item in group.items" :key="item.key" class="integrated-calendar__tile" :data-layer="item.layer">
-            <button type="button" :aria-label="tileLabel(item)" :title="tileLabel(item)" :disabled="sharedBusy && item.primary.action.type === 'shared-travel'" @click="emit('open', item.primary.action, item)">
+            <button type="button" :aria-label="tileLabel(item)" :title="tileLabel(item)" :disabled="hideAmounts || sharedBusy && item.primary.action.type === 'shared-travel'" @click="emit('open', item.primary.action, item)">
               <span v-if="item.amount" class="integrated-calendar__tile-amount" :data-tone="hideAmounts ? null : item.amount.tone" :data-struck="!hideAmounts && item.amount.struck ? 'true' : null">{{ hideAmounts ? '•••' : item.amount.text }}</span>
-              <img v-else-if="item.thumb?.src" :src="item.thumb.src" alt="" width="48" height="48" loading="lazy" decoding="async" />
-              <template v-else><CalendarIcon :name="item.shared ? 'shared' : ICON[item.layer]" :size="14" /><span class="integrated-calendar__tile-label">{{ item.title }}</span></template>
+              <img v-else-if="!hideAmounts && item.thumb?.src" :src="item.thumb.src" alt="" width="48" height="48" loading="lazy" decoding="async" />
+              <template v-else><CalendarIcon :name="item.shared ? 'shared' : ICON[item.layer]" :size="14" /><span class="integrated-calendar__tile-label">{{ hideAmounts ? '숨겨진 기록' : item.title }}</span></template>
             </button>
           </li>
         </template>

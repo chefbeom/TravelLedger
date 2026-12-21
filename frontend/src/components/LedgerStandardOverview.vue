@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 import LedgerReportBars from './LedgerReportBars.vue'
 
 const props = defineProps({
@@ -70,6 +73,8 @@ const chart = computed(() => {
 </script>
 
 <template>
+  <p v-if="hidden">금액 숨김 중에는 이 분석을 표시하지 않습니다.</p>
+  <template v-else>
   <section class="general-overview" aria-labelledby="general-overview-heading">
     <h3 id="general-overview-heading">핵심 결론과 다음 행동</h3>
     <div class="general-overview-grid">
@@ -146,6 +151,7 @@ const chart = computed(() => {
       <template v-else>{{ brief.leading.label }} 합계가 가장 크지만 이 기록에는 분류별 건수 정보가 없어, 금액 기준으로만 판단합니다.</template>
     </p>
   </section>
+  </template>
 </template>
 
 <style scoped>

@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 import LedgerReportBars from './LedgerReportBars.vue'
 
 const props = defineProps({ report: { type: Object, required: true }, formatCurrency: { type: Function, required: true } })
@@ -43,6 +46,8 @@ function direction(value) { return value > 0.000001 ? '높았습니다' : value 
 </script>
 
 <template>
+  <p v-if="hidden">금액 숨김 중에는 이 분석을 표시하지 않습니다.</p>
+  <template v-else>
   <section class="summary-report-content" aria-label="한 장 소비 요약">
     <div class="summary-report-hero">
       <span>집계 기간 {{ dateRange(report.effectivePeriod) }}</span>
@@ -89,6 +94,7 @@ function direction(value) { return value > 0.000001 ? '높았습니다' : value 
       <p v-else>먼저 집계 기간에 누락된 거래가 있는지 확인하세요.</p>
     </div>
   </section>
+  </template>
 </template>
 
 <style scoped>

@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { PERSONALIZATION_SECTIONS } from '../lib/calendarPersonalization'
 const props = defineProps({
   open: Boolean, section: { type: String, default: 'dashboard' }, busy: Boolean, loading: Boolean,
@@ -100,6 +102,7 @@ function switchTab(event, index) {
                 <label><span><strong>합계 표시</strong><small>달력 상단의 월간·주간 수입, 지출, 수지를 표시합니다.</small></span><input role="switch" type="checkbox" aria-label="합계 표시" :checked="preferences.calendarTotalsVisible" @change="preference('calendarTotalsVisible', $event.target.checked)"></label>
               </div>
             </template>
+            <p v-else-if="section === 'widgets' && hidden" role="status">금액 숨김 중에는 기존 위젯 설정과 미리보기를 표시하지 않습니다.</p>
             <template v-else-if="section === 'widgets'">
               <div class="personalization-section-title"><div><h3>집계 위젯</h3><p class="personalization-description">선택한 위젯 하나만 편집합니다. 최대 6개 구성은 유지됩니다.</p></div><button class="button button--secondary" :disabled="!widgets.some(item => item.kind === 'NONE')" @click="emit('add-widget')">위젯 추가</button></div>
               <div class="personalization-widget-list" aria-label="집계 위젯 선택"><button v-for="(item, index) in widgets" :key="item.id || index" :aria-pressed="selectedIndex === index" :class="{ 'is-active': selectedIndex === index }" @click="emit('select-widget', index)"><strong>{{ index + 1 }}. {{ item.title || cards[index]?.title || '빈 슬롯' }}</strong><small>{{ item.kind === 'NONE' ? '사용 안 함' : item.hidden ? '숨김' : '표시 중' }}</small></button></div>

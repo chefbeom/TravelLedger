@@ -1,6 +1,5 @@
 <script setup>
 import { formatMonthDay } from '../../lib/integratedCalendarView.js'
-import CalendarIcon from './CalendarIcon.vue'
 import InfoTip from './InfoTip.vue'
 
 const props = defineProps({
@@ -14,7 +13,6 @@ const props = defineProps({
   hideAmounts: { type: Boolean, default: false },
   currency: { type: Function, required: true },
 })
-const emit = defineEmits(['toggle-hide'])
 
 const state = source => props.monthSources[source] ? 'ready' : props.monthErrors[source] ? '조회 실패' : '불러오는 중'
 const hasInsight = () => props.layers.ledger && (props.summary.busiestExpenseDay || props.summary.topCategory) || props.layers.places && props.summary.busiestVisitDay
@@ -37,14 +35,13 @@ const TIP = '현재 표시 자료와 필터 기준입니다. 이웃 달 날짜�
       <span v-if="includeShared && layers.travel" class="integrated-calendar__kpi" :class="{ 'integrated-calendar__kpi--minor': !sharedLoading && !sharedFailed }"><span class="integrated-calendar__kpi-label">공유 여행</span> <strong class="integrated-calendar__kpi-value">{{ sharedLoading ? '조회 중' : sharedFailed ? '일부 조회 실패' : `${summary.sharedCount}개` }}</strong><span class="integrated-calendar__kpi-note"> · 합계 제외</span></span>
     </div>
     <div class="integrated-calendar__summary-tools">
-      <button type="button" class="integrated-calendar__control integrated-calendar__icon-button" aria-label="금액 숨기기" :aria-pressed="hideAmounts" @click="emit('toggle-hide')"><CalendarIcon :name="hideAmounts ? 'eye-off' : 'eye'" :size="18" /></button>
       <InfoTip :text="TIP" />
     </div>
     <details v-if="hasInsight()" class="integrated-calendar__insights">
       <summary>요약 더보기</summary>
       <ul>
-        <li v-if="layers.ledger && summary.busiestExpenseDay">지출이 가장 많았던 날 {{ formatMonthDay(summary.busiestExpenseDay.date) }} · {{ currency(summary.busiestExpenseDay.expense) }}</li>
-        <li v-if="layers.ledger && summary.topCategory">지출이 가장 많았던 분류 {{ summary.topCategory.name }} · {{ currency(summary.topCategory.amount) }}</li>
+        <li v-if="!hideAmounts && layers.ledger && summary.busiestExpenseDay">지출이 가장 많았던 날 {{ formatMonthDay(summary.busiestExpenseDay.date) }} · {{ currency(summary.busiestExpenseDay.expense) }}</li>
+        <li v-if="!hideAmounts && layers.ledger && summary.topCategory">지출이 가장 많았던 분류 {{ summary.topCategory.name }} · {{ currency(summary.topCategory.amount) }}</li>
         <li v-if="layers.places && summary.busiestVisitDay">장소 기록이 가장 많았던 날 {{ formatMonthDay(summary.busiestVisitDay.date) }} · {{ summary.busiestVisitDay.count }}건</li>
       </ul>
     </details>

@@ -1,6 +1,18 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ADVANCED_SEARCH_FIELDS, summarizeAdvancedSearch, validateAdvancedSearch } from '../lib/ledgerAdvancedSearch'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
+const privateKeywords = reactive({})
+watch(hidden, () => {
+  for (const key of Object.keys(privateKeywords)) delete privateKeywords[key]
+}, { flush: 'sync' })
+
+function updateKeyword(condition, value) {
+  if (hidden.value) privateKeywords[condition.id] = value
+  condition.keyword = value
+}
 
 const emit = defineEmits(['submit'])
 let nextId = 3
@@ -49,6 +61,7 @@ function handleEnter(event) {
 <template>
   <div class="advanced-search">
     <p class="advanced-search__help">검색어를 연결해 원하는 거래를 찾으세요. 제외 검색어가 있는 거래는 모든 결과에서 빠집니다.</p>
+    <p v-if="hidden" class="advanced-search__help">기존 검색어는 숨겨져 있지만 검색에 적용됩니다. 새 값을 입력하거나 지우기를 누르면 해당 조건이 변경됩니다.</p>
     <div v-for="(condition, index) in conditions" :key="condition.id" class="advanced-search__row">
       <label v-if="index > 0" class="advanced-search__connection">
         <span>조건 {{ index + 1 }} 연결</span>
@@ -60,8 +73,9 @@ function handleEnter(event) {
       </label>
       <label class="advanced-search__keyword">
         <span>조건 {{ index + 1 }} 검색어</span>
-        <input :id="`ledger-advanced-keyword-${condition.id}`" v-model="condition.keyword" :aria-label="`조건 ${index + 1} 검색어`" maxlength="80" type="text" placeholder="검색어 입력" @keydown.enter="handleEnter" />
+        <input :id="`ledger-advanced-keyword-${condition.id}`" :value="hidden ? (privateKeywords[condition.id] ?? '') : condition.keyword" :aria-label="`조건 ${index + 1} 검색어`" maxlength="80" type="text" placeholder="검색어 입력" @input="updateKeyword(condition, $event.target.value)" @keydown.enter="handleEnter" />
       </label>
+      <button v-if="hidden" type="button" class="button button--ghost" :aria-label="`조건 ${index + 1} 검색어 지우기`" @click="updateKeyword(condition, '')">검색어 지우기</button>
       <button v-if="index > 0" type="button" class="button button--ghost" :aria-label="`조건 ${index + 1} 삭제`" :disabled="conditions.length <= 2" @click="removeCondition(index)">삭제</button>
     </div>
     <button type="button" class="button button--ghost advanced-search__add" :disabled="conditions.length >= 5" @click="addCondition">조건 추가</button>
@@ -72,7 +86,7 @@ function handleEnter(event) {
       </label>
     </fieldset>
     <div class="advanced-search__summary" role="region" aria-label="검색 조건 미리보기">
-      <p>{{ summary }}</p>
+      <p>{{ hidden ? '검색 조건 숨김' : summary }}</p>
       <p>검색 범위: {{ fieldSummary }}</p>
     </div>
     <p v-if="error" class="advanced-search__error" role="alert">{{ error }}</p>

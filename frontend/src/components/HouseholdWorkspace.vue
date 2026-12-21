@@ -1,5 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { isPreferenceNavigationAllowed } from '../lib/calendarPersonalization'
 import {
   activateCategoryDetail,
@@ -3262,6 +3264,7 @@ function resetEntryForm({ entryDate = calendarAnchorDate.value } = {}) {
 }
 
 function fillEntryForm(entry) {
+  if (hidden.value) return
   editingSplitRevision.value = ''
   entryForm.editingSplit = false
   editingEntryId.value = entry.id
@@ -3289,9 +3292,11 @@ function fillEntryForm(entry) {
 }
 
 async function handleSheetEdit(entry) {
+  if (hidden.value) return
   if (!entry?.splitGroupId) { fillEntryForm(entry); return }
   try {
     const group = await fetchSplitLedgerPayment(entry.splitGroupId)
+    if (hidden.value) return
     const parts = group.parts || []
     if (parts.length < 2 || parts.some(part => part.deletedAt || part.hasAdjustmentHistory || part.adjustmentType)) {
       throw new Error('삭제·환불·결제 취소 이력이 있는 분할 거래는 묶음으로 수정할 수 없습니다. 분할 결제 보기에서 각 수단의 처리 내역을 확인해 주세요.')
@@ -5186,6 +5191,7 @@ async function handleImported(result) {
 }
 
 async function exportEntriesToCsv() {
+  if (hidden.value) return
   const secondaryPin = csvExportPin.value
   if (isSubmitting.value || !/^[0-9]{8}$/.test(secondaryPin)) return
   csvExportPin.value = ''
@@ -5217,6 +5223,7 @@ async function applySavedPersonalization(widgets) {
 
 
 async function submitEntry(shareAfterSave = false) {
+  if (hidden.value && editingEntryId.value) return
   isSubmitting.value = true
   activeSubmit.value = 'entry'
   setFeedback()
@@ -5356,6 +5363,7 @@ async function moveEntryFromSearch(entry) {
 }
 
 async function saveEntryFromSearch({ entry, payload }) {
+  if (hidden.value) return
   if (!entry?.id || !payload) {
     return
   }
@@ -5873,11 +5881,11 @@ async function activatePayment(paymentId) {
 
 <template>
   <div id="household-workspace" class="workspace-stack household-workspace">
-    <RecordShareDialog v-if="entryToShare" kind="LEDGER" :source="entryToShare" @close="entryToShare = null" @shared="entryToShare = null; setFeedback('가계부 공유 요청을 보냈습니다.')" />
-    <LedgerAdjustmentDialog v-if="adjustmentDialog.entry" :entry="adjustmentDialog.entry" :mode="adjustmentDialog.mode"
+    <RecordShareDialog v-if="entryToShare && !hidden" kind="LEDGER" :source="entryToShare" @close="entryToShare = null" @shared="entryToShare = null; setFeedback('가계부 공유 요청을 보냈습니다.')" />
+    <LedgerAdjustmentDialog v-if="adjustmentDialog.entry && !hidden" :entry="adjustmentDialog.entry" :mode="adjustmentDialog.mode"
       :categories="categories" :payment-methods="paymentMethods" :busy="adjustmentDialog.busy" :error="adjustmentDialog.error"
       @close="adjustmentDialog.entry = null" @submit="submitLedgerAdjustment" />
-    <LedgerAdjustmentHistoryDialog v-if="adjustmentHistory.entry" :entry="adjustmentHistory.entry" :items="adjustmentHistory.items"
+    <LedgerAdjustmentHistoryDialog v-if="adjustmentHistory.entry && !hidden" :entry="adjustmentHistory.entry" :items="adjustmentHistory.items"
       :loading="adjustmentHistory.loading" :busy="adjustmentDialog.busy" :error="adjustmentHistory.error"
       @close="adjustmentHistory.entry = null" @reload="loadAdjustmentHistory()" @revert="undoLedgerAdjustment" />
     <div v-if="feedback" class="feedback feedback--success feedback--actionable">
@@ -5948,7 +5956,7 @@ async function activatePayment(paymentId) {
               <span class="field__label">내보내기용 2차 비밀번호</span>
               <input v-model="csvExportPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="숫자 8자리" @keydown.enter.prevent="exportEntriesToCsv" />
             </label>
-            <button class="button button--secondary household-data-actions__menu-button" :disabled="isSubmitting || !/^[0-9]{8}$/.test(csvExportPin)" @click="exportEntriesToCsv">
+            <button class="button button--secondary household-data-actions__menu-button" :disabled="hidden || isSubmitting || !/^[0-9]{8}$/.test(csvExportPin)" @click="exportEntriesToCsv">
               {{ isSubmitting && activeSubmit === 'export-csv' ? 'CSV 내보내는 중...' : `CSV 내보내기 (${csvExportLabel})` }}
             </button>
             <small>취소·되돌린 기록과 금액 0원 기록은 CSV에서 제외됩니다. 환불은 수입으로 내보내며 원거래 연결은 CSV에 포함되지 않습니다.</small>
@@ -6261,7 +6269,7 @@ async function activatePayment(paymentId) {
                 class="classification-delete-modal__entry"
               >
                 <div>
-                  <strong>{{ entry.title }}</strong>
+                  <strong>{{ hidden ? '거래' : entry.title }}</strong>
                   <span>
                     {{ formatShortDate(entry.entryDate) }}
                     <template v-if="entry.entryTime"> {{ entry.entryTime }}</template>
@@ -6270,7 +6278,7 @@ async function activatePayment(paymentId) {
                   </span>
                 </div>
                 <div>
-                  <strong>{{ formatCurrency(entry.amount) }}</strong>
+                  <strong>{{ hidden ? '•••' : formatCurrency(entry.amount) }}</strong>
                   <span>{{ entry.categoryGroupName }} / {{ entry.categoryDetailName || '미분류' }} - {{ entry.paymentMethodName }}</span>
                 </div>
               </article>
@@ -6335,7 +6343,7 @@ async function activatePayment(paymentId) {
           <button
             class="button button--danger"
             type="button"
-            :disabled="classificationDeleteModal.isLoading || classificationDeleteModal.isSubmitting"
+            :disabled="hidden || classificationDeleteModal.isLoading || classificationDeleteModal.isSubmitting"
             @click="confirmClassificationDelete"
           >
             {{ classificationDeleteModal.isSubmitting ? '삭제 중...' : '그래도 삭제' }}
@@ -6344,7 +6352,7 @@ async function activatePayment(paymentId) {
       </section>
     </div>
 
-    <div v-if="ledgerChangeHistory.isOpen" class="travel-modal ledger-history-modal" @keydown.esc="closeLedgerChangeHistoryModal">
+    <div v-if="ledgerChangeHistory.isOpen && !hidden" class="travel-modal ledger-history-modal" @keydown.esc="closeLedgerChangeHistoryModal">
       <section class="travel-modal__dialog ledger-history-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-history-title">
         <div class="travel-modal__header ledger-history-modal__header">
           <div>

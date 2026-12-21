@@ -1,4 +1,6 @@
 <script setup>
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+const { hidden } = useAmountPrivacy()
 import { computed, ref, watch } from 'vue'
 import { reconcileSplitAmounts } from '../lib/splitPayment'
 
@@ -68,7 +70,7 @@ function changePartInstallment(row, event) {
 </script>
 
 <template>
-  <details class="payment-options" :open="editing && (!!form.installmentMonths || form.editingSplit)">
+  <details v-if="!hidden || !editing" class="payment-options" :open="editing && (!!form.installmentMonths || form.editingSplit)">
     <summary>결제 옵션 <small v-if="form.splitMode || form.installmentEnabled">· {{ [form.splitMode && '분할 결제', form.installmentEnabled && '할부'].filter(Boolean).join(' · ') }}</small></summary>
     <div class="payment-options__body">
       <div class="payment-options__choices">

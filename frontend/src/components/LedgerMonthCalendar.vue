@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { buildLedgerCalendarView, calendarMoney, describeCalendarDate, moveCalendarFocus } from '../lib/ledgerCalendarView'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 
 const props = defineProps({
   weeks: { type: Array, required: true },
@@ -18,7 +19,8 @@ const props = defineProps({
 const emit = defineEmits(['select-day', 'open-day'])
 const grid = ref(null)
 const monthView = computed(() => props.periodMode === 'month')
-const view = computed(() => buildLedgerCalendarView(props.weeks, props.amountMode, monthView.value))
+const { hidden } = useAmountPrivacy()
+const view = computed(() => buildLedgerCalendarView(props.weeks, props.amountMode, monthView.value, hidden.value))
 const focusDate = computed(() => view.value.byDate.has(props.selectedDate) ? props.selectedDate : view.value.dates[0])
 const heading = computed(() => {
   const dates = view.value.dates
@@ -97,9 +99,9 @@ onBeforeUnmount(stopPress)
       <dl v-if="showTotals" class="ledger-calendar__totals" :aria-label="monthView ? '월간 합계' : '주간 합계'">
         <div v-for="item in totals" :key="item.kind" class="ledger-calendar__total" :data-kind="item.kind" :data-negative="item.value < 0">
           <dt>{{ item.label }}</dt>
-          <dd :aria-label="`${item.full}원`" :title="`${item.full}원`" :data-long="Math.abs(item.value) >= 1e9">
-            <span class="ledger-calendar__money-full">{{ item.full }}원</span>
-            <span class="ledger-calendar__money-compact" aria-hidden="true">{{ item.compact }}원</span>
+          <dd :aria-label="hidden ? '금액 숨김' : `${item.full}원`" :title="hidden ? undefined : `${item.full}원`" :data-long="!hidden && Math.abs(item.value) >= 1e9">
+            <span class="ledger-calendar__money-full">{{ hidden ? '•••' : `${item.full}원` }}</span>
+            <span class="ledger-calendar__money-compact" aria-hidden="true">{{ hidden ? '•••' : `${item.compact}원` }}</span>
           </dd>
         </div>
       </dl>
@@ -129,10 +131,10 @@ onBeforeUnmount(stopPress)
               <span v-if="day.count" class="ledger-calendar__day-count">{{ day.count }}<span>건</span></span>
             </span>
             <span v-if="day.amounts.length" class="ledger-calendar__metrics" aria-hidden="true">
-              <span v-for="amount in day.amounts" :key="amount.kind" class="ledger-calendar__amount" :data-kind="amount.kind" :data-long="amount.long">
+              <span v-for="amount in day.amounts" :key="amount.kind" class="ledger-calendar__amount" :data-kind="amount.kind" :data-long="!hidden && amount.long">
                 <span class="ledger-calendar__amount-label">{{ amount.label }}</span>
-                <strong class="ledger-calendar__money-full">{{ amount.full }}</strong>
-                <strong class="ledger-calendar__money-compact">{{ amount.compact }}</strong>
+                <strong class="ledger-calendar__money-full">{{ hidden ? '•••' : amount.full }}</strong>
+                <strong class="ledger-calendar__money-compact">{{ hidden ? '•••' : amount.compact }}</strong>
               </span>
             </span>
           </button>

@@ -1,6 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import { formatCurrency } from '../lib/format'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   title: {
@@ -44,9 +47,9 @@ function getRatio(item) {
       <article v-for="item in items" :key="getLabel(item)" class="breakdown-list__item">
         <div class="breakdown-list__row">
           <strong>{{ getLabel(item) }}</strong>
-          <span>{{ formatCurrency(item.totalAmount) }}</span>
+          <span>{{ hidden ? '•••' : formatCurrency(item.totalAmount) }}</span>
         </div>
-        <div class="breakdown-list__bar">
+        <div v-if="!hidden" class="breakdown-list__bar">
           <span :style="{ width: getRatio(item) }" />
         </div>
         <small>{{ item.entryCount }}건</small>

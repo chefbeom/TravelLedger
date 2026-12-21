@@ -1,5 +1,8 @@
 <script setup>
 import { computed, ref, watchPostEffect } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+
+const { hidden } = useAmountPrivacy()
 
 const props = defineProps({
   title: {
@@ -79,7 +82,8 @@ function formatDisplayValue(item) {
       <slot name="controls" />
     </div>
 
-    <div v-if="items.length" ref="chart" :class="['bar-chart', { 'bar-chart--dense': dense }]" :tabindex="startAtLatest ? 0 : undefined" :role="startAtLatest ? 'region' : undefined" :aria-label="startAtLatest ? title : undefined">
+    <p v-if="hidden" class="panel__empty">금액 숨김 중에는 차트를 표시하지 않습니다.</p>
+    <div v-else-if="items.length" ref="chart" :class="['bar-chart', { 'bar-chart--dense': dense }]" :tabindex="startAtLatest ? 0 : undefined" :role="startAtLatest ? 'region' : undefined" :aria-label="startAtLatest ? title : undefined">
       <article v-for="(item, index) in items" :key="`${item.label}-${index}`" class="bar-chart__item" :class="{ 'bar-chart__item--highlight': item.highlight }">
         <div class="bar-chart__value" :title="formatValue(item.value, item)">{{ formatDisplayValue(item) }}</div>
         <div class="bar-chart__track">

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 
 const props = defineProps({
   entries: {
@@ -59,6 +60,9 @@ const props = defineProps({
     default: '',
   },
 })
+const { hidden } = useAmountPrivacy()
+function displayAmount(amount) { return hidden.value ? '금액 숨김' : props.formatCurrency(amount) }
+function editTravelEntry(entry) { if (!hidden.value) emit('edit-travel-entry', entry) }
 
 const emit = defineEmits([
   'select-travel-plan',
@@ -557,7 +561,7 @@ function startTravelEntryFromSelectedDate() {
                 <small>{{ day.count }}건</small>
               </span>
               <strong>{{ day.inTravelRange ? day.dayLabel : '-' }}</strong>
-              <span class="household-travel-ledger__date-card-amount">{{ formatCurrency(day.expense) }}</span>
+              <span class="household-travel-ledger__date-card-amount">{{ displayAmount(day.expense) }}</span>
             </button>
           </div>
         </div>
@@ -575,7 +579,7 @@ function startTravelEntryFromSelectedDate() {
         </div>
         <div class="household-travel-ledger__date-sheet-summary">
           <span>{{ selectedTravelDateEntries.length }}건</span>
-          <strong class="is-expense">{{ formatCurrency(selectedTravelDateTotal) }}</strong>
+          <strong class="is-expense">{{ displayAmount(selectedTravelDateTotal) }}</strong>
         </div>
       </div>
       <div v-if="selectedTravelDateEntries.length" class="sheet-table-wrap household-travel-ledger__date-sheet-table">
@@ -593,17 +597,17 @@ function startTravelEntryFromSelectedDate() {
           <tbody>
             <tr v-for="entry in selectedTravelDateEntries" :key="entry.id">
               <td>{{ formatTime(entry.entryTime) }}</td>
-              <td>{{ entry.title }}</td>
+              <td>{{ hidden ? '기록 제목 숨김' : entry.title }}</td>
               <td>{{ getEntryCategoryLabel(entry) }}</td>
               <td>{{ entry.paymentMethodName || '-' }}</td>
-              <td class="is-expense">{{ formatCurrency(entry.amount) }}</td>
+              <td class="is-expense">{{ displayAmount(entry.amount) }}</td>
               <td>
                 <div class="household-travel-ledger__entry-actions">
                   <button
                     v-if="canLinkTravelRecord(entry)"
                     class="button button--primary"
                     type="button"
-                    :disabled="String(linkingTravelEntryId) === String(entry.id)"
+                    :disabled="hidden || String(linkingTravelEntryId) === String(entry.id)"
                     @click="emit('link-travel-entry', entry)"
                   >
                     {{ String(linkingTravelEntryId) === String(entry.id) ? '연결 중' : '여행 기록 연결' }}
@@ -612,11 +616,12 @@ function startTravelEntryFromSelectedDate() {
                     v-if="entry.travelRecordId"
                     class="button button--secondary"
                     type="button"
+                    :disabled="hidden"
                     @click="emit('open-travel-record-location', entry)"
                   >
                     위치 설정
                   </button>
-                  <button class="button button--secondary" type="button" @click="emit('edit-travel-entry', entry)">
+                  <button class="button button--secondary" type="button" :disabled="hidden" @click="editTravelEntry(entry)">
                     수정
                   </button>
                 </div>
@@ -662,14 +667,14 @@ function startTravelEntryFromSelectedDate() {
       >
         <span>{{ type.label }}</span>
         <strong>{{ type.count }}건</strong>
-        <small>{{ formatCurrency(type.expense) }}</small>
+        <small>{{ displayAmount(type.expense) }}</small>
       </button>
     </div>
 
     <div class="household-travel-ledger__summary">
       <article class="household-travel-ledger__summary-card">
         <span>여행 지출 합계</span>
-        <strong class="is-expense">{{ formatCurrency(totalExpense) }}</strong>
+        <strong class="is-expense">{{ displayAmount(totalExpense) }}</strong>
         <small>{{ travelEntries.length }}건</small>
       </article>
       <article class="household-travel-ledger__summary-card">
@@ -684,7 +689,7 @@ function startTravelEntryFromSelectedDate() {
       </article>
       <article class="household-travel-ledger__summary-card">
         <span>평균 지출</span>
-        <strong>{{ formatCurrency(averageAmount) }}</strong>
+        <strong>{{ displayAmount(averageAmount) }}</strong>
         <small>{{ activeTravelType === 'all' ? '전체 여행 거래 기준' : '선택한 유형 기준' }}</small>
       </article>
     </div>
@@ -693,6 +698,7 @@ function startTravelEntryFromSelectedDate() {
       <button class="button button--primary" type="button" @click="startTravelEntryFromSelectedDate">여행 지출 입력</button>
       <button class="button button--ghost" type="button" @click="openTravelSearch">검색에서 자세히 보기</button>
     </div>
+    <p v-if="hidden" role="status">금액 숨김 중에는 기존 거래 수정과 여행 기록 연결을 할 수 없습니다.</p>
 
     <div class="household-travel-ledger__content">
       <section class="panel panel--compact household-travel-ledger__panel">
@@ -701,13 +707,14 @@ function startTravelEntryFromSelectedDate() {
             <h3>분류별 여행 지출</h3>
           </div>
         </div>
-        <div v-if="topCategoryRows.length" class="household-travel-ledger__rows">
+        <p v-if="hidden" class="panel__empty">금액 숨김 중에는 지출 순위를 표시하지 않습니다.</p>
+        <div v-else-if="topCategoryRows.length" class="household-travel-ledger__rows">
           <div v-for="row in topCategoryRows" :key="row.label" class="household-travel-ledger__row">
             <div>
               <strong>{{ row.label }}</strong>
-              <small>{{ row.count }}건 · 지출 {{ formatCurrency(row.expense) }}</small>
+              <small>{{ row.count }}건 · 지출 {{ displayAmount(row.expense) }}</small>
             </div>
-            <span class="is-expense">{{ formatCurrency(row.expense) }}</span>
+            <span class="is-expense">{{ displayAmount(row.expense) }}</span>
           </div>
         </div>
         <p v-else class="panel__empty">여행 관련 거래가 아직 없습니다.</p>
@@ -723,9 +730,9 @@ function startTravelEntryFromSelectedDate() {
           <div v-for="row in monthFlowRows" :key="row.monthKey" class="household-travel-ledger__flow-row">
             <div>
               <strong>{{ row.label }}</strong>
-              <small>{{ row.count }}건 · 지출 {{ formatCurrency(row.expense) }}</small>
+              <small>{{ row.count }}건 · 지출 {{ displayAmount(row.expense) }}</small>
             </div>
-            <span class="household-travel-ledger__flow-track">
+            <span v-if="!hidden" class="household-travel-ledger__flow-track">
               <i :style="{ width: `${row.percent}%` }"></i>
             </span>
           </div>
@@ -753,16 +760,16 @@ function startTravelEntryFromSelectedDate() {
             <tbody>
               <tr v-for="entry in recentEntries" :key="entry.id">
                 <td>{{ formatShortDate(entry.entryDate) }} {{ formatTime(entry.entryTime) }}</td>
-                <td>{{ entry.title }}</td>
+                <td>{{ hidden ? '기록 제목 숨김' : entry.title }}</td>
                 <td>{{ getEntryCategoryLabel(entry) }}</td>
-                <td class="is-expense">{{ formatCurrency(entry.amount) }}</td>
+                <td class="is-expense">{{ displayAmount(entry.amount) }}</td>
                 <td>
                   <div class="household-travel-ledger__entry-actions">
                     <button
                       v-if="canLinkTravelRecord(entry)"
                       class="button button--primary"
                       type="button"
-                      :disabled="String(linkingTravelEntryId) === String(entry.id)"
+                      :disabled="hidden || String(linkingTravelEntryId) === String(entry.id)"
                       @click="emit('link-travel-entry', entry)"
                     >
                       {{ String(linkingTravelEntryId) === String(entry.id) ? '연결 중' : '여행 기록 연결' }}
@@ -774,6 +781,7 @@ function startTravelEntryFromSelectedDate() {
                       v-if="entry.travelRecordId"
                       class="button button--secondary"
                       type="button"
+                      :disabled="hidden"
                       @click="emit('open-travel-record-location', entry)"
                     >
                       위치 설정
@@ -781,7 +789,7 @@ function startTravelEntryFromSelectedDate() {
                     <button class="button button--ghost" type="button" @click="emit('view-travel-entry-date', entry)">
                       이동
                     </button>
-                    <button class="button button--secondary" type="button" @click="emit('edit-travel-entry', entry)">
+                    <button class="button button--secondary" type="button" :disabled="hidden" @click="editTravelEntry(entry)">
                       수정
                     </button>
                   </div>

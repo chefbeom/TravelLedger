@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { createRecordShare, fetchCategories, fetchPaymentMethods, fetchRecordShareGroups } from '../lib/api'
 import { buildLedgerShareDraft, buildLedgerShareOverride } from '../lib/recordSharing'
+import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 
 const props = defineProps({ kind: { type: String, required: true }, source: { type: Object, required: true }, currentUserId: { type: [String, Number], default: '' } })
 const emit = defineEmits(['close', 'shared'])
+const { hidden } = useAmountPrivacy()
 const groups = ref([])
 const groupId = ref('')
 const selected = ref([])
@@ -51,7 +53,7 @@ onMounted(async () => {
   finally { busy.value = false }
 })
 async function submit() {
-  if (busy.value) return
+  if (busy.value || hidden.value) return
   if (editing.value && !catalogsLoaded.value) { error.value = '분류·결제수단을 불러온 뒤 다시 요청해 주세요.'; return }
   if (!group.value || !selectedRecipients.value.length || selectedRecipients.value.length > 50) {
     error.value = '공유할 그룹과 받는 사람을 선택해 주세요. 한 번에 최대 50명까지 선택할 수 있습니다.'
@@ -79,9 +81,10 @@ async function submit() {
     <div class="record-share-modal" @click.self="!busy && emit('close')" @keydown.esc="!busy && emit('close')">
       <form class="panel record-share-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="share-record-title" @submit.prevent="submit">
         <div class="panel__header"><h2 id="share-record-title">기록 공유</h2><button class="button button--ghost" type="button" :disabled="busy" @click="emit('close')">닫기</button></div>
-        <strong>{{ source.title || source.name }}</strong>
+        <strong>{{ hidden ? '기록 제목 숨김' : (source.title || source.name) }}</strong>
+        <p v-if="hidden" role="status">금액 숨김을 해제한 뒤 공유 내용을 확인하고 요청할 수 있습니다.</p>
         <p>{{ kind === 'LEDGER' ? '받는 사람이 내용을 확인하고 승인해야 자신의 가계부에 등록됩니다.' : '받는 사람이 수락한 뒤 여행을 읽기 전용으로 볼 수 있습니다.' }}</p>
-        <section v-if="kind === 'LEDGER'" class="record-share-section record-share-content" aria-labelledby="share-content-title">
+        <section v-if="kind === 'LEDGER' && !hidden" class="record-share-section record-share-content" aria-labelledby="share-content-title">
           <h3 id="share-content-title">공유할 거래 내용</h3>
           <div class="record-share-content__modes" role="radiogroup" aria-label="거래 공유 방식">
             <label><input v-model="contentMode" type="radio" value="original" :disabled="busy" />원본 그대로 공유</label>
@@ -117,7 +120,7 @@ async function submit() {
           <p v-if="!recipients.length" class="panel__empty">선택할 다른 멤버가 없습니다. 공유 그룹 관리에서 멤버를 추가해 주세요.</p>
           <p v-if="recipients.length > 50" class="record-share-hint">한 번에 최대 50명까지 선택할 수 있습니다.</p>
         </section>
-        <label v-if="kind === 'LEDGER'" class="field record-share-memo-field">
+        <label v-if="kind === 'LEDGER' && !hidden" class="field record-share-memo-field">
           <span>공유 메모 (선택)</span>
           <textarea v-model="shareMemo" maxlength="500" rows="3" :disabled="busy" placeholder="예: 당신 카드로 결제한 저녁 식사예요." aria-label="공유 메모 (선택)" aria-describedby="share-memo-help share-memo-count" />
           <small id="share-memo-help" class="record-share-hint">선택한 받는 사람에게 전달됩니다. 거래 메모와 별도로 표시되며, 내 가계부에 자동으로 복사되지 않습니다.</small>
@@ -125,7 +128,7 @@ async function submit() {
         </label>
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-if="selectedRecipients.length" class="record-share-hint" aria-live="polite">받는 사람: {{ selectedRecipients.map((member) => `${member.displayName} (${member.loginId})`).join(', ') }}</p>
-        <button class="button button--primary" type="submit" :disabled="busy || !group || !selectedRecipients.length || editing && !catalogsLoaded">{{ busy ? '처리 중…' : `${selectedRecipients.length}명에게 공유 요청` }}</button>
+        <button class="button button--primary" type="submit" :disabled="hidden || busy || !group || !selectedRecipients.length || editing && !catalogsLoaded">{{ busy ? '처리 중…' : `${selectedRecipients.length}명에게 공유 요청` }}</button>
       </form>
     </div>
   </Teleport>

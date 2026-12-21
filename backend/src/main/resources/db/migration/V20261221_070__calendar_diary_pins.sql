@@ -1,0 +1,1 @@
+ALTER TABLE calendar_diaries ADD COLUMN IF NOT EXISTS pins_json TEXT NULL;

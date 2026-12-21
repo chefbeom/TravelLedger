@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -34,6 +35,9 @@ public class DiaryAssistRateLimiter {
 
     private record LocalWindow(long expiresAtEpochSecond, AtomicInteger count) {}
 
+    private final String keyPrefix;
+    private final IntSupplier shortLimit;
+    private final IntSupplier dailyLimit;
     private final DiaryAssistProperties properties;
     private final Clock clock;
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
@@ -46,6 +50,14 @@ public class DiaryAssistRateLimiter {
     }
 
     DiaryAssistRateLimiter(DiaryAssistProperties properties, Clock clock) {
+        this("calen:diary-assist:rl", properties::getShortWindowLimit, properties::getDailyLimit, properties, clock);
+    }
+
+    /** Separate counters and in-flight set for another workflow that shares the same window lengths. */
+    DiaryAssistRateLimiter(String keyPrefix, IntSupplier shortLimit, IntSupplier dailyLimit, DiaryAssistProperties properties, Clock clock) {
+        this.keyPrefix = keyPrefix;
+        this.shortLimit = shortLimit;
+        this.dailyLimit = dailyLimit;
         this.properties = properties;
         this.clock = clock;
     }
@@ -70,16 +82,16 @@ public class DiaryAssistRateLimiter {
             long windowSeconds = Math.max(1L, properties.getShortWindow().toSeconds());
             long windowIndex = nowSecond / windowSeconds;
             long shortEnd = (windowIndex + 1) * windowSeconds;
-            long shortCount = increment("calen:diary-assist:rl:5m:" + userId + ":" + windowIndex,
+            long shortCount = increment(keyPrefix + ":5m:" + userId + ":" + windowIndex,
                     properties.getShortWindow().plus(SHORT_TTL_MARGIN), shortEnd);
-            if (shortCount > properties.getShortWindowLimit()) {
+            if (shortCount > shortLimit.getAsInt()) {
                 throw DiaryAssistException.rateLimited(remaining(shortEnd, nowSecond));
             }
 
             LocalDate kstDate = now.atZone(KST).toLocalDate();
             long dayEnd = kstDate.plusDays(1).atStartOfDay(KST).toEpochSecond();
-            long dayCount = increment("calen:diary-assist:rl:day:" + userId + ":" + DAY.format(kstDate), DAILY_TTL, dayEnd);
-            if (dayCount > properties.getDailyLimit()) {
+            long dayCount = increment(keyPrefix + ":day:" + userId + ":" + DAY.format(kstDate), DAILY_TTL, dayEnd);
+            if (dayCount > dailyLimit.getAsInt()) {
                 throw DiaryAssistException.rateLimited(remaining(dayEnd, nowSecond));
             }
         } catch (RuntimeException exception) {

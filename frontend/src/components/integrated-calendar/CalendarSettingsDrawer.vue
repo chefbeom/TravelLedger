@@ -50,6 +50,7 @@ function onUndatedToggle(event) {
     <div class="integrated-calendar__drawer-body">
       <header class="integrated-calendar__drawer-head">
         <h2 id="integrated-calendar-drawer-title">필터와 공유 설정</h2>
+        <span class="integrated-calendar__privacy-slot" data-amount-privacy-slot></span>
         <button type="button" class="integrated-calendar__drawer-x" aria-label="닫기" @click="emit('close')"><CalendarIcon name="close" :size="18" /></button>
       </header>
       <div class="integrated-calendar__drawer-scroll">
@@ -109,7 +110,7 @@ function onUndatedToggle(event) {
 <style scoped>
 .integrated-calendar__drawer-body { box-sizing: border-box; width: 100%; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .integrated-calendar__drawer-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .75rem 1rem; border-bottom: 1px solid var(--ic-line); }
-.integrated-calendar__drawer-head h2 { margin: 0; font-size: 1.125rem; }
+.integrated-calendar__drawer-head h2 { margin: 0 auto 0 0; min-width: 0; font-size: 1.125rem; }
 .integrated-calendar__drawer-x { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
 .integrated-calendar__drawer-scroll { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1rem; padding: 1rem; min-height: 0; }
 .integrated-calendar__drawer-scroll p { margin: 0; }

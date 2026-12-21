@@ -87,6 +87,7 @@ const KIND_META = {
   LEDGER_ENTRY: { kindLabel: '가계부', icon: 'ledger' },
   TRAVEL_RECORD: { kindLabel: '여행', icon: 'travel' },
   PLACE_VISIT: { kindLabel: '위치', icon: 'places' },
+  DIARY_PIN: { kindLabel: '핀', icon: 'places' },
 }
 export function diaryKindMeta(kind) { return KIND_META[kind] || { kindLabel: '기록', icon: 'events' } }
 

@@ -5,7 +5,7 @@ import { pushEscape } from '../../lib/integratedCalendarEscape.js'
 const props = defineProps({
   labelledby: { type: String, default: null },
   label: { type: String, default: null },
-  variant: { type: String, default: 'center' }, // center | wide | split | drawer | sheet | fullscreen
+  variant: { type: String, default: 'center' }, // center | wide | split | split-wide | drawer | sheet | fullscreen
   role: { type: String, default: 'dialog' }, // dialog | alertdialog
   busy: { type: Boolean, default: false },
   closeOnBackdrop: { type: Boolean, default: true },
@@ -62,6 +62,7 @@ function onClick(event) {
 .integrated-calendar__dialog--sheet { margin: auto 0 0 0; width: 100vw; max-width: 100vw; max-height: 85dvh; border-width: 1px 0 0; }
 .integrated-calendar__dialog--wide { width: min(46rem, calc(100vw - 2rem)); height: min(88dvh, 52rem); max-height: 88dvh; overflow: hidden; }
 .integrated-calendar__dialog--split { width: min(76rem, calc(100vw - 2rem)); height: min(88dvh, 52rem); max-height: 88dvh; overflow: hidden; }
+.integrated-calendar__dialog--split-wide { width: min(92rem, calc(100vw - 2rem)); height: min(88dvh, 52rem); max-height: 88dvh; overflow: hidden; }
 .integrated-calendar__dialog--fullscreen { margin: 0; width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-width: 0; overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .integrated-calendar__dialog--drawer[open] { animation: ic-slide-left .18s ease-out; }

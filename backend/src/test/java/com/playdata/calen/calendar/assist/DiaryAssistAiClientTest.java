@@ -230,4 +230,32 @@ class DiaryAssistAiClientTest {
         assertThat(captor.getValue().provider()).isEqualTo(LedgerAiProvider.OLLAMA);
         assertThat(captor.getValue().baseUrl()).isEqualTo("http://127.0.0.1:1234");
     }
+    @Test
+    void completeUsesPlaceSchemaAndWorkflowTag() {
+        String placesOk = "{\"choices\":[{\"message\":{\"content\":\"{\\\"places\\\":[]}\"}}]}";
+        expectations = s -> s.expect(once(), requestTo(CHAT))
+                .andExpect(jsonPath("$.response_format.json_schema.name").value("diary_places"))
+                .andExpect(jsonPath("$.response_format.json_schema.schema.required[0]").value("places"))
+                .andExpect(jsonPath("$.temperature").value(0.1))
+                .andExpect(jsonPath("$.max_tokens").value(1536))
+                .andRespond(withSuccess(placesOk, MediaType.APPLICATION_JSON));
+        var spec = new DiaryAssistAiClient.ChatSpec(DiaryAssistAiClient.PLACE_WORKFLOW, "diary_places",
+                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), diaryProperties.getPlaceTemperature(),
+                diaryProperties.getPlaceMinMaxTokens(), diaryProperties.getPlaceMaxMaxTokens());
+        String content = client("lmstudio", "qwen-test", "", 4096).complete(PROMPT, spec, raw -> raw);
+        server.verify();
+        assertThat(content).isEqualTo("{\"places\":[]}");
+        assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-places").tag("status", "success").counter().count()).isEqualTo(1.0);
+        assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-assist").counter()).isNull();
+    }
+
+    @Test
+    void completeCountsParseFailureAsFailure() {
+        expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
+        var spec = new DiaryAssistAiClient.ChatSpec(DiaryAssistAiClient.PLACE_WORKFLOW, "diary_places",
+                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), 0.1, 512, 1536);
+        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).complete(PROMPT, spec, raw -> { throw DiaryAssistException.badOutput(); }), "DIARY_ASSIST_BAD_OUTPUT");
+        assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-places").tag("status", "failure").counter().count()).isEqualTo(1.0);
+    }
+
 }

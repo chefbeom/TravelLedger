@@ -68,6 +68,7 @@ function onDiaryChanged(payload) {
   if (payload.deleted) { dates.delete(payload.date); cache.delete(payload.date); forgetAssistInputs(payload.date) }
   else { dates.add(payload.date); cache.set(payload.date, { status: 'ready', text: payload.text ?? '', updatedAt: payload.updatedAt ?? null }) }
   diaryDates.value = dates; diaryExcerpts.value = cache
+  if (payload.placeRecordsCreated) refreshAll()
 }
 async function loadDiaryDates() {
   const seq = ++diaryListSeq

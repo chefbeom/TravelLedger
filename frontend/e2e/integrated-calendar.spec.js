@@ -283,11 +283,15 @@ test('diary hides saved content with global privacy and restores safe previews o
   await expect(dialog.locator('.diary__text img')).toHaveCount(0)
   await dialog.getByRole('button', { name: '삭제', exact: true }).focus()
   await expect(dialog.getByText('기록을 사용할 수 없습니다.')).toBeVisible()
+  // The dialog is wider now (it opens with the diary map), so it reaches the amount-privacy popover that this test left open.
+  const privacyControl = page.locator('.amount-privacy-control')
+  if (await privacyControl.evaluate(node => node.open)) await privacyControl.locator('summary').click()
   // Revealing restores the original links without interpreting the diary as HTML.
   await dialog.getByRole('button', { name: '수정' }).click()
   await expect(dialog.getByRole('button', { name: '‘거래’ → 가계 기록' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '‘삭제’ → 사용할 수 없는 기록' })).toBeVisible()
-  await expect(dialog.locator('img')).toHaveCount(0)
+  // The diary map tiles are images of their own; the diary text must still contain none.
+  await expect(dialog.locator('img:not(.diary-map img)')).toHaveCount(0)
   expect(state.errors).toEqual([])
 })
 

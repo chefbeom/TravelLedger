@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -32,6 +33,10 @@ import org.springframework.web.client.RestClientResponseException;
 public class DiaryAssistAiClient {
 
     private static final String WORKFLOW = "diary-assist";
+    static final String PLACE_WORKFLOW = "diary-places";
+
+    /** Per-call request shape: JSON schema, sampling temperature and token window. */
+    public record ChatSpec(String workflow, String schemaName, ObjectNode schema, double temperature, int minMaxTokens, int maxMaxTokens) {}
 
     private final LedgerAiAnalysisProperties properties;
     private final DiaryAssistProperties diaryProperties;
@@ -59,8 +64,30 @@ public class DiaryAssistAiClient {
 
     /** Returns validated plain diary text. */
     public String generate(Prompt prompt) {
+        return complete(prompt, diarySpec(), DiaryAssistOutputPolicy::requireUsable);
+    }
+
+    /**
+     * Runs one chat completion on the shared diary-assist connection and hands the raw content to
+     * {@code parse}. Parsing happens inside the metered call so unusable output counts as a failure.
+     */
+    public <T> T complete(Prompt prompt, ChatSpec spec, Function<String, T> parse) {
         LedgerAiFeatureConfig config = properties.featureConfig(LedgerAiFeature.DIARY_ASSIST);
-        return requestQueue.execute(config, () -> call(config, prompt));
+        return requestQueue.execute(config, () -> call(config, prompt, spec, parse));
+    }
+
+    private ChatSpec diarySpec() {
+        ObjectNode definition = objectMapper.createObjectNode();
+        definition.put("type", "object");
+        definition.put("additionalProperties", false);
+        ArrayNode required = definition.putArray("required");
+        required.add("ok");
+        required.add("diary");
+        ObjectNode schemaProperties = definition.putObject("properties");
+        schemaProperties.putObject("ok").put("type", "boolean");
+        schemaProperties.putObject("diary").put("type", "string");
+        return new ChatSpec(WORKFLOW, "diary_assist", definition, diaryProperties.getTemperature(),
+                diaryProperties.getMinMaxTokens(), diaryProperties.getMaxMaxTokens());
     }
 
     Duration effectiveReadTimeout() {
@@ -79,30 +106,30 @@ public class DiaryAssistAiClient {
                 .build();
     }
 
-    private String call(LedgerAiFeatureConfig config, Prompt prompt) {
+    private <T> T call(LedgerAiFeatureConfig config, Prompt prompt, ChatSpec spec, Function<String, T> parse) {
         Timer.Sample sample = meterRegistry == null ? null : Timer.start(meterRegistry);
         try {
             RestClient client = createClient(config);
             String model = resolveModel(client, config);
-            String body = requestChat(client, config, prompt, model);
-            String text = DiaryAssistOutputPolicy.requireUsable(extractContent(body));
-            record(sample, "success");
-            return text;
+            String body = requestChat(client, config, prompt, model, spec);
+            T result = parse.apply(extractContent(body));
+            record(sample, "success", spec.workflow());
+            return result;
         } catch (DiaryAssistException exception) {
-            record(sample, "failure");
+            record(sample, "failure", spec.workflow());
             throw exception;
         } catch (RestClientResponseException exception) {
-            record(sample, "failure");
+            record(sample, "failure", spec.workflow());
             throw DiaryAssistException.providerError();
         } catch (ResourceAccessException exception) {
             boolean timeout = hasCause(exception, SocketTimeoutException.class);
-            record(sample, timeout ? "timeout" : "failure");
+            record(sample, timeout ? "timeout" : "failure", spec.workflow());
             throw timeout ? DiaryAssistException.timeout() : DiaryAssistException.unreachable();
         } catch (RestClientException exception) {
-            record(sample, "failure");
+            record(sample, "failure", spec.workflow());
             throw DiaryAssistException.providerError();
         } catch (JsonProcessingException exception) {
-            record(sample, "failure");
+            record(sample, "failure", spec.workflow());
             throw DiaryAssistException.badOutput();
         }
     }
@@ -154,17 +181,17 @@ public class DiaryAssistAiClient {
         }
     }
 
-    private String requestChat(RestClient client, LedgerAiFeatureConfig config, Prompt prompt, String model) {
+    private String requestChat(RestClient client, LedgerAiFeatureConfig config, Prompt prompt, String model, ChatSpec spec) {
         if (config.usesOllama()) {
-            return post(client, config, ollamaBody(config, prompt, model));
+            return post(client, config, ollamaBody(config, prompt, model, spec));
         }
         try {
-            return post(client, config, openAiBody(config, prompt, model, true));
+            return post(client, config, openAiBody(config, prompt, model, true, spec));
         } catch (RestClientResponseException exception) {
             if (!isJsonSchemaRejected(exception)) {
                 throw exception;
             }
-            return post(client, config, openAiBody(config, prompt, model, false));
+            return post(client, config, openAiBody(config, prompt, model, false, spec));
         }
     }
 
@@ -179,49 +206,41 @@ public class DiaryAssistAiClient {
         return request.body(body).retrieve().body(String.class);
     }
 
-    private int maxTokens(LedgerAiFeatureConfig config) {
-        int min = diaryProperties.getMinMaxTokens();
-        int max = Math.max(min, diaryProperties.getMaxMaxTokens());
+    private int maxTokens(LedgerAiFeatureConfig config, ChatSpec spec) {
+        int min = spec.minMaxTokens();
+        int max = Math.max(min, spec.maxMaxTokens());
         return Math.min(max, Math.max(min, config.maxTokens()));
     }
 
-    private ObjectNode openAiBody(LedgerAiFeatureConfig config, Prompt prompt, String model, boolean schema) {
+    private ObjectNode openAiBody(LedgerAiFeatureConfig config, Prompt prompt, String model, boolean schema, ChatSpec spec) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", model);
         root.put("stream", false);
         addMessages(root, prompt);
-        root.put("temperature", diaryProperties.getTemperature());
-        root.put("max_tokens", maxTokens(config));
+        root.put("temperature", spec.temperature());
+        root.put("max_tokens", maxTokens(config, spec));
         ObjectNode format = root.putObject("response_format");
         if (schema) {
             format.put("type", "json_schema");
             ObjectNode jsonSchema = format.putObject("json_schema");
-            jsonSchema.put("name", "diary_assist");
+            jsonSchema.put("name", spec.schemaName());
             jsonSchema.put("strict", true);
-            ObjectNode definition = jsonSchema.putObject("schema");
-            definition.put("type", "object");
-            definition.put("additionalProperties", false);
-            ArrayNode required = definition.putArray("required");
-            required.add("ok");
-            required.add("diary");
-            ObjectNode properties = definition.putObject("properties");
-            properties.putObject("ok").put("type", "boolean");
-            properties.putObject("diary").put("type", "string");
+            jsonSchema.set("schema", spec.schema().deepCopy());
         } else {
             format.put("type", "json_object");
         }
         return root;
     }
 
-    private ObjectNode ollamaBody(LedgerAiFeatureConfig config, Prompt prompt, String model) {
+    private ObjectNode ollamaBody(LedgerAiFeatureConfig config, Prompt prompt, String model, ChatSpec spec) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", model);
         root.put("stream", false);
         addMessages(root, prompt);
         root.put("format", "json");
         ObjectNode options = root.putObject("options");
-        options.put("temperature", diaryProperties.getTemperature());
-        options.put("num_predict", maxTokens(config));
+        options.put("temperature", spec.temperature());
+        options.put("num_predict", maxTokens(config, spec));
         return root;
     }
 
@@ -269,20 +288,20 @@ public class DiaryAssistAiClient {
         return value != null && !value.isBlank();
     }
 
-    private void record(Timer.Sample sample, String status) {
+    private void record(Timer.Sample sample, String status, String workflow) {
         if (meterRegistry == null) {
             return;
         }
         Counter.builder("calen.external.workflow.requests")
                 .description("External workflow/client requests")
-                .tag("workflow", WORKFLOW)
+                .tag("workflow", workflow)
                 .tag("status", status)
                 .register(meterRegistry)
                 .increment();
         if (sample != null) {
             sample.stop(Timer.builder("calen.external.workflow.request")
                     .description("External workflow/client request duration")
-                    .tag("workflow", WORKFLOW)
+                    .tag("workflow", workflow)
                     .tag("status", status)
                     .register(meterRegistry));
         }

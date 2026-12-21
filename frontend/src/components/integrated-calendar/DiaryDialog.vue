@@ -9,6 +9,7 @@ import DiaryLinkPicker from './DiaryLinkPicker.vue'
 import DiaryLinkChips from './DiaryLinkChips.vue'
 import DiaryReadView from './DiaryReadView.vue'
 import DiaryAssistPanel from './DiaryAssistPanel.vue'
+import DiaryMapPane from './DiaryMapPane.vue'
 import { deleteCalendarDiary, fetchCalendarDiary, saveCalendarDiary } from '../../lib/api.js'
 import { useMediaQuery } from '../../lib/useMediaQuery.js'
 import {
@@ -16,11 +17,13 @@ import {
   formatClockTime, formatDiarySavedAt, shouldAnnounceDiaryStatus, validateDiaryLink,
 } from '../../lib/calendarDiary.js'
 import { ASSIST_COPY, appendDiaryText } from '../../lib/diaryAssist.js'
+import { PIN_COPY, diaryWorkspaceLayout, linkedPinIds, mergePinServerFields, parsePins, pinLinkOptions, pinsForSave } from '../../lib/diaryPins.js'
 
 const NOTICE = '저장 전 초안은 이 브라우저에 암호화 없이 임시 보관되고, 서버에 저장되면 지워집니다. 같은 브라우저를 쓰는 사람이나 확장 프로그램이 읽을 수 있습니다.'
 const props = defineProps({ date: { type: String, required: true }, todayIso: { type: String, required: true }, userId: { type: [String, Number], required: true }, daySources: { type: Object, required: true }, hideAmounts: Boolean })
 const emit = defineEmits(['close', 'changed'])
 const text = ref(''), links = ref([]), previews = ref([]), version = ref(null)
+const pins = ref([])
 const loading = ref(true), loaded = ref(false), busy = ref(false), error = ref(''), conflict = ref(false), storageError = ref(false)
 const saveState = ref('loading'), savedClock = ref(''), mode = ref('edit'), onlineNow = ref(typeof navigator === 'undefined' ? true : navigator.onLine !== false)
 const drafts = ref([]), editor = ref(null), selection = ref(null), rootEl = ref(null), editButton = ref(null)
@@ -39,11 +42,12 @@ const title = computed(() => diaryTitle(props.date, props.todayIso))
 const dateLabel = computed(() => { const [, m, d] = props.date.split('-').map(Number); return `${m}월 ${d}일` })
 const optionData = computed(() => diaryLinkOptions(props.daySources, { hideAmounts: props.hideAmounts }))
 // Only the current user's day sources are offered; shared sources are excluded.
-const options = computed(() => optionData.value.options)
+const options = computed(() => [...optionData.value.options, ...pinLinkOptions(pins.value)])
 const linkedKeys = computed(() => links.value.map(link => `${link.kind}:${link.id}`))
 function preview(link) { return previews.value.find(p => p.kind === link.kind && String(p.id) === String(link.id)) }
 const chipTitles = computed(() => Object.fromEntries(links.value.map(link => {
   const key = `${link.kind}:${link.id}`, p = preview(link)
+  if (link.kind === 'DIARY_PIN') return [key, pins.value.find(pin => String(pin.id) === String(link.id))?.name || '핀']
   return [key, p ? (p.available ? (p.title || '기록') : '사용할 수 없는 기록') : options.value.find(option => option.key === key)?.title || '기록']
 })))
 // The editor is shown once the diary loaded, or once the user restored a local draft after a failed load.
@@ -71,9 +75,12 @@ const selectionText = computed(() => {
 const compactDiary = useMediaQuery('(max-width: 47.99rem), (max-height: 30rem)')
 const assistOpen = ref(false), assistMounted = ref(false)
 const wideAssist = useMediaQuery('(min-width: 64rem) and (min-height: 30.01rem)')
-const assistLayout = computed(() => wideAssist.value && !compactDiary.value ? 'split' : 'step')
-const variant = computed(() => compactDiary.value ? 'fullscreen' : (assistOpen.value && assistLayout.value === 'split' ? 'split' : 'wide'))
-const showEditorArea = computed(() => !(assistOpen.value && assistLayout.value === 'step'))
+const tripleWide = useMediaQuery('(min-width: 80rem) and (min-height: 30.01rem)')
+const mapOpen = ref(wideAssist.value && !compactDiary.value), mapMounted = ref(mapOpen.value), mapToggle = ref(null), mapPane = ref(null), readView = ref(null), suggestRequest = ref(0)
+const layoutState = computed(() => diaryWorkspaceLayout({ compact: compactDiary.value, column: wideAssist.value && !compactDiary.value, triple: tripleWide.value && !compactDiary.value, mapOpen: mapOpen.value, assistOpen: assistOpen.value }))
+const assistLayout = computed(() => layoutState.value.assistLayout)
+const variant = computed(() => layoutState.value.variant)
+const showEditorArea = computed(() => layoutState.value.showEditor)
 const assistUndo = ref(null) // { text, links, applied, revisionAfter }
 const assistNote = ref(''), assistToggle = ref(null), assistPanel = ref(null)
 let assistNoteFor = ''
@@ -94,7 +101,7 @@ function scanDrafts() {
 function persist() {
   if (!dirty) return true
   try {
-    localStorage.setItem(draftKey, JSON.stringify({ text: text.value, links: links.value, version: version.value, savedAt: Date.now() }))
+    localStorage.setItem(draftKey, JSON.stringify({ text: text.value, links: links.value, pins: pins.value, version: version.value, savedAt: Date.now() }))
     storageError.value = false
     return true
   } catch { storageError.value = true; return false }
@@ -119,7 +126,7 @@ function schedule() {
 }
 watch(() => props.hideAmounts, hidden => {
   if (hidden) {
-    privateNewSession.value = loaded.value && !loading.value && version.value == null && !text.value && !links.value.length && !drafts.value.length && !storageError.value && !dirty
+    privateNewSession.value = loaded.value && !loading.value && version.value == null && !text.value && !links.value.length && !pins.value.length && !drafts.value.length && !storageError.value && !dirty
     if (!privateNewSession.value) clearTimers()
   } else {
     privateNewSession.value = false
@@ -172,7 +179,7 @@ async function flush(keepalive = false) {
   if (!dirty || composing || conflict.value || loading.value || stopped) return inFlight
   if (inFlight) return inFlight
   const sentRevision = revision
-  const payload = { version: version.value, text: text.value, links: links.value.map(link => ({ ...link })) }
+  const payload = { version: version.value, text: text.value, links: links.value.map(link => ({ ...link })), pins: pinsForSave(pins.value) }
   busy.value = true; saveState.value = 'saving'; error.value = ''
   inFlight = (async () => {
     try {
@@ -180,12 +187,13 @@ async function flush(keepalive = false) {
       if (!result || result.version == null) throw new Error('저장 응답에 버전이 없습니다.')
       version.value = result.version
       previews.value = Array.isArray(result.previews) ? result.previews : []
+      const linkedBefore = linkedPinIds(pins.value); pins.value = mergePinServerFields(pins.value, result.pins); const placeRecordsCreated = [...linkedPinIds(pins.value)].some(id => !linkedBefore.has(id))
       if (revision === sentRevision) {
         dirty = false; clearOwnDraft(); saveState.value = 'saved'; savedClock.value = formatClockTime(new Date())
         if (recoveredDraft) { await removeUnchangedDraft(recoveredDraft); recoveredDraft = null; scanDrafts() }
       }
       else { persist(); saveState.value = 'pending' }
-      emit('changed', { date: props.date, deleted: false, version: result.version, text: typeof result.text === 'string' ? result.text : payload.text, updatedAt: result.updatedAt })
+      emit('changed', { date: props.date, deleted: false, version: result.version, text: typeof result.text === 'string' ? result.text : payload.text, updatedAt: result.updatedAt, placeRecordsCreated })
     } catch (e) {
       persist()
       if (e.status === 409) { privateNewSession.value = false; conflict.value = true; saveState.value = 'conflict'; error.value = '다른 탭 또는 기기에서 일기가 변경되었습니다. 서버 내용을 확인한 후 선택해 주세요.' }
@@ -204,17 +212,18 @@ async function load() {
     if (stopped) return
     text.value = result?.text || ''; links.value = Array.isArray(result?.links) ? result.links : []
     previews.value = Array.isArray(result?.previews) ? result.previews : []; version.value = result?.version ?? null
+    pins.value = parsePins(result.pins)
     saveState.value = 'idle'; savedClock.value = version.value != null ? formatDiarySavedAt(result.updatedAt, props.todayIso) : ''
     mode.value = diaryInitialMode({ loaded: true, version: version.value, text: text.value, restored: false })
     loaded.value = true; scanDrafts()
-    privateNewSession.value = props.hideAmounts && version.value == null && !text.value && !links.value.length && !drafts.value.length && !storageError.value
+    privateNewSession.value = props.hideAmounts && version.value == null && !text.value && !links.value.length && !pins.value.length && !drafts.value.length && !storageError.value
   } catch { error.value = '일기를 불러오지 못했습니다. 다시 시도해 주세요.'; saveState.value = 'idle'; mode.value = 'edit' }
   finally { loading.value = false }
 }
 function restoreDraft(draft) {
   privateNewSession.value = false
   recoveredDraft = { key: draft.key, raw: draft.raw }
-  text.value = draft.text; links.value = draft.links; version.value = draft.version ?? null
+  text.value = draft.text; links.value = draft.links; pins.value = parsePins(draft.pins); version.value = draft.version ?? null
   dirty = true; revision++; persist(); conflict.value = true
   saveState.value = 'recovered'; mode.value = 'edit'; error.value = '초안과 서버의 버전을 확인해 주세요. 서버 내용을 확인한 후 저장할 수 있습니다.'
 }
@@ -242,7 +251,7 @@ async function resolveConflict(keepLocal) {
       version.value = server?.version ?? null; conflict.value = false; persist(); await flush()
     } else {
       if (!await askConfirm({ title: '서버 내용을 불러올까요?', message: '현재 편집 내용을 버리고 서버에 저장된 내용으로 바꿉니다. 이 작업은 되돌릴 수 없습니다.', confirmLabel: '서버 내용 불러오기' })) return
-      text.value = server?.text || ''; links.value = server?.links || []; previews.value = server?.previews || []; version.value = server?.version ?? null
+      text.value = server?.text || ''; links.value = server?.links || []; pins.value = parsePins(server?.pins); previews.value = server?.previews || []; version.value = server?.version ?? null
       dirty = false; conflict.value = false; clearOwnDraft(); error.value = ''; saveState.value = 'reloaded'
     }
   } catch { error.value = '서버 내용을 확인하지 못했습니다. 초안을 유지하고 다시 시도해 주세요.' }
@@ -320,6 +329,7 @@ function dismissAssistNote() { assistUndo.value = null; assistNote.value = '' }
 async function toggleAssist() {
   if (assistOpen.value) { assistOpen.value = false; await nextTick(); assistToggle.value?.focus(); return }
   if (mode.value === 'read') await startEditing()
+  if (layoutState.value.exclusive) mapOpen.value = false
   assistMounted.value = true; assistOpen.value = true
   await nextTick()
   assistPanel.value?.focusStart()
@@ -330,6 +340,44 @@ watch(text, value => {
   if (assistNote.value && value !== assistNoteFor) assistNote.value = ''
 })
 watch(privacyBlocked, blocked => { if (blocked) assistOpen.value = false })
+
+// ---- map pins: pins enter the diary only through changed(), exactly like typing ----
+function applyPinChange({ pins: nextPins, links: nextLinks = null }) {
+  if (composing) return { ok: false, message: PIN_COPY.refuseComposing }
+  if (stopped || privacyBlocked.value || loading.value || !showBody.value || mode.value !== 'edit') return { ok: false, message: PIN_COPY.refuseUnavailable }
+  pendingEdit = null
+  pins.value = nextPins
+  if (nextLinks) { links.value = nextLinks; selection.value = null }
+  error.value = ''
+  changed()
+  return { ok: true }
+}
+async function openMap() {
+  if (layoutState.value.exclusive) assistOpen.value = false
+  mapMounted.value = true; mapOpen.value = true
+  await nextTick()
+}
+async function toggleMap() {
+  if (layoutState.value.showMap) { mapOpen.value = false; await nextTick(); mapToggle.value?.focus(); return }
+  await openMap(); mapPane.value?.focusStart()
+}
+async function closeMap() { mapOpen.value = false; await nextTick(); mapToggle.value?.focus() }
+async function showPin(id) { await openMap(); mapPane.value?.focusPin(id) }
+async function showPinText(id) {
+  const link = links.value.find(l => l.kind === 'DIARY_PIN' && String(l.id) === String(id))
+  if (!link) return
+  if (layoutState.value.mapLayout === 'step') mapOpen.value = false
+  await nextTick()
+  if (mode.value === 'edit') focusEditor(link.start, link.end); else readView.value?.openPreviewFor(`DIARY_PIN:${id}`)
+}
+async function findPlacesAfterDraft() { await openMap(); suggestRequest.value++ }
+watch([compactDiary, wideAssist, tripleWide], () => {
+  const s = layoutState.value
+  if (s.mapLayout === 'step') { mapOpen.value = false; return }
+  if (!assistOpen.value) { mapOpen.value = true; mapMounted.value = true }
+  else if (s.exclusive) mapOpen.value = false
+})
+watch(privacyBlocked, blocked => { if (blocked) mapOpen.value = false })
 
 // ---- focus helpers (presentation only) ----
 async function startEditing() {
@@ -368,6 +416,8 @@ onBeforeUnmount(() => {
           <h2 id="diary-title">{{ title }}</h2>
           <InfoTip :text="NOTICE" />
           <button v-if="showBody && !privacyBlocked" ref="assistToggle" type="button" class="diary__btn diary__btn--small diary__assist-toggle" :aria-expanded="assistOpen ? 'true' : 'false'" aria-controls="diary-assist" :aria-label="compactDiary ? ASSIST_COPY.toggle : undefined" @click="toggleAssist"><CalendarIcon name="sparkle" :size="16" /><span v-if="!compactDiary">{{ ASSIST_COPY.toggle }}</span></button>
+          <button v-if="showBody && !privacyBlocked" ref="mapToggle" type="button" class="diary__btn diary__btn--small diary__map-toggle" :aria-expanded="layoutState.showMap ? 'true' : 'false'" aria-controls="diary-map" :aria-label="compactDiary ? PIN_COPY.toggle : undefined" @click="toggleMap"><CalendarIcon name="map" :size="16" /><span v-if="!compactDiary">{{ PIN_COPY.toggle }}</span></button>
+          <span class="diary__privacy-slot" data-amount-privacy-slot></span>
           <button type="button" class="diary__close diary__icon-btn" aria-label="닫기" data-modal-close @click="close"><CalendarIcon name="close" :size="18" /></button>
         </div>
         <div class="diary-status" :data-tone="statusTone" aria-hidden="true">{{ statusLabel }}</div>
@@ -393,12 +443,12 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="diary__workspace" :data-layout="assistOpen ? assistLayout : 'none'">
+      <div class="diary__workspace" :data-layout="layoutState.layout">
       <div v-show="showEditorArea" class="diary__body">
         <p v-if="privacyBlocked" role="status">금액 숨김 중에는 저장된 일기와 초안을 볼 수 없습니다.</p>
         <div v-else-if="loading" class="diary__skeleton" aria-hidden="true"><div /><div /><div /></div>
         <template v-else-if="showBody">
-          <DiaryReadView v-if="mode === 'read'" :text="text" :links="links" :previews="previews" :hide-amounts="hideAmounts" />
+          <DiaryReadView v-if="mode === 'read'" ref="readView" @show-pin="showPin" :text="text" :links="links" :previews="previews" :hide-amounts="hideAmounts" />
           <template v-else>
             <div class="diary-editor">
               <DiaryEditorMirror :target="editor" :text="text" :links="links" :active-key="activeKey" :pending="menuOpen ? selection : null" />
@@ -415,10 +465,12 @@ onBeforeUnmount(() => {
         <div v-if="assistUndo || assistNote" class="diary-assist-applied" role="status" tabindex="-1">
           <span>{{ assistUndo ? ASSIST_COPY.applied : assistNote }}</span>
           <button v-if="assistUndo" type="button" class="diary__btn diary__btn--small" @click="undoAssist">{{ ASSIST_COPY.undo }}</button>
+          <button v-if="assistUndo && !privacyBlocked" type="button" class="diary__btn diary__btn--small" @click="findPlacesAfterDraft">{{ PIN_COPY.findAfterDraft }}</button>
           <button type="button" class="diary__icon-btn diary-assist-applied__close" :aria-label="ASSIST_COPY.dismiss" @click="dismissAssistNote"><CalendarIcon name="close" :size="16" /></button>
         </div>
       </div>
-      <DiaryAssistPanel v-if="assistMounted && !privacyBlocked" v-show="assistOpen" ref="assistPanel" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts"
+      <DiaryMapPane v-if="mapMounted && showBody && !privacyBlocked" v-show="layoutState.showMap" ref="mapPane" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts" :private-session="privateNewSession" :mode="mode" :layout="layoutState.mapLayout" :text="text" :links="links" :pins="pins" :selection="selection" :suggest-request="suggestRequest" :apply="applyPinChange" @close="closeMap" @show-text="showPinText" />
+      <DiaryAssistPanel v-if="assistMounted && !privacyBlocked" v-show="layoutState.showAssist" ref="assistPanel" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts"
         :editor-text="text" :link-count="links.length" :layout="assistLayout" :blocked="conflict || saveState === 'recovered'" :apply="applyAssist" @close="closeAssist" />
       </div>
 
@@ -447,6 +499,8 @@ onBeforeUnmount(() => {
 .diary__head-row { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .diary__head h2 { min-width: 0; font-size: 1.0625rem; line-height: 1.3; overflow-wrap: anywhere; }
 .diary__close { margin-left: auto; }
+.diary__privacy-slot { display: inline-flex; flex: 0 0 auto; margin-left: auto; }
+.diary__privacy-slot:not(:empty) + .diary__close { margin-left: 0; }
 html body .app-shell .integrated-calendar .diary-status:not(#ic-diary-boost) { min-height: 1.125rem; font-size: .8125rem; color: var(--ic-text-soft) !important; -webkit-text-fill-color: var(--ic-text-soft) !important; }
 html body .app-shell .integrated-calendar .diary-status[data-tone='warn']:not(#ic-diary-boost) { color: var(--ic-warning) !important; -webkit-text-fill-color: var(--ic-warning) !important; font-weight: 700; }
 .diary__banners { display: grid; min-height: 0; max-height: 45%; overflow: auto; padding: 0 1rem; }
@@ -457,7 +511,15 @@ html body .app-shell .integrated-calendar .diary-banner:not(#ic-diary-boost) { b
 .diary__draft { display: grid; gap: .375rem; }
 .diary__draft-text { overflow-wrap: anywhere; }
 .diary__workspace { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
-.diary__workspace[data-layout='split'] { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); }
+.diary__workspace[data-layout='editor'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'main'; }
+.diary__workspace[data-layout='map-editor'] { grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr); grid-template-areas: 'map main'; }
+.diary__workspace[data-layout='editor-assist'] { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); grid-template-areas: 'main assist'; }
+.diary__workspace[data-layout='map-editor-assist'] { grid-template-columns: minmax(17rem, 21rem) minmax(24rem, 1fr) minmax(20rem, 24rem); grid-template-areas: 'map main assist'; }
+.diary__workspace[data-layout='step-map'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'map'; }
+.diary__workspace[data-layout='step-assist'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'assist'; }
+.diary__body { grid-area: main; }
+.diary-map { grid-area: map; }
+.diary-assist { grid-area: assist; }
 .diary__body { display: flex; flex-direction: column; gap: .5rem; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .75rem 1rem; }
 .diary__skeleton { display: grid; gap: .625rem; }
 .diary__skeleton div { height: 1rem; background: var(--ic-surface-muted); }
@@ -493,6 +555,10 @@ html body .app-shell .integrated-calendar .diary__btn--danger:is(:hover, :focus-
 html body .app-shell .integrated-calendar .diary__btn:disabled:not(#ic-diary-boost) { opacity: .6; cursor: not-allowed; }
 .diary__assist-toggle { margin-left: auto; }
 .diary__assist-toggle + .diary__close { margin-left: 0; }
+.diary__map-toggle { margin-left: auto; }
+.diary__assist-toggle + .diary__map-toggle { margin-left: 0; }
+.diary__map-toggle + .diary__close { margin-left: 0; }
+html body .app-shell .integrated-calendar .diary__map-toggle[aria-expanded='true']:not(#ic-diary-boost),
 html body .app-shell .integrated-calendar .diary__assist-toggle[aria-expanded='true']:not(#ic-diary-boost) { background: var(--ic-accent-soft) !important; border-color: var(--ic-accent) !important; }
 .diary-assist-applied { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; padding: .125rem .25rem .125rem .75rem; border-left: 3px solid var(--ic-accent); font-size: .875rem; line-height: 1.45; }
 html body .app-shell .integrated-calendar .diary-assist-applied:not(#ic-diary-boost) { background: var(--ic-accent-soft) !important; border-radius: 0 !important; color: var(--ic-text) !important; }

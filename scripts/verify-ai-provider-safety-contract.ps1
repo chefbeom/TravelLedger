@@ -55,6 +55,8 @@ $outputContract = Read-RepoFile 'backend/src/main/java/com/playdata/calen/ledger
 $diaryAiClient = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistAiClient.java'
 $diaryOutputPolicy = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistOutputPolicy.java'
 $diaryPromptBuilder = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistPromptBuilder.java'
+$placeOutputPolicy = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryPlaceOutputPolicy.java'
+$placePromptBuilder = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryPlacePromptBuilder.java'
 $frontendApi = Read-RepoFile 'frontend/src/lib/api.js'
 $statisticsWorkspace = Read-RepoFile 'frontend/src/components/StatisticsWorkspace.vue'
 
@@ -97,8 +99,11 @@ Assert-ContainsAll 'Ledger AI frontend wrapper' $frontendApi @('function withLed
 Assert-ContainsAll 'Statistics advisory UI' $statisticsWorkspace @('advisory:', 'openAiResultModal', 'AI 분석 결과는 참고용 조언입니다.')
 
 Assert-ContainsAll 'Diary assist provider client' $diaryAiClient @('properties.featureConfig(LedgerAiFeature.DIARY_ASSIST)', 'requestQueue.execute(', 'Authorization', 'Bearer ', '"diary-assist"')
+Assert-ContainsAll 'Diary place suggestion provider client' $diaryAiClient @('"diary-places"')
+Assert-ContainsAll 'Diary place suggestion output policy' $placeOutputPolicy @('containsUnsafeText', '<think>')
+Assert-ContainsAll 'Diary place suggestion prompt builder' $placePromptBuilder @('<diary_input>', 'clean(')
 Assert-ContainsAll 'Diary assist output policy' $diaryOutputPolicy @('containsUnsafeText', 'MAX_OUTPUT_LENGTH = 6000', '<think>')
 Assert-ContainsAll 'Diary assist prompt builder' $diaryPromptBuilder @('<diary_input>', 'redactSensitiveText')
-Assert-ContainsAll 'Diary assist contract document' $contract @('AI-PROV-13')
+Assert-ContainsAll 'Diary assist contract document' $contract @('AI-PROV-13', 'AI-PROV-14')
 
 Write-Host 'AI provider safety contract verified.'

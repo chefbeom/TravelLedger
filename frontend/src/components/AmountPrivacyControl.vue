@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useAmountPrivacy } from '../lib/amountPrivacy.js'
+import CalendarIcon from './integrated-calendar/CalendarIcon.vue'
 import { createModalMutationFilter } from '../lib/modalMutationFilter.js'
 
 const { hidden, expiresAt, storageAvailable, hide, show } = useAmountPrivacy()
@@ -10,10 +11,12 @@ const hoursInput = ref(null)
 const error = ref('')
 const control = ref(null)
 const target = shallowRef('body')
+const docked = ref(false)
 const modalSelector = 'dialog:modal, [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
 const isModalMutation = createModalMutationFilter(`dialog, ${modalSelector}`)
 let observer
 let frame
+let reopen = false
 
 function syncTarget() {
   frame = null
@@ -42,7 +45,19 @@ function syncTarget() {
     }
     return 0
   })
-  target.value = candidates.at(-1) || 'body'
+  const modal = candidates.at(-1)
+  // A modal may offer a docking slot so the control does not cover its own buttons.
+  const slot = modal && [...modal.querySelectorAll('[data-amount-privacy-slot]')]
+    .find(element => element.closest(modalSelector) === modal && visible(element))
+  const next = slot || modal || 'body'
+  // Moving to another place closes an open panel so it never lands on top of the new surface's controls.
+  // It is reopened when the control returns to the page body.
+  if (next !== target.value && control.value) {
+    if (next !== 'body' && control.value.open) { control.value.open = false; reopen = true }
+    else if (next === 'body' && reopen) { control.value.open = true; reopen = false }
+  }
+  docked.value = Boolean(slot)
+  target.value = next
 }
 
 onMounted(() => {
@@ -77,17 +92,17 @@ function reveal() {
 
 <template>
   <Teleport :to="target">
-  <details ref="control" class="amount-privacy-control">
-    <summary :aria-label="`금액 숨김 설정, ${status}`">금액 {{ hidden ? '숨김 중' : '표시 중' }}</summary>
+  <details ref="control" class="amount-privacy-control" @toggle="control?.open && (reopen = false)" :class="{ 'amount-privacy-control--docked': docked, 'amount-privacy-control--hidden': hidden }">
+    <summary :aria-label="`금액 숨김 설정, ${status}`"><CalendarIcon v-if="docked" class="amount-privacy-control__icon" :name="hidden ? 'eye-off' : 'eye'" :size="18" /><span :class="{ 'amount-privacy-control__label': docked }">금액 {{ hidden ? '숨김 중' : '표시 중' }}</span></summary>
     <div class="amount-privacy-control__panel">
       <strong>금액 숨김 설정</strong>
       <p aria-live="polite">현재 상태: {{ status }}</p>
       <div class="amount-privacy-control__form">
-        <label><input v-model="duration" type="radio" value="timed" /> 시간 지정</label>
+        <label class="amount-privacy-control__radio"><input v-model="duration" type="radio" value="timed" /> 시간 지정</label>
         <label class="amount-privacy-control__hours">시간
           <input ref="hoursInput" v-model="hours" type="number" min="0.01" max="8760" step="any" required :disabled="duration !== 'timed'" @keydown.enter.prevent="applySetting" />
         </label>
-        <label><input v-model="duration" type="radio" value="forever" /> 무기한</label>
+        <label class="amount-privacy-control__radio"><input v-model="duration" type="radio" value="forever" /> 무기한</label>
         <div class="amount-privacy-control__actions">
           <button type="button" @click="applySetting">숨김 적용</button>
           <button type="button" :disabled="!hidden" @click="reveal">수동 해제</button>
@@ -111,4 +126,19 @@ summary { cursor: pointer; padding: 8px 10px; border: 1px solid #8795a8; border-
 .amount-privacy-control__actions { display: flex; gap: 8px; }
 button { cursor: pointer; padding: 6px 10px; }
 button:disabled { cursor: default; }
+
+/* Panel rows: beat global input/label styles (including diary boosts) with specificity. */
+html body details.amount-privacy-control .amount-privacy-control__panel label { display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; gap: 8px !important; width: auto !important; margin: 0 !important; text-align: left !important; }
+html body details.amount-privacy-control .amount-privacy-control__panel input[type='radio'] { flex: 0 0 auto !important; width: 1rem !important; height: 1rem !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+html body details.amount-privacy-control .amount-privacy-control__panel input[type='number'] { flex: 0 0 auto !important; width: 90px !important; min-height: 0 !important; }
+html body details.amount-privacy-control .amount-privacy-control__panel .amount-privacy-control__actions button { width: auto !important; min-height: 0 !important; }
+
+/* Docked: lives in a modal header slot, in normal flow. */
+html body details.amount-privacy-control.amount-privacy-control--docked { position: relative; right: auto; bottom: auto; z-index: 5; display: inline-block; flex: 0 0 auto; }
+html body details.amount-privacy-control--docked > summary { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; padding: 0; list-style: none; border-radius: .625rem !important; }
+html body details.amount-privacy-control--docked > summary::-webkit-details-marker { display: none; }
+html body details.amount-privacy-control--docked > summary::marker { content: ''; }
+html body details.amount-privacy-control--docked.amount-privacy-control--hidden > summary { border-color: #b4540a; background: #fff3e6; color: #8a3f00; }
+.amount-privacy-control__label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+html body details.amount-privacy-control--docked > .amount-privacy-control__panel { top: calc(100% + 6px); bottom: auto; right: 0; max-height: min(70dvh, 32rem); z-index: 10; }
 </style>

@@ -28,6 +28,7 @@ function requestClose() {
     <div class="integrated-calendar__overlay-frame">
       <div class="integrated-calendar__overlay-bar">
         <strong>{{ label }}</strong>
+        <span class="integrated-calendar__privacy-slot" data-amount-privacy-slot></span>
         <button type="button" class="integrated-calendar__overlay-close" :aria-label="`${label} 닫기`" @click="emit('close')"><CalendarIcon name="close" :size="18" /><span>닫기</span></button>
       </div>
       <div class="integrated-calendar__overlay-body">
@@ -44,5 +45,6 @@ function requestClose() {
 .integrated-calendar__overlay-frame { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .integrated-calendar__overlay-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .25rem .75rem; border-bottom: 1px solid var(--ic-line); background: var(--ic-panel); }
 .integrated-calendar .integrated-calendar__overlay-close { display: inline-flex; align-items: center; gap: .375rem; min-height: 2.75rem; padding: .25rem .875rem; }
+.integrated-calendar__overlay-bar > strong { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .integrated-calendar__overlay-body { flex: 1 1 auto; min-height: 0; height: calc(100dvh - 3.5rem); overflow: auto; }
 </style>

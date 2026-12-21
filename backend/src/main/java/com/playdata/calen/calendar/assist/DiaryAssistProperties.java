@@ -20,4 +20,12 @@ public class DiaryAssistProperties {
     private int shortWindowLimit = 5;
     private Duration shortWindow = Duration.ofMinutes(5);
     private int dailyLimit = 50;
+    /** AI place suggestions: separate counters from drafts, same connection and queue. */
+    private int placeShortWindowLimit = 10;
+    private int placeDailyLimit = 60;
+    private double placeTemperature = 0.1;
+    private int placeMinMaxTokens = 512;
+    private int placeMaxMaxTokens = 1536;
+    private int placeMaxTextLength = 6000;
+    private int placeMaxLedgerItems = 40;
 }

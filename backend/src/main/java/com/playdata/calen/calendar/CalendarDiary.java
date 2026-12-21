@@ -16,6 +16,7 @@ public class CalendarDiary {
     @Column(name = "diary_date", nullable = false) private LocalDate date;
     @Column(name = "diary_text", nullable = false, columnDefinition = "TEXT") private String text;
     @Column(name = "links_json", nullable = false, columnDefinition = "TEXT") private String linksJson;
+    @Column(name = "pins_json", columnDefinition = "TEXT") private String pinsJson;
     @Column(nullable = false) private boolean deleted;
     @Version @Column(nullable = false) private Long version;
     @Column(name = "updated_at", nullable = false) private LocalDateTime updatedAt;

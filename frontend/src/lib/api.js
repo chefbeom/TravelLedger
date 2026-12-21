@@ -655,6 +655,9 @@ export function saveCalendarDiary(date, draft, options = {}) { return request(`/
 export function deleteCalendarDiary(date, version) { return request(buildUrl(`/integrated-calendar/diary/${encodeURIComponent(date)}`, { version }).replace(API_BASE, ''), { method: 'DELETE' }) }
 export function fetchDiaryAssistStatus() { return request('/integrated-calendar/diary/assist/status', { cache: 'no-store' }) }
 export function generateDiaryAssist(date, payload, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/assist`, { method: 'POST', body: JSON.stringify(payload), ...options }) }
+export function fetchDiaryPlaceCandidates(date, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/places/candidates`, { cache: 'no-store', ...options }) }
+export function searchMyRecordPlaces(q, options = {}) { return requestRecordMap(`/overview?${new URLSearchParams({ q, size: '20', state: 'ALL' })}`, { cache: 'no-store', ...options }) }
+export function suggestDiaryPlaces(date, payload, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/places/suggest`, { method: 'POST', body: JSON.stringify(payload), ...options }) }
 
 export function fetchCalendarPlaceSource(placeId, visitId) {
   return request(buildUrl(`/integrated-calendar/day/place-source/${encodeURIComponent(placeId)}`, { visitId }).replace(API_BASE, ''), { cache: 'no-store' })

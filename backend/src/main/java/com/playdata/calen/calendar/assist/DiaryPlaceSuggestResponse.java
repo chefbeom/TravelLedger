@@ -10,5 +10,5 @@ public record DiaryPlaceSuggestResponse(List<Suggestion> suggestions, int usedLe
 
     public record Location(double lat, double lng, String matchedBy, String sourceKind, Long sourceId, String label) {}
 
-    public record Alternative(double lat, double lng, String label, String region, String sourceKind, Long sourceId) {}
+    public record Alternative(double lat, double lng, String label, String region, String sourceKind, Long sourceId, String origin) {}
 }

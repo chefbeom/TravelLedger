@@ -103,6 +103,7 @@ class DiaryPlaceResolverTest {
         assertThat(resolution.alternatives().get(0).region()).isEqualTo("마포구");
         assertThat(resolution.alternatives().get(1).sourceId()).isEqualTo(older.getId());
         assertThat(resolution.alternatives().get(0).sourceKind()).isEqualTo("RECORD_PLACE");
+        assertThat(resolution.alternatives()).allSatisfy(alternative -> assertThat(alternative.origin()).isEqualTo("MY_PLACE"));
     }
 
     @Test void fourPlacesKeepTheThreeMostRecent() {

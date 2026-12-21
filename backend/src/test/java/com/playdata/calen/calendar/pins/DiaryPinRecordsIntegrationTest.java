@@ -152,6 +152,18 @@ class DiaryPinRecordsIntegrationTest {
         assertThat(second.path("pins").get(0).path("placeVisitId").asLong()).isEqualTo(first.path("pins").get(0).path("placeVisitId").asLong());
     }
 
+    @Test void restoringADeletedPinReusesItsVisit() throws Exception {
+        var a = newUser();
+        var first = putOk(a, body(null, "영화", List.of(), List.of(savePin(21, "메가박스 홍대", LAT, LNG))));
+        var removed = putOk(a, body(version(first), "영화", List.of(), List.of()));
+        assertThat(removed.path("pins")).isEmpty();
+        var restored = putOk(a, body(version(removed), "영화", List.of(), List.of(savePin(21, "메가박스 홍대", LAT, LNG))));
+        assertThat(placesOf(a)).hasSize(1);
+        assertThat(visitsOf(a)).hasSize(1);
+        assertThat(restored.path("pins").get(0).path("placeRecord").asText()).isEqualTo("LINKED");
+        assertThat(restored.path("pins").get(0).path("placeVisitId").asLong()).isEqualTo(first.path("pins").get(0).path("placeVisitId").asLong());
+    }
+
     @Test void clientSuppliedPlaceVisitIdIsIgnored() throws Exception {
         var a = newUser(); var b = newUser();
         var theirs = place(b, "남의 장소", 37.0, 127.0); var theirVisit = visit(b, theirs, "남의 방문", LocalDate.parse(DAY));

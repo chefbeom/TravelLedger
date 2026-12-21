@@ -44,6 +44,7 @@ class DiaryPlaceControllerTest {
     @Autowired LedgerAiAnalysisProperties properties;
     @Autowired AppUserRepository users;
     @MockitoBean DiaryAssistAiClient client;
+    @MockitoBean com.playdata.calen.calendar.pins.search.DiaryPlaceSearchService search;
 
     @AfterEach void restore() {
         properties.setDiary(LedgerAiFeatureSettings.disabledByDefault());
@@ -79,6 +80,19 @@ class DiaryPlaceControllerTest {
                 .andExpect(jsonPath("$.suggestions[0].textEnd").value(11)).andExpect(jsonPath("$.suggestions[0].location").doesNotExist())
                 .andExpect(jsonPath("$.suggestions[0].alternatives.length()").value(0))
                 .andExpect(jsonPath("$.usedLedgerCount").value(0)).andExpect(jsonPath("$.textTruncated").value(false));
+    }
+
+    @Test void unresolvedSuggestionExposesSearchAlternativesWithOrigin() throws Exception {
+        connect();
+        modelReturns(MODEL);
+        when(search.lookupNames(any())).thenReturn(List.of(List.of(new com.playdata.calen.calendar.pins.search.PlaceHit("KAKAO:1", "메가박스 홍대", "서울 마포구 양화로 147", "영화관", 37.556812, 126.922401))));
+        suggest(member(), BODY).andExpect(status().isOk())
+                .andExpect(jsonPath("$.suggestions[0].location").doesNotExist())
+                .andExpect(jsonPath("$.suggestions[0].alternatives[0].origin").value("SEARCH"))
+                .andExpect(jsonPath("$.suggestions[0].alternatives[0].label").value("메가박스 홍대"))
+                .andExpect(jsonPath("$.suggestions[0].alternatives[0].region").value("서울 마포구 양화로 147"))
+                .andExpect(jsonPath("$.suggestions[0].alternatives[0].sourceKind").doesNotExist())
+                .andExpect(jsonPath("$.suggestions[0].alternatives[0].lat").value(37.556812));
     }
 
     @Test void requiresAuthenticationAndCsrf() throws Exception {

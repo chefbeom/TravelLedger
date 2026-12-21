@@ -100,6 +100,7 @@ Assert-ContainsAll 'Statistics advisory UI' $statisticsWorkspace @('advisory:', 
 
 Assert-ContainsAll 'Diary assist provider client' $diaryAiClient @('properties.featureConfig(LedgerAiFeature.DIARY_ASSIST)', 'requestQueue.execute(', 'Authorization', 'Bearer ', '"diary-assist"')
 Assert-ContainsAll 'Diary place suggestion provider client' $diaryAiClient @('"diary-places"')
+Assert-ContainsAll 'Diary place lookups' (Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryPlaceSuggestService.java') @('lookupNames(', '"SEARCH"')
 Assert-ContainsAll 'Diary place suggestion output policy' $placeOutputPolicy @('containsUnsafeText', '<think>')
 Assert-ContainsAll 'Diary place suggestion prompt builder' $placePromptBuilder @('<diary_input>', 'clean(')
 Assert-ContainsAll 'Diary assist output policy' $diaryOutputPolicy @('containsUnsafeText', 'MAX_OUTPUT_LENGTH = 6000', '<think>')

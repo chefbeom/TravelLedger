@@ -8,6 +8,7 @@ let statusCache = null
 // and nothing enters the diary until the user adds a card.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CalendarIcon from './CalendarIcon.vue'
+import InfoTip from './InfoTip.vue'
 import { fetchDiaryAssistStatus, suggestDiaryPlaces } from '../../lib/api.js'
 import { ASSIST_CLIENT_TIMEOUT_MS, ASSIST_COPY, ASSIST_STATUS_TTL_MS, formatRetryAfter } from '../../lib/diaryAssist.js'
 import { addPins, createPin, linkPin, mapIncludeLedgerKey } from '../../lib/diaryPins.js'
@@ -26,10 +27,9 @@ const props = defineProps({
   links: { type: Array, default: () => [] },
   canLink: Boolean,
   suggestRequest: { type: Number, default: 0 },
-  getCenter: { type: Function, default: () => null },
   apply: { type: Function, required: true }, // ({ pins, links }) => ({ ok, message })
 })
-const emit = defineEmits(['place-on-map', 'ghosts', 'accepted'])
+const emit = defineEmits(['place-on-map', 'search-name', 'ghosts', 'accepted'])
 const C = SUGGEST_COPY
 
 const statusState = ref('checking') // checking | ready | unavailable | error
@@ -194,7 +194,6 @@ function acceptAt(key, center) {
   failNote.value = ''
   return submit([item], [suggestionToPin(item, { center })])
 }
-function acceptCenter(item) { acceptAt(item.key, props.getCenter()) }
 function acceptAllKnown() {
   const items = knownCards.value
   failNote.value = ''
@@ -206,6 +205,7 @@ function focusCard(key) {
   node?.querySelector('button, input')?.focus()
 }
 function startPlace(item) { failNote.value = ''; emit('place-on-map', { key: item.key, name: item.name }) }
+function searchName(item) { failNote.value = ''; emit('search-name', { key: item.key, name: item.name }) }
 function cardLinkLabel(item) { return C.linkTo(item.textQuote) }
 function setChoice(item, index) { choice.value = { ...choice.value, [item.key]: index } }
 function setLinkCheck(item, value) { linkChecks.value = { ...linkChecks.value, [item.key]: value } }
@@ -220,7 +220,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootEl" class="diary-map__ai" role="region" aria-labelledby="diary-suggest-title" :aria-busy="requesting ? 'true' : 'false'">
+  <div ref="rootEl" class="diary-map__ai-root">
+    <div class="diary-suggest__row">
+      <slot name="lead" />
+      <button type="button" class="diary-suggest__btn diary-suggest__btn--primary" :disabled="!canRun" aria-describedby="diary-suggest-notice" @click="run"><CalendarIcon name="sparkle" :size="16" />{{ buttonLabel }}</button>
+      <button v-if="requesting" type="button" class="diary-suggest__btn" @click="cancel">{{ C.cancel }}</button>
+      <InfoTip :text="C.notice" />
+      <details class="diary-suggest__send">
+        <summary class="diary-suggest__summary"><span>{{ C.sendSummary }}</span><span class="diary-suggest__summary-value">{{ sendSummary }}</span></summary>
+        <label v-if="!hideAmounts" class="diary-suggest__check"><input v-model="includeLedger" type="checkbox"><span>{{ C.includeLedger(ledgerCount) }}</span></label>
+      </details>
+    </div>
+    <p id="diary-suggest-notice" class="sr-only">{{ C.notice }}</p>
+    <slot name="after-row" />
+  <div class="diary-map__ai" role="region" aria-labelledby="diary-suggest-title" :aria-busy="requesting ? 'true' : 'false'">
     <h4 id="diary-suggest-title" :class="showResultHead ? 'diary-suggest__title' : 'sr-only'">{{ C.title }}<span v-if="showResultHead && cards.length" class="diary-suggest__count"> · {{ C.found(cards.length) }}</span></h4>
     <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ liveMessage }}</p>
 
@@ -235,17 +248,8 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="!onlineNow" class="diary-suggest__warn"><CalendarIcon name="warning" :size="16" /><div class="diary-suggest__warn-text">{{ ASSIST_COPY.offline }}</div></div>
 
-    <details class="diary-suggest__send">
-      <summary class="diary-suggest__summary"><span>{{ C.sendSummary }}</span><span class="diary-suggest__summary-value">{{ sendSummary }}</span></summary>
-      <label v-if="!hideAmounts" class="diary-suggest__check"><input v-model="includeLedger" type="checkbox"><span>{{ C.includeLedger(ledgerCount) }}</span></label>
-    </details>
-    <p id="diary-suggest-notice" class="diary-suggest__hint">{{ C.notice }}</p>
     <p v-if="statusState === 'ready' && !hasInput && !requesting" class="diary-suggest__hint">{{ C.noInput }}</p>
-    <div class="diary-suggest__actions">
-      <button type="button" class="diary-suggest__btn diary-suggest__btn--primary" :disabled="!canRun" aria-describedby="diary-suggest-notice" @click="run"><CalendarIcon name="sparkle" :size="16" />{{ buttonLabel }}</button>
-      <button v-if="requesting" type="button" class="diary-suggest__btn" @click="cancel">{{ C.cancel }}</button>
-      <span v-if="retryRemaining > 0" class="diary-suggest__hint">{{ ASSIST_COPY.retryWait(retryRemaining) }}</span>
-    </div>
+    <p v-if="retryRemaining > 0" class="diary-suggest__hint">{{ ASSIST_COPY.retryWait(retryRemaining) }}</p>
     <p v-if="errorText" class="diary-suggest__alert" role="alert">{{ errorText }}</p>
     <p v-if="cancelledNote && !requesting" class="diary-suggest__hint">{{ PLACE_ERROR_OVERRIDES.CANCELLED }}</p>
 
@@ -273,7 +277,7 @@ onBeforeUnmount(() => {
           <button v-if="hasSpot(item)" type="button" class="diary-suggest__btn diary-suggest__btn--primary" :aria-label="`${item.name} ${C.addPin}`" @click="accept(item)">{{ C.addPin }}</button>
           <template v-else>
             <button type="button" class="diary-suggest__btn" :aria-label="`${item.name} ${C.placeOnMap}`" @click="startPlace(item)"><CalendarIcon name="crosshair" :size="14" />{{ C.placeOnMap }}</button>
-            <button type="button" class="diary-suggest__btn" :aria-label="`${item.name} ${C.placeAtCenter}`" @click="acceptCenter(item)">{{ C.placeAtCenter }}</button>
+            <button type="button" class="diary-suggest__btn" :aria-label="`${item.name} ${C.searchByName}`" @click="searchName(item)"><CalendarIcon name="search" :size="14" />{{ C.searchByName }}</button>
           </template>
         </div>
       </li>
@@ -282,10 +286,14 @@ onBeforeUnmount(() => {
       <button type="button" class="diary-suggest__btn" @click="acceptAllKnown">{{ C.addAllKnown(knownCards.length) }}</button>
     </div>
   </div>
+  </div>
 </template>
 
 <style scoped>
-.diary-map__ai { display: grid; gap: .5rem; min-width: 0; padding-top: .25rem; }
+.diary-map__ai-root { display: grid; gap: .5rem; min-width: 0; }
+.diary-suggest__row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
+.diary-suggest__row .diary-suggest__send { flex: 1 0 100%; }
+.diary-map__ai { display: grid; gap: .5rem; min-width: 0; }
 .diary-map__ai p { margin: 0; }
 .diary-suggest__title { margin: 0; font-size: .9375rem; line-height: 1.3; }
 html body .app-shell .integrated-calendar .diary-suggest__title:not(#ic-diary-boost) { color: var(--ic-text) !important; -webkit-text-fill-color: var(--ic-text) !important; }

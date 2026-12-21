@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DEFAULT_MAP_VIEW, PIN_COPY, addPins, candidateAlreadyPinned, createPin, diaryWorkspaceLayout, distanceMeters, linkPin, linkedPinIds, mapIncludeLedgerKey, mapInitialView,
   mergePinServerFields, newPinId, parseCandidates, parsePins, pinDisplayState, pinLinkOptions, pinQuote, pinsForSave, placeNameKey, removePin, roundCoord, sameName,
-  similarName, updatePin, validatePinName,
+  similarName, updatePin, validatePinName, mapOpenKey, markerLetter, nameLinkRange, pinPrefillName, restorePin, selectionLabel,
 } from '../../src/lib/diaryPins.js'
 import { validateDiaryLink } from '../../src/lib/calendarDiary.js'
 
@@ -190,4 +190,68 @@ test('parseCandidates validates the day candidate array', () => {
 test('mapIncludeLedgerKey encodes the user id', () => {
   assert.equal(mapIncludeLedgerKey(2), 'calen:diary-places:2:include-ledger')
   assert.equal(mapIncludeLedgerKey('a/b'), 'calen:diary-places:a%2Fb:include-ledger')
+})
+
+test('parsePins keeps the SEARCH source and maps unknown sources to MANUAL', () => {
+  const base = { id: 1, name: 'a', lat: 1, lng: 2 }
+  assert.equal(parsePins([{ ...base, source: 'SEARCH' }])[0].source, 'SEARCH')
+  assert.equal(parsePins([{ ...base, source: 'FUTURE' }])[0].source, 'MANUAL')
+  assert.equal(PIN_COPY.sources.SEARCH, '지도 검색')
+})
+test('nameLinkRange finds the first free verbatim occurrence of the pin name', () => {
+  const text = '동네 빵집에 갔고 또 동네 빵집에 들렀다'
+  assert.deepEqual(nameLinkRange(text, [], '동네 빵집'), { start: 0, end: 5 })
+  assert.deepEqual(nameLinkRange(text, [{ start: 0, end: 5, kind: 'LEDGER_ENTRY', id: 1 }], '동네 빵집'), { start: 12, end: 17 })
+  assert.equal(nameLinkRange(text, [{ start: 0, end: 5 }, { start: 12, end: 17 }], '동네 빵집'), null)
+  assert.equal(nameLinkRange(text, [], '없는 곳'), null)
+  assert.equal(nameLinkRange(text, [], '동'), null, 'a one letter name is too short')
+  assert.equal(nameLinkRange(text, [], '  '), null)
+})
+test('restorePin puts the pin back at its index with its link', () => {
+  const text = '아침에 동네 빵집에 갔다'
+  const pin = { id: 5, name: '동네 빵집', lat: 1, lng: 2, source: 'MANUAL', sourceKind: null, sourceId: null, saveToPlace: false }
+  const pins = [{ id: 1 }, { id: 2 }]
+  const link = { start: 4, end: 9, kind: 'DIARY_PIN', id: 5 }
+  const result = restorePin({ pins, links: [], text }, { pin, index: 1, link, quote: '동네 빵집' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.pins.map(p => p.id), [1, 5, 2])
+  assert.deepEqual(result.links, [link])
+  assert.equal(result.linkLost, false)
+  assert.deepEqual(restorePin({ pins, links: [], text }, { pin, index: 99, link: null, quote: '' }).pins.map(p => p.id), [1, 2, 5])
+})
+test('restorePin drops a link whose text changed or is taken', () => {
+  const pin = { id: 5, name: 'a', lat: 1, lng: 2 }
+  const link = { start: 4, end: 9, kind: 'DIARY_PIN', id: 5 }
+  const changed = restorePin({ pins: [], links: [], text: '아침에 다른 글자가 있다' }, { pin, index: 0, link, quote: '동네 빵집' })
+  assert.equal(changed.ok, true); assert.equal(changed.linkLost, true); assert.deepEqual(changed.links, [])
+  const taken = restorePin({ pins: [], links: [{ start: 3, end: 6, kind: 'LEDGER_ENTRY', id: 1 }], text: '아침에 동네 빵집에 갔다' }, { pin, index: 0, link, quote: '동네 빵집' })
+  assert.equal(taken.linkLost, true); assert.equal(taken.links.length, 1)
+  const beyond = restorePin({ pins: [], links: [], text: '짧다' }, { pin, index: 0, link, quote: '동네 빵집' })
+  assert.equal(beyond.linkLost, true)
+})
+test('restorePin refuses at 30 pins and for a pin that is already there', () => {
+  const pins = Array.from({ length: 30 }, (_, i) => ({ id: i + 1 }))
+  assert.deepEqual(restorePin({ pins, links: [], text: '' }, { pin: { id: 99 }, index: 0, link: null, quote: '' }), { ok: false, message: PIN_COPY.limit })
+  assert.equal(restorePin({ pins: [{ id: 5 }], links: [], text: '' }, { pin: { id: 5 }, index: 0, link: null, quote: '' }).ok, false)
+})
+test('pinPrefillName prefers a nearby result, then the query, then the selection', () => {
+  assert.equal(pinPrefillName({ nearby: '메가박스 홍대', query: '메가', selectionText: '영화관' }), '메가박스 홍대')
+  assert.equal(pinPrefillName({ nearby: '', query: ' 메가 ', selectionText: '영화관' }), '메가')
+  assert.equal(pinPrefillName({ selectionText: '영화관' }), '영화관')
+  assert.equal(pinPrefillName({}), '')
+  assert.equal(Array.from(pinPrefillName({ query: '가'.repeat(80) })).length, 60)
+})
+test('selectionLabel keeps only a one line 1-60 code point selection', () => {
+  const text = '아침에 동네 빵집에 갔다.\n둘째 줄'
+  assert.equal(selectionLabel(text, { start: 4, end: 9 }), '동네 빵집')
+  assert.equal(selectionLabel(text, { start: 4, end: 20 }), '', 'multi line')
+  assert.equal(selectionLabel('가'.repeat(61), { start: 0, end: 61 }), '')
+  assert.equal(selectionLabel('가'.repeat(61), { start: 0, end: 60 }).length, 60)
+  assert.equal(selectionLabel(text, null), '')
+  assert.equal(selectionLabel('   ', { start: 0, end: 3 }), '')
+})
+test('mapOpenKey encodes the user id and markerLetter runs A to O', () => {
+  assert.equal(mapOpenKey('a b'), 'calen:diary-map:a%20b:open')
+  assert.equal(mapOpenKey(2), 'calen:diary-map:2:open')
+  assert.equal([0, 1, 14].map(markerLetter).join(''), 'ABO')
 })

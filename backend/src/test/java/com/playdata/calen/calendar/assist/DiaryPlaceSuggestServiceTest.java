@@ -11,6 +11,8 @@ import com.playdata.calen.account.domain.AppUser;
 import com.playdata.calen.account.repository.AppUserRepository;
 import com.playdata.calen.calendar.CalendarDiaryRepository;
 import com.playdata.calen.calendar.CalendarDiaryService;
+import com.playdata.calen.calendar.pins.search.DiaryPlaceSearchService;
+import com.playdata.calen.calendar.pins.search.PlaceHit;
 import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureSettings;
 import com.playdata.calen.ledger.domain.*;
@@ -54,6 +56,7 @@ class DiaryPlaceSuggestServiceTest {
     @Autowired RecordPlaceRepository places;
     @Autowired PlatformTransactionManager transactions;
     @MockitoBean DiaryAssistAiClient client;
+    @MockitoBean DiaryPlaceSearchService search;
 
     @BeforeEach void connect() {
         var diary = properties.getDiary();
@@ -185,6 +188,92 @@ class DiaryPlaceSuggestServiceTest {
         modelReturns("{\"places\":[]}");
         var response = service.suggest(991_005L, DAY, new DiaryPlaceSuggestRequest("가".repeat(6001), false));
         assertThat(response.textTruncated()).isTrue();
+    }
+
+    private static PlaceHit hit(String name, double lat) { return new PlaceHit("KAKAO:1", name, "서울 마포구", "영화관", lat, 126.9224); }
+
+    @Test void unresolvedSuggestionsGetSearchAlternatives() {
+        var owner = newUser();
+        modelReturns(String.format(MODEL, 0));
+        when(search.lookupNames(any())).thenReturn(List.of(List.of(hit("망원한강공원", 37.55), hit("망원한강공원 주차장", 37.56)), List.of()));
+        var response = service.suggest(owner.getId(), DAY, new DiaryPlaceSuggestRequest(TEXT, true));
+        var park = response.suggestions().get(0);
+        // "메가박스 홍대" has a ledger id 0 that does not exist, so both names are unknown
+        assertThat(park.location()).isNull();
+        assertThat(park.alternatives()).hasSize(2);
+        assertThat(park.alternatives().get(0).origin()).isEqualTo("SEARCH");
+        assertThat(park.alternatives().get(0).sourceKind()).isNull();
+        assertThat(park.alternatives().get(0).sourceId()).isNull();
+        assertThat(park.alternatives().get(0).label()).isEqualTo("망원한강공원");
+        assertThat(response.suggestions().get(1).alternatives()).isEmpty();
+    }
+
+    @Test void lookupsSendOnlyPlaceNames() {
+        var owner = newUser();
+        entry(owner, "비밀 가게 결제");
+        modelReturns(String.format(MODEL, 0));
+        service.suggest(owner.getId(), DAY, new DiaryPlaceSuggestRequest(TEXT, true));
+        @SuppressWarnings("unchecked") var captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(search).lookupNames(captor.capture());
+        assertThat(captor.getValue()).containsExactly("메가박스 홍대", "망원 한강공원");
+        for (Object name : captor.getValue()) {
+            assertThat((String) name).doesNotContain("영화를 봤다").doesNotContain("비밀 가게").doesNotContain("15000");
+        }
+        verify(search, org.mockito.Mockito.times(1)).lookupNames(any());
+        org.mockito.Mockito.verifyNoMoreInteractions(search);
+    }
+
+    @Test void lookupsAreBoundedAndBudgeted() {
+        // The bound itself lives in DiaryPlaceSearchService.lookupNames (4 names, 5 s budget); the suggest service
+        // makes a single call and does not retry.
+        var owner = newUser();
+        modelReturns(String.format(MODEL, 0));
+        when(search.lookupNames(any())).thenReturn(List.of());
+        service.suggest(owner.getId(), DAY, new DiaryPlaceSuggestRequest(TEXT, true));
+        verify(search, org.mockito.Mockito.times(1)).lookupNames(any());
+    }
+
+    @Test void lookupsRunOutsideTransaction() {
+        var active = new AtomicBoolean(true);
+        when(search.lookupNames(any())).thenAnswer(invocation -> {
+            active.set(TransactionSynchronizationManager.isActualTransactionActive());
+            return List.of();
+        });
+        modelReturns(String.format(MODEL, 0));
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            service.suggest(991_006L, DAY, new DiaryPlaceSuggestRequest(TEXT, false));
+        });
+        assertThat(active).isFalse();
+    }
+
+    @Test void lookupAlternativesAreNeverConfirmedLocations() {
+        modelReturns(String.format(MODEL, 0));
+        when(search.lookupNames(any())).thenReturn(List.of(List.of(hit("메가박스 홍대", 37.5568)), List.of(hit("망원한강공원", 37.55))));
+        var response = service.suggest(991_007L, DAY, new DiaryPlaceSuggestRequest(TEXT, false));
+        assertThat(response.suggestions()).isNotEmpty().allSatisfy(suggestion -> {
+            assertThat(suggestion.location()).isNull();
+            assertThat(suggestion.alternatives()).isNotEmpty().allSatisfy(alternative -> assertThat(alternative.origin()).isEqualTo("SEARCH"));
+        });
+    }
+
+    @Test void lookupFailureKeepsUnknownLocation() {
+        modelReturns(String.format(MODEL, 0));
+        when(search.lookupNames(any())).thenThrow(new IllegalStateException("provider down"));
+        var response = service.suggest(991_008L, DAY, new DiaryPlaceSuggestRequest(TEXT, false));
+        assertThat(response.suggestions()).hasSize(2).allSatisfy(suggestion -> {
+            assertThat(suggestion.location()).isNull();
+            assertThat(suggestion.alternatives()).isEmpty();
+        });
+    }
+
+    @Test void ownRecordsAreNotLookedUp() {
+        var owner = newUser();
+        var place = new RecordPlace(); place.setOwnerId(owner.getId()); place.setName("망원 한강공원"); place.setLatitude(37.55); place.setLongitude(126.9); places.saveAndFlush(place);
+        modelReturns("{\"places\":[{\"name\":\"망원 한강공원\",\"textQuote\":\"망원 한강공원\",\"ledgerIds\":[]}]}");
+        var response = service.suggest(owner.getId(), DAY, new DiaryPlaceSuggestRequest(TEXT, false));
+        assertThat(response.suggestions().get(0).location().matchedBy()).isEqualTo("MY_PLACE");
+        verify(search, never()).lookupNames(any());
     }
 
     @Test void usesSeparateSchemaSpec() {

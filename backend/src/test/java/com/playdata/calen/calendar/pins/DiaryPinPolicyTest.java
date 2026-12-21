@@ -74,6 +74,12 @@ class DiaryPinPolicyTest {
         assertThat(good.saveToPlace()).isTrue();
     }
 
+    @Test void searchSourceIsAccepted() {
+        var pin = DiaryPinPolicy.normalize(List.of(new DiaryPin(1L, "메가박스 홍대", 37.5568, 126.9224, "SEARCH", null, null, null))).get(0);
+        assertThat(pin.source()).isEqualTo("SEARCH");
+        assertThat(pin.sourceKind()).isNull();
+    }
+
     @Test void pinLinksMustPointAtPins() {
         var pins = DiaryPinPolicy.normalize(List.of(ok(7)));
         DiaryPinPolicy.requirePinLinks(List.of(new Link(0, 2, Kind.DIARY_PIN, 7L), new Link(3, 4, Kind.LEDGER_ENTRY, 99L)), pins);

@@ -113,3 +113,21 @@ test('placeErrorMessage tells a cancel from a timeout', () => {
 test('the notice promises no amounts or memos', () => {
   assert.match(SUGGEST_COPY.notice, /금액과 메모는 보내지 않습니다/)
 })
+
+test('alternatives keep their origin and SEARCH alternatives never carry a source record', () => {
+  const parsed = parseSuggestResponse({ suggestions: [
+    { key: 's1', name: '메가박스 홍대', location: null, alternatives: [{ lat: 37.55, lng: 126.92, label: '메가박스 홍대점', region: '서울 마포구', sourceKind: 'RECORD_PLACE', sourceId: 9, origin: 'SEARCH' }, { lat: 37.56, lng: 126.93, label: 'b', origin: 'ODD' }, { lat: 1, lng: 2, label: 'c' }] },
+  ] })
+  const item = parsed.suggestions[0]
+  assert.deepEqual(item.alternatives.map(alt => alt.origin), ['SEARCH', 'MY_PLACE', 'MY_PLACE'])
+  assert.equal(locationLabel(item), '지도 검색에서 찾은 위치입니다. 맞는 곳을 골라 주세요.')
+  assert.deepEqual(suggestionToPin(item), { name: '메가박스 홍대', lat: 37.55, lng: 126.92, source: 'AI', sourceKind: null, sourceId: null })
+  const mine = { ...item, alternatives: [{ ...item.alternatives[0], origin: 'MY_PLACE' }] }
+  assert.equal(locationLabel(mine), '같은 이름의 내 장소가 여러 곳입니다. 하나를 고르세요.')
+  assert.equal(suggestionToPin(mine).sourceKind, 'RECORD_PLACE')
+})
+test('the suggestion copy points to the search box instead of the map centre', () => {
+  assert.equal(SUGGEST_COPY.searchByName, '지도에서 검색')
+  assert.equal(SUGGEST_COPY.placeAtCenter, undefined)
+  assert.match(SUGGEST_COPY.notice, /장소 이름만 장소 검색 서비스로/)
+})

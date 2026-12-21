@@ -14,7 +14,7 @@ public final class DiaryPinPolicy {
     public static final int MAX_PINS = 30;
     public static final int NAME_MAX = 60;
     public static final long MAX_ID = 9_007_199_254_740_991L;
-    public static final Set<String> SOURCES = Set.of("MANUAL", "AI", "DAY_RECORD", "MY_PLACE");
+    public static final Set<String> SOURCES = Set.of("MANUAL", "AI", "DAY_RECORD", "MY_PLACE", "SEARCH");
     public static final Set<String> SOURCE_KINDS = Set.of("LEDGER_ENTRY", "TRAVEL_RECORD", "PLACE_VISIT", "RECORD_PLACE");
 
     static final String FORMAT_MESSAGE = "일기 지도 핀을 확인해 주세요.";
@@ -58,7 +58,7 @@ public final class DiaryPinPolicy {
         return BigDecimal.valueOf(value).setScale(6, RoundingMode.HALF_UP).doubleValue();
     }
 
-    private static boolean hasForbiddenCharacter(String name) {
+    public static boolean hasForbiddenCharacter(String name) {
         return name.codePoints().anyMatch(cp -> Character.getType(cp) == Character.CONTROL
                 || cp == 0x061C || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E)
                 || (cp >= 0x2066 && cp <= 0x2069) || cp == 0xFEFF);

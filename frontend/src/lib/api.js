@@ -657,6 +657,12 @@ export function fetchDiaryAssistStatus() { return request('/integrated-calendar/
 export function generateDiaryAssist(date, payload, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/assist`, { method: 'POST', body: JSON.stringify(payload), ...options }) }
 export function fetchDiaryPlaceCandidates(date, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/places/candidates`, { cache: 'no-store', ...options }) }
 export function searchMyRecordPlaces(q, options = {}) { return requestRecordMap(`/overview?${new URLSearchParams({ q, size: '20', state: 'ALL' })}`, { cache: 'no-store', ...options }) }
+export function searchDiaryPlaces(q, { near = null, submit = false } = {}, options = {}) {
+  const params = new URLSearchParams({ q })
+  if (near) params.set('near', near)
+  if (submit) params.set('submit', 'true')
+  return request(`/integrated-calendar/diary/places/search?${params}`, { cache: 'no-store', ...options })
+}
 export function suggestDiaryPlaces(date, payload, options = {}) { return request(`/integrated-calendar/diary/${encodeURIComponent(date)}/places/suggest`, { method: 'POST', body: JSON.stringify(payload), ...options }) }
 
 export function fetchCalendarPlaceSource(placeId, visitId) {

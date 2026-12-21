@@ -5,75 +5,80 @@ import { validateDiaryLink } from './calendarDiary.js'
 export const DIARY_PIN_LIMITS = Object.freeze({ maxPins: 30, nameMax: 60 })
 export const DEFAULT_MAP_VIEW = Object.freeze({ lat: 37.5665, lng: 126.978, zoom: 11 })
 export const PLACE_REUSE_METERS = 150
-export const PIN_SOURCES = Object.freeze(['MANUAL', 'AI', 'DAY_RECORD', 'MY_PLACE'])
+export const PIN_SOURCES = Object.freeze(['MANUAL', 'AI', 'DAY_RECORD', 'MY_PLACE', 'SEARCH'])
 export const PIN_SOURCE_KINDS = Object.freeze(['LEDGER_ENTRY', 'TRAVEL_RECORD', 'PLACE_VISIT', 'RECORD_PLACE'])
 const MAX_ID_EXCLUSIVE = 2 ** 48
 
 export const PIN_COPY = Object.freeze({
   toggle: '지도',
   title: '일기 지도',
-  notice: '핀과 위치는 나만 볼 수 있습니다. 저장 전에는 일기 초안과 함께 이 브라우저에 임시 보관됩니다. 지도 그림은 OpenStreetMap에서 불러옵니다.',
+  notice: '핀과 위치는 나만 볼 수 있습니다. 저장 전에는 일기 초안과 함께 이 브라우저에 임시 보관됩니다. 장소를 검색하면 검색어와 대략적인 지도 위치(약 1km 단위)가 서버를 거쳐 장소 검색 서비스(카카오, 설정되지 않은 서버는 OpenStreetMap)로 전송되며 일기 내용은 보내지 않습니다. 지도 그림은 OpenStreetMap에서 불러옵니다.',
   closeColumn: '지도 닫기',
   closeStep: '일기로',
   countEdit: n => `핀 ${n} / ${DIARY_PIN_LIMITS.maxPins}`,
   countRead: n => `핀 ${n}`,
-  addCenter: '지도 가운데에 핀 추가',
-  findMine: '내 장소에서 찾기',
   addFromDay: '이날 기록에서 추가',
   newPinLabel: '새 핀 이름',
   newPinPlaceholder: '장소 이름',
   newPinSubmit: '핀 추가',
+  draftGroup: '새 핀',
   cancel: '취소',
   nameEmpty: '장소 이름을 입력해 주세요.',
   nameTooLong: '장소 이름은 60자까지 쓸 수 있습니다.',
   nameInvalid: '장소 이름에 사용할 수 없는 문자가 있습니다.',
   limit: '핀은 30개까지 남길 수 있습니다.',
-  myLabel: '내 장소 이름',
-  myPlaceholder: '예: 동네 빵집',
-  mySearching: '찾는 중…',
-  myShort: '두 글자 이상 입력해 주세요.',
-  myEmpty: q => `‘${q}’와 맞는 내 장소가 없습니다.`,
-  myError: '내 장소를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.',
   dayLoading: '이날 기록을 불러오는 중입니다.',
   dayEmpty: '이날 위치가 있는 기록이 없습니다.',
   dayError: '이날 기록의 위치를 불러오지 못했습니다.',
   retry: '다시 시도',
   pinned: '핀 있음',
-  sources: Object.freeze({ MANUAL: '직접 추가', AI: 'AI 추천', DAY_RECORD: '이날 기록', MY_PLACE: '내 장소' }),
+  sources: Object.freeze({ MANUAL: '직접 추가', AI: 'AI 추천', DAY_RECORD: '이날 기록', MY_PLACE: '내 장소', SEARCH: '지도 검색' }),
   candidatePrefix: Object.freeze({ TRAVEL_RECORD: '[여행]', PLACE_VISIT: '[방문]', LEDGER_ENTRY: '[가계부]' }),
-  showOnMap: '지도에서 보기',
   showText: '본문 위치',
-  linkToText: '본문에 연결',
-  edit: '편집',
-  rename: '이름 수정',
-  move: '위치 옮기기',
-  moveToCenter: '가운데로 옮기기',
-  unlink: '연결 해제',
-  remove: '삭제',
-  save: '저장',
   quote: phrase => `본문 ‘${phrase}’`,
   linkDisabledHint: '일기 본문에서 글자를 고른 뒤 누르세요.',
   linkStepHint: '일기 화면에서 글자를 고른 뒤 ‘기록 연결’에서 핀을 고르세요.',
   saveToPlace: '장소 기록에도 추가',
   statePending: '저장하면 장소 기록에 방문으로 추가됩니다.',
-  stateLinked: '장소 기록에 추가됨 · 지우려면 장소 기록 화면에서 삭제하세요.',
+  stateLinked: '장소 기록에 추가됨',
+  stateLinkedHelp: '지우려면 장소 기록 화면에서 삭제하세요.',
   stateMissing: '장소 기록에서 삭제된 방문입니다.',
   stateInSource: '이미 장소 기록에 있는 방문입니다.',
   readInPlaces: '장소 기록에 있음',
   renameNote: '이름을 바꿔도 장소 기록의 이름은 바뀌지 않습니다.',
-  moveNote: '위치를 옮겨도 장소 기록의 위치는 바뀌지 않습니다.',
-  confirmRemove: '이 핀을 삭제할까요?',
-  confirmRemoveLinked: ' 본문 연결도 해제됩니다.',
-  confirmRemovePlace: ' 장소 기록에 추가된 방문은 지워지지 않습니다.',
-  placingNew: name => `‘${name}’의 위치를 지도에서 눌러 주세요.`,
-  placingMove: name => `‘${name}’의 새 위치를 지도에서 눌러 주세요.`,
-  emptyEdit: '오늘 들른 곳을 핀으로 남겨 보세요. 지도를 누르거나 위 버튼으로 추가할 수 있습니다.',
+  placingNew: name => `‘${name}’의 위치를 지도에서 누르거나 위에서 검색해 고르세요.`,
+  placingMove: name => `‘${name}’의 새 위치를 지도에서 누르거나 위에서 검색해 고르세요.`,
+  emptyEdit: '오늘 들른 곳을 핀으로 남겨 보세요. 위에서 가게 이름을 검색하거나 지도를 눌러 추가할 수 있습니다.',
   emptyRead: '이 일기에는 핀이 없습니다.',
+  mapHint: '지도를 누르면 그 자리에 핀을 놓을 수 있습니다.',
   mapLoading: '지도를 불러오는 중입니다.',
   mapFailed: '지도를 불러오지 못했습니다. 아래 목록으로 핀을 관리할 수 있습니다.',
-  canvasLabel: '일기 지도 화면. 화살표 키로 이동하고 +, - 키로 확대·축소합니다.',
-  centerHint: '지도 가운데의 십자 표시가 ‘지도 가운데에 핀 추가’의 기준 위치입니다.',
+  canvasLabel: '일기 지도. 화살표 키로 이동하고 +, - 키로 확대·축소합니다. Enter를 누르면 지도 가운데에 핀을 놓습니다.',
   marker: (n, name) => `핀 ${n}: ${name}`,
+  more: name => `${name} 더 보기`,
+  menuLabel: name => `${name} 핀 메뉴`,
+  menuRename: '이름 바꾸기',
+  menuMove: '위치 옮기기',
+  menuShowText: '본문 위치 보기',
+  menuUnlink: '본문 연결 해제',
+  menuRemove: '삭제',
+  menuLinkName: q => `본문 ‘${q}’에 연결`,
+  menuLinkSelection: q => `고른 글자 ‘${q}’에 연결`,
+  linkShort: '연결',
+  linkAria: name => `${name} 본문에 연결`,
+  showTextAria: name => `${name} 본문 위치 보기`,
+  renameInput: name => `${name} 새 이름`,
+  renameSave: '이름 저장',
+  renameCancel: '이름 바꾸기 취소',
+  undo: '되돌리기',
+  undoDismiss: '알림 닫기',
+  undone: '되돌렸습니다.',
+  undoAdded: name => `‘${name}’ 핀을 추가했습니다.`,
+  undoRemoved: name => `‘${name}’ 핀을 삭제했습니다.`,
+  undoMoved: name => `‘${name}’ 핀 위치를 옮겼습니다.`,
+  undoRemovedPlace: ' 장소 기록의 방문은 남아 있습니다.',
+  undoMovedPlace: ' 장소 기록의 위치는 바뀌지 않습니다.',
+  undoLinkLost: '본문이 바뀌어 연결은 되돌리지 못했습니다.',
   liveAdded: name => `‘${name}’ 핀을 추가했습니다.`,
   liveRemoved: name => `‘${name}’ 핀을 삭제했습니다.`,
   liveMoved: name => `‘${name}’ 핀 위치를 옮겼습니다.`,
@@ -265,6 +270,53 @@ export function mapInitialView(pins, candidates = []) {
   return { center: [DEFAULT_MAP_VIEW.lat, DEFAULT_MAP_VIEW.lng], zoom: DEFAULT_MAP_VIEW.zoom }
 }
 export function mapIncludeLedgerKey(userId) { return `calen:diary-places:${encodeURIComponent(String(userId))}:include-ledger` }
+export function mapOpenKey(userId) { return `calen:diary-map:${encodeURIComponent(String(userId))}:open` }
+export function markerLetter(index) { return String.fromCharCode(65 + (((Number(index) || 0) % 15) + 15) % 15) }
+
+// ---- linking by name, undo and draft names ------------------------------------------
+// First verbatim occurrence of the pin name that does not touch an existing link.
+export function nameLinkRange(text, links, name) {
+  const needle = String(name ?? '').trim()
+  const source = String(text ?? '')
+  if (codepoints(needle).length < 2) return null
+  let from = 0
+  while (from <= source.length) {
+    const start = source.indexOf(needle, from)
+    if (start < 0) return null
+    const end = start + needle.length
+    if (!links.some(link => start < link.end && link.start < end)) return { start, end }
+    from = start + 1
+  }
+  return null
+}
+// The trimmed one-line slice of a selection, or '' when it is multi-line or not 1-60 code points.
+export function selectionLabel(text, range) {
+  if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.end) || range.end <= range.start || range.end > String(text ?? '').length) return ''
+  const slice = String(text).slice(range.start, range.end).trim()
+  if (!slice || /[\r\n]/.test(slice)) return ''
+  const length = codepoints(slice).length
+  return length >= 1 && length <= DIARY_PIN_LIMITS.nameMax ? slice : ''
+}
+export function pinPrefillName({ nearby = '', query = '', selectionText = '' } = {}) {
+  const pick = [nearby, query, selectionText].map(value => String(value ?? '').trim()).find(Boolean) || ''
+  return codepoints(pick).slice(0, DIARY_PIN_LIMITS.nameMax).join('')
+}
+// removed = { pin, index, link, quote }; link is the DIARY_PIN link the pin had (or null).
+export function restorePin({ pins, links, text }, removed) {
+  if (!removed?.pin) return { ok: false, message: PIN_COPY.refuseUnavailable }
+  if (pins.length >= DIARY_PIN_LIMITS.maxPins) return { ok: false, message: PIN_COPY.limit }
+  if (pins.some(pin => String(pin.id) === String(removed.pin.id))) return { ok: false, message: PIN_COPY.refuseUnavailable }
+  const index = Math.min(Math.max(Number(removed.index) || 0, 0), pins.length)
+  const nextPins = [...pins.slice(0, index), removed.pin, ...pins.slice(index)]
+  let nextLinks = links, linkLost = false
+  if (removed.link) {
+    const range = { start: removed.link.start, end: removed.link.end }
+    const intact = validateDiaryLink(text, links, range, { kind: 'DIARY_PIN', id: removed.pin.id }) === null && text.slice(range.start, range.end) === removed.quote
+    if (intact) nextLinks = [...links, { ...range, kind: 'DIARY_PIN', id: removed.pin.id }].sort((a, b) => a.start - b.start)
+    else linkLost = true
+  }
+  return { ok: true, pins: nextPins, links: nextLinks, linkLost }
+}
 
 // Valid candidates only: the server contract is an array of { kind, id, name, time, lat, lng }.
 export function parseCandidates(raw) {

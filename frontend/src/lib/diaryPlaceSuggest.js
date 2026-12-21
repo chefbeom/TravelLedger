@@ -15,7 +15,7 @@ export const SUGGEST_COPY = Object.freeze({
   sendWithLedger: n => `본문 + 가계부 ${n}건`,
   sendTextOnly: '본문만',
   includeLedger: n => `이날 가계부 지출 내역도 보내기 (${n}건)`,
-  notice: '‘AI로 장소 찾기’를 누르면 일기 본문과, 고르면 이날 가계부 지출의 시간·이름·분류가 관리자가 연결한 AI 서버로 전송됩니다. 금액과 메모는 보내지 않습니다. 추천은 틀릴 수 있으니 확인한 뒤 추가해 주세요.',
+  notice: '‘AI로 장소 찾기’를 누르면 일기 본문과, 고르면 이날 가계부 지출의 시간·이름·분류가 관리자가 연결한 AI 서버로 전송됩니다. 금액과 메모는 보내지 않습니다. 추천은 틀릴 수 있으니 확인한 뒤 추가해 주세요. 위치를 모르는 장소는 장소 이름만 장소 검색 서비스로 찾아봅니다.',
   evidenceText: quote => `본문 ‘${quote}’`,
   evidenceLedger: (time, title) => `가계부 ${[time, title].filter(Boolean).join(' ')}`,
   evidenceLedgerPlain: '가계부 내역',
@@ -23,15 +23,16 @@ export const SUGGEST_COPY = Object.freeze({
   locationDay: label => `이날 기록 ‘${label}’ 위치`,
   locationMine: label => `내 장소 ‘${label}’ 위치`,
   locationUnknown: '위치를 모릅니다. 지도에서 정해 주세요.',
+  locationSearch: '지도 검색에서 찾은 위치입니다. 맞는 곳을 골라 주세요.',
+  searchByName: '지도에서 검색',
   locationChoose: '같은 이름의 내 장소가 여러 곳입니다. 하나를 고르세요.',
   linkTo: quote => `본문 ‘${quote}’에 연결`,
   addPin: '핀으로 추가',
   dismiss: '무시',
   placeOnMap: '지도에서 위치 찍기',
-  placeAtCenter: '지도 가운데로 정하기',
   addAllKnown: n => `위치를 아는 ${n}곳 모두 추가`,
   hiddenCount: n => `이미 핀이 있는 ${n}곳은 뺐습니다.`,
-  none: '방문한 장소를 찾지 못했습니다. 지도를 눌러 직접 추가해 보세요.',
+  none: '방문한 장소를 찾지 못했습니다. 위에서 검색하거나 지도를 눌러 직접 추가해 보세요.',
   truncated: '본문이 길어 앞부분 6,000자만 보냈습니다.',
   linkFailed: quote => `본문이 바뀌어 ‘${quote}’에 연결하지 못했습니다. 핀만 추가했습니다.`,
   privacyCancelled: '금액 숨김이 켜져 요청을 취소했습니다.',
@@ -69,6 +70,7 @@ function parseLocation(raw) {
     sourceKind: typeof raw.sourceKind === 'string' ? raw.sourceKind : null,
     sourceId: raw.sourceId != null && Number(raw.sourceId) > 0 ? Number(raw.sourceId) : null,
     label: typeof raw.label === 'string' ? raw.label : '', region: typeof raw.region === 'string' ? raw.region : '',
+    origin: raw.origin === 'SEARCH' ? 'SEARCH' : 'MY_PLACE',
   }
 }
 // Returns null for a response that is not the documented shape; bad items are dropped one by one.
@@ -106,6 +108,7 @@ export function suggestionToPin(suggestion, { alternativeIndex = 0, center = nul
   if (center) return { name: suggestion.name, lat: center.lat, lng: center.lng, source: 'AI', sourceKind: null, sourceId: null }
   const spot = suggestion.location || (suggestion.alternatives.length ? suggestion.alternatives[Math.min(Math.max(alternativeIndex, 0), suggestion.alternatives.length - 1)] : null)
   if (!spot) return null
+  if (spot.origin === 'SEARCH') return { name: suggestion.name, lat: spot.lat, lng: spot.lng, source: 'AI', sourceKind: null, sourceId: null }
   return { name: suggestion.name, lat: spot.lat, lng: spot.lng, source: 'AI', sourceKind: spot.sourceKind, sourceId: spot.sourceId }
 }
 const clock = value => typeof value === 'string' ? value.slice(0, 5) : ''
@@ -121,7 +124,10 @@ export function evidenceLabels(suggestion, daySources, { hideAmounts = false } =
 }
 export function locationLabel(suggestion) {
   const spot = suggestion.location
-  if (!spot) return suggestion.alternatives.length ? SUGGEST_COPY.locationChoose : SUGGEST_COPY.locationUnknown
+  if (!spot) {
+    if (!suggestion.alternatives.length) return SUGGEST_COPY.locationUnknown
+    return suggestion.alternatives[0]?.origin === 'SEARCH' ? SUGGEST_COPY.locationSearch : SUGGEST_COPY.locationChoose
+  }
   if (spot.matchedBy === 'LEDGER_TRAVEL') return SUGGEST_COPY.locationTravel
   if (spot.matchedBy === 'DAY_RECORD') return SUGGEST_COPY.locationDay(spot.label || suggestion.name)
   return SUGGEST_COPY.locationMine(spot.label || suggestion.name)

@@ -75,7 +75,7 @@ public class DiaryPlaceResolver {
         }
         if (spots.size() > 1) {
             List<Alternative> alternatives = spots.stream().limit(MAX_ALTERNATIVES)
-                    .map(spot -> new Alternative(spot.lat(), spot.lng(), spot.name(), spot.region(), "RECORD_PLACE", spot.id())).toList();
+                    .map(spot -> new Alternative(spot.lat(), spot.lng(), spot.name(), spot.region(), "RECORD_PLACE", spot.id(), "MY_PLACE")).toList();
             return new Resolution(null, alternatives);
         }
         return new Resolution(null, List.of());

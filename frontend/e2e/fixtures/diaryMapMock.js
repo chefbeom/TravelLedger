@@ -12,6 +12,22 @@ export const mapToggle = dialog => dialog.getByRole('button', { name: '지도', 
 export const editorOf = dialog => dialog.locator('#diary-text')
 export const pinRows = dialog => dialog.locator('li.diary-pin')
 export const markers = dialog => dialog.locator('.diary-map__marker[data-pin-id]')
+export const searchBox = region => region.getByRole('combobox', { name: '장소 검색' })
+export const canvasOf = dialog => dialog.locator('.diary-map__canvas')
+// Leaflet reacts to a click from mouse emulation in both projects, so tests click instead of tap.
+export async function clickMap(dialog, dx = 0, dy = 0) {
+  const box = await canvasOf(dialog).boundingBox()
+  await canvasOf(dialog).click({ position: { x: box.width / 2 + dx, y: box.height / 2 + dy } })
+}
+// A click on the map, a name and 핀 추가.
+export async function dropPin(dialog, region, name, dx = 0, dy = 0) {
+  const before = await pinRows(dialog).count()
+  await clickMap(dialog, dx, dy)
+  const input = region.getByRole('group', { name: '새 핀' }).getByLabel('새 핀 이름')
+  await input.fill(name)
+  await region.getByRole('group', { name: '새 핀' }).getByRole('button', { name: '핀 추가', exact: true }).click()
+  await expect(pinRows(dialog)).toHaveCount(before + 1)
+}
 
 async function openDayPanel(page) {
   if (!await page.evaluate(() => window.matchMedia('(max-width: 60rem)').matches)) return
@@ -55,8 +71,12 @@ export async function mockDiaryMap(page, { diary = null, hideAmounts = false, le
     candidates: [], candidateRequests: 0, candidateFail: false, myPlaces: [], myQueries: [], ledger,
     assistStatus: { available: true, reason: null, canConfigure: false, limits: {} }, assistRequests: [], assistResponses: [],
     placeRequests: [], placeResponses: [], placeCreates: 0,
+    searchRequests: [], searchProvider: 'KAKAO', searchFail: false,
+    searchResults: { '메가박스 홍대점': [{ key: 'KAKAO:1001', name: '메가박스 홍대', address: '서울 마포구 양화로 147', category: '영화관', lat: 37.556812, lng: 126.922401 }] },
   }
   await serveCalendarStaticBuild(page)
+  // Leaflet animations need the (paused) page clock; the map code skips them for reduced motion.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   page.on('pageerror', error => state.errors.push(error.message))
   page.on('dialog', native => native.dismiss())
   page.on('request', request => { if (/tile\.openstreetmap\.org/.test(request.url())) state.tileRequests.push(request.url()) })
@@ -90,6 +110,14 @@ export async function mockDiaryMap(page, { diary = null, hideAmounts = false, le
       state.assistRequests.push(req.postDataJSON())
       const next = state.assistResponses.shift() || {}
       return route.fulfill({ status: next.status || 200, json: next.json || { text: '아침에는 동네 빵집에 들렀다. 오후에는 메가박스 홍대에서 영화를 봤다.', usedItemCount: 0 } }).catch(() => {})
+    }
+    else if (path === '/api/integrated-calendar/diary/places/search') {
+      const q = url.searchParams.get('q'), submit = url.searchParams.get('submit') === 'true'
+      state.searchRequests.push({ q, near: url.searchParams.get('near'), submit, url: req.url() })
+      if (state.searchFail) return route.fulfill({ status: 503, json: { status: 503, code: 'PLACE_SEARCH_UNAVAILABLE', message: '장소 검색 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.' } })
+      if (state.searchProvider === 'NOMINATIM' && !submit) return route.fulfill({ json: { provider: 'NOMINATIM', results: [], submitRequired: true } })
+      const results = state.searchResults[q] || Object.entries(state.searchResults).filter(([key]) => key.includes(q)).flatMap(([, list]) => list)
+      return route.fulfill({ json: { provider: state.searchProvider, results, submitRequired: false } })
     }
     else if (path === `${DIARY_URL}/places/candidates`) {
       state.candidateRequests++

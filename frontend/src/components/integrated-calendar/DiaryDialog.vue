@@ -17,7 +17,7 @@ import {
   formatClockTime, formatDiarySavedAt, shouldAnnounceDiaryStatus, validateDiaryLink,
 } from '../../lib/calendarDiary.js'
 import { ASSIST_COPY, appendDiaryText } from '../../lib/diaryAssist.js'
-import { PIN_COPY, diaryWorkspaceLayout, linkedPinIds, mergePinServerFields, parsePins, pinLinkOptions, pinsForSave } from '../../lib/diaryPins.js'
+import { PIN_COPY, diaryWorkspaceLayout, linkedPinIds, mapOpenKey, mergePinServerFields, parsePins, pinLinkOptions, pinsForSave } from '../../lib/diaryPins.js'
 
 const NOTICE = '저장 전 초안은 이 브라우저에 암호화 없이 임시 보관되고, 서버에 저장되면 지워집니다. 같은 브라우저를 쓰는 사람이나 확장 프로그램이 읽을 수 있습니다.'
 const props = defineProps({ date: { type: String, required: true }, todayIso: { type: String, required: true }, userId: { type: [String, Number], required: true }, daySources: { type: Object, required: true }, hideAmounts: Boolean })
@@ -76,7 +76,11 @@ const compactDiary = useMediaQuery('(max-width: 47.99rem), (max-height: 30rem)')
 const assistOpen = ref(false), assistMounted = ref(false)
 const wideAssist = useMediaQuery('(min-width: 64rem) and (min-height: 30.01rem)')
 const tripleWide = useMediaQuery('(min-width: 80rem) and (min-height: 30.01rem)')
-const mapOpen = ref(wideAssist.value && !compactDiary.value), mapMounted = ref(mapOpen.value), mapToggle = ref(null), mapPane = ref(null), readView = ref(null), suggestRequest = ref(0)
+// Column layouts remember the user's choice (mapWanted); step layouts show the map as a separate view (mapStep).
+// The map never opens by itself while resizing or typing.
+const mapWanted = ref(false), mapStep = ref(false), mapMounted = ref(false), mapToggle = ref(null), mapPane = ref(null), readView = ref(null), suggestRequest = ref(0)
+const columnLayout = computed(() => wideAssist.value && !compactDiary.value)
+const mapOpen = computed(() => columnLayout.value ? mapWanted.value : mapStep.value)
 const layoutState = computed(() => diaryWorkspaceLayout({ compact: compactDiary.value, column: wideAssist.value && !compactDiary.value, triple: tripleWide.value && !compactDiary.value, mapOpen: mapOpen.value, assistOpen: assistOpen.value }))
 const assistLayout = computed(() => layoutState.value.assistLayout)
 const variant = computed(() => layoutState.value.variant)
@@ -329,7 +333,7 @@ function dismissAssistNote() { assistUndo.value = null; assistNote.value = '' }
 async function toggleAssist() {
   if (assistOpen.value) { assistOpen.value = false; await nextTick(); assistToggle.value?.focus(); return }
   if (mode.value === 'read') await startEditing()
-  if (layoutState.value.exclusive) mapOpen.value = false
+  if (!columnLayout.value) mapStep.value = false
   assistMounted.value = true; assistOpen.value = true
   await nextTick()
   assistPanel.value?.focusStart()
@@ -352,32 +356,42 @@ function applyPinChange({ pins: nextPins, links: nextLinks = null }) {
   changed()
   return { ok: true }
 }
-async function openMap() {
-  if (layoutState.value.exclusive) assistOpen.value = false
-  mapMounted.value = true; mapOpen.value = true
+function readMapPref() { try { return localStorage.getItem(mapOpenKey(props.userId)) } catch { return null } }
+function writeMapPref(open) { try { localStorage.setItem(mapOpenKey(props.userId), open ? '1' : '0') } catch { /* storage unavailable */ } }
+let mapDecided = false
+// Decided once, when the diary has loaded: the remembered choice, otherwise open only for a diary that already has pins.
+watch(loading, (now, before) => {
+  if (!before || now || mapDecided) return
+  mapDecided = true
+  const pref = readMapPref()
+  mapWanted.value = pref === '1' || (pref !== '0' && pins.value.length > 0)
+  if (mapWanted.value) mapMounted.value = true
+})
+async function openMap({ persist = false } = {}) {
+  if (layoutState.value.exclusive && assistOpen.value) assistOpen.value = false
+  if (columnLayout.value) { mapWanted.value = true; if (persist) writeMapPref(true) } else mapStep.value = true
+  mapMounted.value = true
   await nextTick()
 }
-async function toggleMap() {
-  if (layoutState.value.showMap) { mapOpen.value = false; await nextTick(); mapToggle.value?.focus(); return }
-  await openMap(); mapPane.value?.focusStart()
+function hideMap() {
+  if (columnLayout.value) { mapWanted.value = false; writeMapPref(false) } else mapStep.value = false
 }
-async function closeMap() { mapOpen.value = false; await nextTick(); mapToggle.value?.focus() }
-async function showPin(id) { await openMap(); mapPane.value?.focusPin(id) }
+async function toggleMap() {
+  if (layoutState.value.showMap) { hideMap(); await nextTick(); mapToggle.value?.focus(); return }
+  await openMap({ persist: true }); mapPane.value?.focusStart()
+}
+async function closeMap() { hideMap(); await nextTick(); mapToggle.value?.focus() }
+async function showPin(id) { await openMap({ persist: false }); mapPane.value?.focusPin(id) }
 async function showPinText(id) {
   const link = links.value.find(l => l.kind === 'DIARY_PIN' && String(l.id) === String(id))
   if (!link) return
-  if (layoutState.value.mapLayout === 'step') mapOpen.value = false
+  if (layoutState.value.mapLayout === 'step') mapStep.value = false
   await nextTick()
   if (mode.value === 'edit') focusEditor(link.start, link.end); else readView.value?.openPreviewFor(`DIARY_PIN:${id}`)
 }
-async function findPlacesAfterDraft() { await openMap(); suggestRequest.value++ }
-watch([compactDiary, wideAssist, tripleWide], () => {
-  const s = layoutState.value
-  if (s.mapLayout === 'step') { mapOpen.value = false; return }
-  if (!assistOpen.value) { mapOpen.value = true; mapMounted.value = true }
-  else if (s.exclusive) mapOpen.value = false
-})
-watch(privacyBlocked, blocked => { if (blocked) mapOpen.value = false })
+async function findPlacesAfterDraft() { await openMap({ persist: false }); suggestRequest.value++ }
+watch([compactDiary, wideAssist, tripleWide], () => { if (!columnLayout.value) mapStep.value = false })
+watch(privacyBlocked, blocked => { if (blocked) mapStep.value = false })
 
 // ---- focus helpers (presentation only) ----
 async function startEditing() {
@@ -469,7 +483,7 @@ onBeforeUnmount(() => {
           <button type="button" class="diary__icon-btn diary-assist-applied__close" :aria-label="ASSIST_COPY.dismiss" @click="dismissAssistNote"><CalendarIcon name="close" :size="16" /></button>
         </div>
       </div>
-      <DiaryMapPane v-if="mapMounted && showBody && !privacyBlocked" v-show="layoutState.showMap" ref="mapPane" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts" :private-session="privateNewSession" :mode="mode" :layout="layoutState.mapLayout" :text="text" :links="links" :pins="pins" :selection="selection" :suggest-request="suggestRequest" :apply="applyPinChange" @close="closeMap" @show-text="showPinText" />
+      <DiaryMapPane v-if="mapMounted && showBody && !privacyBlocked" v-show="layoutState.showMap" ref="mapPane" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts" :private-session="privateNewSession" :mode="mode" :layout="layoutState.mapLayout" :text="text" :links="links" :pins="pins" :selection="selection" :selection-text="selectionText" :suggest-request="suggestRequest" :apply="applyPinChange" @close="closeMap" @show-text="showPinText" />
       <DiaryAssistPanel v-if="assistMounted && !privacyBlocked" v-show="layoutState.showAssist" ref="assistPanel" :date="date" :user-id="userId" :day-sources="daySources" :hide-amounts="hideAmounts"
         :editor-text="text" :link-count="links.length" :layout="assistLayout" :blocked="conflict || saveState === 'recovered'" :apply="applyAssist" @close="closeAssist" />
       </div>
@@ -512,9 +526,9 @@ html body .app-shell .integrated-calendar .diary-banner:not(#ic-diary-boost) { b
 .diary__draft-text { overflow-wrap: anywhere; }
 .diary__workspace { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .diary__workspace[data-layout='editor'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'main'; }
-.diary__workspace[data-layout='map-editor'] { grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr); grid-template-areas: 'map main'; }
+.diary__workspace[data-layout='map-editor'] { grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr); grid-template-areas: 'map main'; }
 .diary__workspace[data-layout='editor-assist'] { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); grid-template-areas: 'main assist'; }
-.diary__workspace[data-layout='map-editor-assist'] { grid-template-columns: minmax(17rem, 21rem) minmax(24rem, 1fr) minmax(20rem, 24rem); grid-template-areas: 'map main assist'; }
+.diary__workspace[data-layout='map-editor-assist'] { grid-template-columns: minmax(18rem, 22rem) minmax(24rem, 1fr) minmax(20rem, 24rem); grid-template-areas: 'map main assist'; }
 .diary__workspace[data-layout='step-map'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'map'; }
 .diary__workspace[data-layout='step-assist'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'assist'; }
 .diary__body { grid-area: main; }

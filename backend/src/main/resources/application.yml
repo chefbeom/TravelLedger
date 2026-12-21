@@ -181,6 +181,9 @@ app:
     media-storage-path: ${TRAVEL_MEDIA_STORAGE_PATH:${user.dir}/uploads/travel-media}
     media-object-prefix: ${TRAVEL_MEDIA_OBJECT_PREFIX:travel-media}
     presigned-upload-enabled: ${TRAVEL_PRESIGNED_UPLOAD_ENABLED:false}
+  place-search:
+    kakao-rest-api-key: ${KAKAO_LOCAL_REST_API_KEY:}
+    kakao-base-url: ${KAKAO_LOCAL_BASE_URL:https://dapi.kakao.com}
   ledger:
     recurring:
       enabled: ${APP_LEDGER_RECURRING_ENABLED:true}

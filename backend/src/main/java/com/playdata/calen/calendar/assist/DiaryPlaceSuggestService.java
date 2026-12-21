@@ -7,8 +7,11 @@ import com.playdata.calen.calendar.assist.DiaryPlaceContextLoader.Context;
 import com.playdata.calen.calendar.assist.DiaryPlaceOutputPolicy.RawPlace;
 import com.playdata.calen.calendar.assist.DiaryPlacePromptBuilder.PromptLine;
 import com.playdata.calen.calendar.assist.DiaryPlaceResolver.Resolution;
+import com.playdata.calen.calendar.assist.DiaryPlaceSuggestResponse.Alternative;
 import com.playdata.calen.calendar.assist.DiaryPlaceSuggestResponse.Suggestion;
 import com.playdata.calen.calendar.assist.DiaryPlaceSuggestionMerger.MergedPlace;
+import com.playdata.calen.calendar.pins.search.DiaryPlaceSearchService;
+import com.playdata.calen.calendar.pins.search.PlaceHit;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,6 +39,7 @@ public class DiaryPlaceSuggestService {
     private final DiaryPlaceResolver resolver;
     private final DiaryAssistProperties properties;
     private final ObjectMapper objectMapper;
+    private final DiaryPlaceSearchService search;
 
     public DiaryPlaceSuggestService(
             DiaryAssistService assist,
@@ -45,7 +49,8 @@ public class DiaryPlaceSuggestService {
             DiaryPlaceRateLimiter rateLimiter,
             DiaryPlaceResolver resolver,
             DiaryAssistProperties properties,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            DiaryPlaceSearchService search
     ) {
         this.assist = assist;
         this.contextLoader = contextLoader;
@@ -55,6 +60,7 @@ public class DiaryPlaceSuggestService {
         this.resolver = resolver;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.search = search;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -85,7 +91,7 @@ public class DiaryPlaceSuggestService {
             lines.forEach(line -> titles.put(line.id(), line.title()));
             List<RawPlace> raw = aiClient.complete(prompt, placeSpec(), content -> DiaryPlaceOutputPolicy.parse(content, text, titles));
             List<MergedPlace> merged = DiaryPlaceSuggestionMerger.merge(raw);
-            List<Resolution> resolved = merged.isEmpty() ? List.of() : resolver.resolve(owner, date, merged, context);
+            List<Resolution> resolved = merged.isEmpty() ? List.of() : lookUpUnresolved(merged, resolver.resolve(owner, date, merged, context));
             List<Suggestion> suggestions = new ArrayList<>(merged.size());
             for (int i = 0; i < merged.size(); i++) {
                 MergedPlace place = merged.get(i);
@@ -103,6 +109,33 @@ public class DiaryPlaceSuggestService {
             }
             return new DiaryPlaceSuggestResponse(suggestions, lines.size(), promptBuilder.truncated(text));
         }
+    }
+
+    /**
+     * Places still unknown after the owner's own records get unconfirmed candidates from the place search. Only the
+     * suggested place names are sent: no text, quotes, ledger data, date or location. Never fails the request.
+     */
+    private List<Resolution> lookUpUnresolved(List<MergedPlace> merged, List<Resolution> resolved) {
+        List<Integer> unknown = new ArrayList<>();
+        for (int i = 0; i < resolved.size(); i++) {
+            Resolution resolution = resolved.get(i);
+            if (resolution.location() == null && resolution.alternatives().isEmpty()) unknown.add(i);
+        }
+        if (unknown.isEmpty()) return resolved;
+        List<List<PlaceHit>> hits;
+        try {
+            hits = search.lookupNames(unknown.stream().map(i -> merged.get(i).name()).toList());
+        } catch (RuntimeException exception) {
+            return resolved;
+        }
+        List<Resolution> result = new ArrayList<>(resolved);
+        for (int n = 0; n < unknown.size() && n < hits.size(); n++) {
+            List<PlaceHit> found = hits.get(n);
+            if (found == null || found.isEmpty()) continue;
+            result.set(unknown.get(n), new Resolution(null, found.stream()
+                    .map(hit -> new Alternative(hit.lat(), hit.lng(), hit.name(), hit.address(), null, null, "SEARCH")).toList()));
+        }
+        return result;
     }
 
     ChatSpec placeSpec() {

@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { createState, mock, openImport, openMap } from './fixtures/travelMock.js'
+import { expectTextContrast } from './fixtures/contrast.js'
 
 test.use({ video: 'off', trace: 'off', screenshot: 'off' })
 
@@ -72,3 +74,57 @@ test('native top-layer modal permits pointer and keyboard control and restores f
   await expect(trigger).toBeFocused()
   await expect(page.locator('body > .amount-privacy-control')).toBeVisible()
 })
+
+test('a record map dialog docks the control in its header and gives it back on close', async ({ page }) => {
+  await mock(page, createState())
+  await openMap(page, { plan: 90 })
+  const pageSlotControl = page.locator('[data-amount-privacy-page-slot] > .amount-privacy-control')
+  await expect(pageSlotControl).toBeVisible()
+  const dialog = await openImport(page)
+  await expect(dialog.locator('header [data-amount-privacy-slot] > .amount-privacy-control')).toBeVisible()
+  // First focus belongs to the dialog body, not to the docked control.
+  await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('.record-map-dialog__body')))).toBe(true)
+  await dialog.getByRole('button', { name: '창 닫기', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(pageSlotControl).toBeVisible()
+})
+
+test('the control survives its page slot disappearing, with the panel open', async ({ page }) => {
+  await mock(page, createState())
+  await openMap(page)
+  const control = page.locator('.amount-privacy-control')
+  await expect(page.locator('[data-amount-privacy-page-slot] > .amount-privacy-control')).toBeVisible()
+  await control.locator('summary').click()
+  await expect(control).toHaveAttribute('open', '')
+  await page.evaluate(() => { window.location.hash = '#household' })
+  await expect(page.locator('body > .amount-privacy-control')).toBeVisible()
+  await expect(control).toHaveCount(1)
+  await expect(control).toHaveAttribute('open', '')
+  await control.getByLabel('무기한').check()
+  await control.getByRole('button', { name: '숨김 적용' }).click()
+  await expect(control.locator('summary')).toContainText('숨김 중')
+})
+
+for (const theme of ['default', 'toss']) {
+  test(`the open panel stays readable in the ${theme} theme, floating and docked`, async ({ page }) => {
+    await page.addInitScript(value => window.localStorage.setItem('calen-theme-mode', value), theme)
+    const control = page.locator('.amount-privacy-control')
+    const readPanel = async () => {
+      await control.locator('summary').click()
+      const panel = control.locator('.amount-privacy-control__panel')
+      for (const text of [panel.locator('strong'), panel.locator('p').first(), panel.locator('label').nth(0), panel.locator('label').nth(1), panel.locator('small')]) await expectTextContrast(text)
+      await control.locator('summary').click()
+    }
+    await page.reload()
+    await expect(page.locator('body > .amount-privacy-control')).toBeVisible()
+    await readPanel()
+    await mock(page, createState())
+    await openMap(page, { plan: 90 })
+    await page.reload()
+    await expect(page.locator('[data-amount-privacy-page-slot] > .amount-privacy-control')).toBeVisible()
+    await readPanel()
+    await openImport(page)
+    await expect(page.locator('dialog [data-amount-privacy-slot] > .amount-privacy-control')).toBeVisible()
+    await readPanel()
+  })
+}

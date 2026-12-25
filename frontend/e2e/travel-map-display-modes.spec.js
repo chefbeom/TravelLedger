@@ -226,7 +226,7 @@ for (const kind of ['private', 'public']) {
       expect(backgrounds).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'])
     }
     await map.screenshot({ path: testInfo.outputPath('pin-mode.png') })
-    await page.getByRole('button', { name: kind === 'private' ? '클러스터 보기' : '클러스터', exact: true }).click()
+    await page.getByRole('button', { name: kind === 'private' ? '클러스터 보기' : '묶음', exact: true }).click()
     await expect(thumbnails).toHaveCount(2)
     expect(fixture.errors).toEqual([])
   })
@@ -726,7 +726,7 @@ test('preview falls back safely when a thumbnail fails and resets for the next p
 })
 
 for (const kind of ['private', 'public']) {
-  test(`${kind} journey speed slider selects each second and retimes active playback`, async ({ page }, testInfo) => {
+  test(`${kind} journey speed slider selects each second and retimes active playback`, async ({ page, isMobile }, testInfo) => {
     const fixture = await mountMap(page, kind)
     await expect(page.locator(markerSelector)).toHaveCount(2)
     await page.getByRole('button', { name: '전체 화면', exact: true }).click()
@@ -765,7 +765,9 @@ for (const kind of ['private', 'public']) {
       })
       expect(sliderStyle.background).toBe('rgba(0, 0, 0, 0)')
       expect(sliderStyle.shadow).toBe('none')
-      expect(sliderStyle.height).toBeLessThanOrEqual(32)
+      // Phones give the slider a 44px touch target; elsewhere it stays slim.
+      expect(sliderStyle.height).toBeGreaterThanOrEqual(isMobile ? 44 : 16)
+      expect(sliderStyle.height).toBeLessThanOrEqual(isMobile ? 46 : 32)
       const themeText = await controls.evaluate(element => {
         const probe = document.createElement('span')
         probe.style.setProperty('color', 'var(--text)', 'important')
@@ -783,3 +785,75 @@ for (const kind of ['private', 'public']) {
     expect(fixture.errors).toEqual([])
   })
 }
+
+async function openPublicPage(page, response) {
+  const fixture = await mockMap(page)
+  await page.route('**/api/travel/public/map-shares/grouped-photos', (route) => route.fulfill(response))
+  await page.goto('/#travel-share/grouped-photos')
+  return fixture
+}
+
+test('public trip page puts the map on the first screen and keeps details below it', async ({ page, isMobile }) => {
+  const title = '2026 가을 도쿄와 요코하마를 함께 걸은 아주 긴 이름의 가족 여행 지도'
+  const fixture = await openPublicPage(page, { json: { token: 'grouped-photos', title, ownerDisplayName: '테스터', createdAt: '2026-10-10T10:00:00', overview } })
+  await expect(page.locator(markerSelector)).toHaveCount(2)
+  const header = await page.locator('.public-map-share-hero').boundingBox()
+  const map = await page.locator('.public-map-share-page .travel-map__canvas').boundingBox()
+  expect(header.height).toBeLessThanOrEqual(56)
+  expect(map.y).toBeGreaterThanOrEqual(header.y + header.height)
+  if (isMobile) expect(map.y).toBeLessThanOrEqual(120)
+  expect(map.y + map.height).toBeLessThanOrEqual(page.viewportSize().height)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width)
+  for (const box of [header, map]) expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width)
+  await expect(page.locator('.public-map-share-hero')).toContainText('2026-10-03 · 공유자 테스터')
+  if (isMobile) {
+    for (const button of await page.locator('.public-map-share-page button:visible').all()) {
+      const box = await button.boundingBox()
+      expect(box.height, await button.textContent()).toBeGreaterThanOrEqual(44)
+    }
+  }
+  const details = page.getByRole('region', { name: '여행 정보', exact: true })
+  expect((await details.boundingBox()).y).toBeGreaterThanOrEqual(map.y + map.height)
+  await expect(details).toContainText('4장 사진')
+  await expect(details).toContainText('1일차 · 2026-10-03')
+  await expect(details).toContainText(title)
+  await expect(page.getByRole('button', { name: /수정|삭제|저장|추가|편집/ })).toHaveCount(0)
+  expect(fixture.errors).toEqual([])
+})
+
+test('public 여정 재생 opens the full screen map, plays and returns focus', async ({ page, isMobile }) => {
+  const fixture = await openPublicPage(page, { json: { token: 'grouped-photos', title: '공유 지도 테스트', ownerDisplayName: '테스터', overview } })
+  await expect(page.locator(markerSelector)).toHaveCount(2)
+  const play = page.getByRole('button', { name: '여정 재생', exact: true })
+  await play.click()
+  await expect(page.getByRole('dialog', { name: '여행 지도 전체 화면', exact: true })).toBeVisible()
+  await expect(play).toBeHidden()
+  const controls = page.locator('.travel-journey-controls')
+  await expect(controls.getByRole('button', { name: '일시정지', exact: true })).toBeVisible()
+  await expect(controls.locator('.travel-journey-controls__counter')).toHaveText('1 / 4장')
+  await expect(page.locator('.travel-map__preview strong')).toHaveText('Photo 1')
+  if (isMobile) {
+    const preview = await page.locator('.travel-map__preview').boundingBox()
+    const attribution = await page.locator('.public-map-share-page .leaflet-control-attribution').boundingBox()
+    expect(preview.y + preview.height).toBeLessThanOrEqual(attribution.y)
+    for (const target of [controls.locator('select'), controls.getByRole('slider'), controls.getByRole('button', { name: '일시정지', exact: true })]) {
+      expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    }
+  }
+  await controls.getByRole('button', { name: '일시정지', exact: true }).click()
+  await expect(controls.getByRole('button', { name: '재생', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '전체 화면 종료', exact: true }).click()
+  await expect(play).toBeFocused()
+  await play.click()
+  await expect(controls.getByRole('button', { name: '일시정지', exact: true })).toBeVisible()
+  expect(fixture.errors).toEqual([])
+})
+
+test('public expired link shows only its message', async ({ page }) => {
+  const message = '공유 링크가 만료되었거나 비활성화되었습니다.'
+  const fixture = await openPublicPage(page, { status: 404, json: { message } })
+  await expect(page.getByText(message)).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(여정 재생|묶음|핀|전체 화면)$/ })).toHaveCount(0)
+  await expect(page.locator('.public-map-share-page .leaflet-container')).toHaveCount(0)
+  expect(fixture.errors).toEqual([])
+})

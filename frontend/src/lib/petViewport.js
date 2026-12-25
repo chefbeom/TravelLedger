@@ -9,7 +9,9 @@ function clamp(value, min, max) {
 
 export function petViewportBounds(viewport, configuredSize) {
   // Keep the companion above compact screens' sticky action bars without adding a row.
-  const footroom = viewport.width <= 960 ? Math.min(COMPACT_FOOTROOM, Math.max(0, viewport.height - 100)) : 0
+  const compactFootroom = viewport.width <= 960 ? Math.min(COMPACT_FOOTROOM, Math.max(0, viewport.height - 100)) : 0
+  // bottomInset covers map attribution and collapsed panels the companion must not sit on.
+  const footroom = Math.min(Math.max(compactFootroom, viewport.bottomInset ?? 0), Math.max(0, viewport.height - 100))
   const headroom = Math.min(Math.max(0, viewport.topInset ?? 0), Math.max(0, viewport.height - footroom - 112))
   const size = Math.max(0, Math.min(configuredSize, viewport.width - EDGE * 2, viewport.height - headroom - footroom - EDGE * 2 - LABEL_HEIGHT))
   const left = viewport.left + EDGE

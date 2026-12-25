@@ -9,6 +9,8 @@ import { buildTravelMapPhotoGroups } from '../lib/travelMapPhotoGroups'
 import { clampTravelMapPreviewSize } from '../lib/travelMapPreviewSize'
 import { getTravelMapUsableRect } from '../lib/travelMapViewport'
 import TravelMapPhotoPreview from './TravelMapPhotoPreview.vue'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
+import { notifyOverlayLayout } from '../lib/overlayLayout'
 
 const DEFAULT_CENTER = [37.5547, 126.9706]
 const DEFAULT_ZOOM = 11
@@ -174,6 +176,7 @@ let previewResizeSession = null
 let lastUsableMapSize = ''
 let observedPreviewElement = null
 let focusZoomInFlight = null
+let focusCenterInFlight = null
 
 function isTouchMapDevice() {
   if (typeof window === 'undefined') {
@@ -1326,6 +1329,12 @@ function handleViewportStart() {
   cancelScheduledClusterRender()
 }
 
+// A flight between two places at the same zoom starts at its target zoom, so the zoom alone does not mean arrival.
+function isAtFocusCenter() {
+  if (!mapInstance || !focusCenterInFlight) return true
+  return mapInstance.latLngToContainerPoint(focusCenterInFlight).distanceTo(mapInstance.getSize().divideBy(2)) < 3
+}
+
 function cancelFocusZoom() {
   focusZoomInFlight = null
 }
@@ -1353,7 +1362,7 @@ function handleViewportEnd() {
     emit('viewport-change', { south: bounds.getSouth(), west: bounds.getWest(), north: bounds.getNorth(), east: bounds.getEast(), zoom: zoomLabel.value })
   }
 
-  if (focusZoomInFlight != null && Math.abs(zoomLabel.value - focusZoomInFlight) < 0.001) {
+  if (focusZoomInFlight != null && Math.abs(zoomLabel.value - focusZoomInFlight) < 0.001 && isAtFocusCenter()) {
     focusZoomInFlight = null
     queueMapResize()
   }
@@ -1526,7 +1535,7 @@ async function focusJourneyRecord(point, zoom = 16) {
     if (sequence === journeyLegSequence) isPreparingJourneyLeg = false
   }
 }
-defineExpose({ prepareJourneyLeg, cancelJourneyLeg, previewRecordMarker, focusJourneyRecord, focusRoute, fitToAll })
+defineExpose({ prepareJourneyLeg, cancelJourneyLeg, previewRecordMarker, focusJourneyRecord, focusRoute, fitToAll, setFullscreen })
 
 watch(() => props.overlayRevision, async () => {
   await nextTick()
@@ -1682,6 +1691,8 @@ onMounted(() => {
     mapResizeObserver.observe(mapElement.value)
     mapResizeObserver.observe(toolbarElement.value)
   }
+  // The pet keeps clear of the attribution that now exists.
+  notifyOverlayLayout()
 })
 
 onBeforeUnmount(() => {
@@ -1701,6 +1712,7 @@ onBeforeUnmount(() => {
     mapInstance.remove()
     mapInstance = null
   }
+  nextTick(notifyOverlayLayout)
 
   tileLayer = null
   routeRenderer = null
@@ -1849,8 +1861,11 @@ watch(
       mapInstance.panTo(getUnobscuredCenter(L.latLng(latitude, longitude), targetZoom, showPreview || Boolean(previewPhoto.value)), { animate: true, duration, easeLinearity: 0.2 })
       return
     }
+    // The previous place's preview would pull the map back to it on the next resize.
+    if (showPreview && !props.journeyPlaybackActive && previewAggregate.value && !aggregateContainsSelection(previewAggregate.value)) closeMapPreview()
     focusZoomInFlight = targetZoom
-    mapInstance.flyTo(getUnobscuredCenter(L.latLng(latitude, longitude), targetZoom, showPreview || Boolean(previewPhoto.value)), targetZoom, { animate: true, duration })
+    focusCenterInFlight = getUnobscuredCenter(L.latLng(latitude, longitude), targetZoom, showPreview || Boolean(previewPhoto.value))
+    mapInstance.flyTo(focusCenterInFlight, targetZoom, { animate: true, duration })
   },
 )
 </script>
@@ -1885,6 +1900,7 @@ watch(
           <span class="travel-map__fullscreen-short" aria-hidden="true">{{ isFullscreen ? '나가기' : '전체 화면' }}</span>
         </button>
         <button class="travel-map__toolbar-button" type="button" :aria-expanded="mapSettingsOpen" aria-label="지도 설정" @click="mapSettingsOpen = !mapSettingsOpen">설정</button>
+        <AmountPrivacySlot v-if="isFullscreen" />
       </div>
 
       <div v-if="mapSettingsOpen && !props.workspaceLayout" class="travel-map__toolbar-group travel-map__toolbar-group--settings">

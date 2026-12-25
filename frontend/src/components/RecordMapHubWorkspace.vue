@@ -1,6 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import './record-map/recordMapTokens.css'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import { hubHashForMode, hubModeForRoute } from '../lib/recordMapView'
 import { useRecordShareNotifications } from '../lib/useRecordShareNotifications'
 const RecordMapWorkspace = defineAsyncComponent(() => import('./RecordMapWorkspace.vue'))
@@ -14,12 +15,12 @@ const { shareCounts } = useRecordShareNotifications()
 const mode = ref(props.route === 'travel' ? 'home' : hubModeForRoute(props.route))
 const recordAction = ref('')
 const recordPhotos = ref([])
-const recordPoint = ref(null), travelAction = ref(''), homeRef = ref(null), picking = ref(false)
+const recordPlace = ref(null), travelAction = ref(''), homeRef = ref(null)
 const panel = ref('')
 const panelKey = ref(0)
 const homePlaceFocus = ref(null), homeTravelFocus = ref(null)
 const homeShareId = ref(null)
-let createTarget = null, pickTarget = null
+let createTarget = null
 const createTargetName = ref('')
 let requestedMode = null
 let leaveGuard = { active: false, message: '' }
@@ -27,13 +28,13 @@ function onLeaveGuard(event) { leaveGuard = event.detail || {} }
 window.addEventListener('calen-route-leave-guard', onLeaveGuard)
 onBeforeUnmount(() => window.removeEventListener('calen-route-leave-guard', onLeaveGuard))
 function changeMode(value) {
-  if (props.route === 'travel') {
+  // Only while the home map is shown: on a full-width screen these buttons switch screens.
+  if (props.route === 'travel' && mode.value === 'home') {
     if (value === panel.value) return true
     if (leaveGuard.active && !window.confirm(leaveGuard.message || '작성 중인 내용을 저장하지 않고 화면을 바꿀까요?')) return false
     if (panel.value && value === 'home') refreshHome()
     panel.value = value === 'home' ? '' : value
     createTarget = null; createTargetName.value = ''
-    picking.value = false
     return true
   }
   if (value === mode.value) return
@@ -58,13 +59,19 @@ function changeMode(value) {
   mode.value = value
 }
 watch(() => props.route, route => {
-  panel.value = ''; picking.value = false; createTarget = null; pickTarget = null; createTargetName.value = ''
+  panel.value = ''; createTarget = null; createTargetName.value = ''
   mode.value = requestedMode?.route === route ? requestedMode.mode : route === 'travel' ? 'home' : hubModeForRoute(route)
   requestedMode = null
 })
-watch(() => props.currentUser, () => { panel.value = ''; picking.value = false; createTarget = null; pickTarget = null; createTargetName.value = ''; recordAction.value = ''; travelAction.value = ''; recordPhotos.value = []; recordPoint.value = null; homePlaceFocus.value = null; homeTravelFocus.value = null; homeShareId.value = null }, { flush: 'sync' })
-watch(() => props.recordFocusRequest?.token, token => { if (token) props.route === 'travel' ? changeMode('travel') : mode.value = 'travel' }, { immediate: true })
-watch(() => props.placeFocusRequest?.token, token => { if (token) props.route === 'travel' ? changeMode('records') : mode.value = 'records' }, { immediate: true })
+watch(() => props.currentUser, () => { panel.value = ''; createTarget = null; createTargetName.value = ''; recordAction.value = ''; travelAction.value = ''; recordPhotos.value = []; recordPlace.value = null; homePlaceFocus.value = null; homeTravelFocus.value = null; homeShareId.value = null }, { flush: 'sync' })
+// On the home route a focus request opens the dock over the map.
+function focusMode(value) {
+  if (props.route !== 'travel') { mode.value = value; return }
+  mode.value = 'home'
+  changeMode(value)
+}
+watch(() => props.recordFocusRequest?.token, token => { if (token) focusMode('travel') }, { immediate: true })
+watch(() => props.placeFocusRequest?.token, token => { if (token) focusMode('records') }, { immediate: true })
 function openHomePlace(target) {
   if (!changeMode('records')) return
   const visit = String(target?.recordId || '').match(/^visit:(\d+)$/)
@@ -73,7 +80,7 @@ function openHomePlace(target) {
 function openHomeTravel(target) {
   if (!changeMode('travel')) return
   if (target?.planId) homeTravelFocus.value = { token: `home-${Date.now()}`, planId: target.planId,
-    sourceType: ['route', 'map', 'photo-editor'].includes(target.kind) ? target.kind : target.recordId ? 'memory' : 'plan',
+    sourceType: ['route', 'map', 'photo-editor', 'photos', 'routes', 'import'].includes(target.kind) ? target.kind : target.recordId ? 'memory' : 'plan',
     recordId: target.recordId, routeId: target.id, routeDate: target.routeDate, files: target.files }
 }
 function openHomeShares(target) { if (changeMode('shares')) homeShareId.value = target?.shareId || null }
@@ -83,7 +90,8 @@ function replacePanel(value) {
   panelKey.value++
   return true
 }
-function openAddPlace(point = null, target = homeRef.value?.captureMapTarget()) { if (replacePanel('records')) { createTarget = { kind: 'place', target }; createTargetName.value = target?.name || ''; recordPoint.value = point; recordAction.value = 'place'; homePlaceFocus.value = null } }
+// place: what the quick card had ({ name, latitude, longitude, country, region }); without it the form opens empty.
+function openAddPlace(place = null, target = homeRef.value?.captureMapTarget()) { if (replacePanel('records')) { createTarget = { kind: 'place', target }; createTargetName.value = target?.name || ''; recordPlace.value = place; recordAction.value = place ? '' : 'place'; homePlaceFocus.value = null } }
 function openAddPhotos(files, target) { if (replacePanel('records')) { createTarget = { kind: 'place', target }; createTargetName.value = target?.name || ''; recordPhotos.value = files; homePlaceFocus.value = null } }
 function openTravelAction({ action, planId }) {
   const target = action === 'create-plan' ? homeRef.value?.captureMapTarget() : null
@@ -93,11 +101,13 @@ function openTravelAction({ action, planId }) {
   travelAction.value = action === 'create-plan' ? action : ''
   homeTravelFocus.value = action !== 'create-plan' ? { token: `home-${Date.now()}`, planId: planId || '', sourceType: action } : null
 }
-function beginPick() { if (changeMode('home')) { pickTarget = homeRef.value?.captureMapTarget(); picking.value = true } }
-function cancelPick() { picking.value = false; pickTarget = null }
-function picked(point) { const target = pickTarget; cancelPick(); openAddPlace(point, target) }
 function refreshHome() { homeRef.value?.refresh() }
 function recordsChanged(payload) {
+  linkRecord(payload)
+  // A trip made for the unsaved place on the map: close the dock and give the card its new plan.
+  if (payload?.kind === 'trip' && payload.id != null && homeRef.value?.tripCreated(payload.id)) changeMode('home')
+}
+function linkRecord(payload) {
   const pending = createTarget
   if (!payload?.id || !pending || payload.kind !== pending.kind) { refreshHome(); return }
   createTarget = null; createTargetName.value = ''
@@ -116,17 +126,17 @@ const legacyRoute = computed(() => props.route === 'travel' ? 'my-map' : props.r
 <template>
   <div class="workspace-stack record-map-hub">
     <nav v-if="mode !== 'home'" class="panel record-map-mode-switch" aria-label="기록 지도 사용 방식">
-      <button class="button" type="button" @click="changeMode('home')">내 지도</button>
+      <button class="button" type="button" @click="changeMode('home')">기록 지도</button>
       <button class="button" :class="{ 'button--primary': mode === 'records' }" :aria-pressed="mode === 'records'" type="button" @click="changeMode('records')">내 장소</button>
       <button class="button" :class="{ 'button--primary': mode === 'travel' }" :aria-pressed="mode === 'travel'" type="button" @click="changeMode('travel')">여행 · 일정 · 경로</button>
       <button class="button" :class="{ 'button--primary': mode === 'shares' }" :aria-pressed="mode === 'shares'" type="button" @click="changeMode('shares')">공유받은 여행<span v-if="shareCounts.travel" class="record-share-badge" :aria-label="`승인 대기 ${shareCounts.travel}건`">{{ shareCounts.travel }}</span></button>
     </nav>
-    <RecordMapHomeWorkspace v-if="mode === 'home'" ref="homeRef" :current-user="currentUser" :pending-shares="Number(shareCounts.travel) || 0" :picking="picking" :dock-open="Boolean(panel)" @pick-location="picked" @cancel-pick="cancelPick" @start-pick="beginPick" @open-places="openHomePlace" @open-travel="openHomeTravel" @open-shares="openHomeShares" @add-place="openAddPlace()" @add-photo="openAddPhotos" @travel-action="openTravelAction" @advanced-playback="openAdvancedPlayback">
+    <RecordMapHomeWorkspace v-if="mode === 'home'" ref="homeRef" :current-user="currentUser" :pending-shares="Number(shareCounts.travel) || 0" :dock-open="Boolean(panel)" @open-places="openHomePlace" @open-travel="openHomeTravel" @open-shares="openHomeShares" @add-place="openAddPlace" @add-photo="openAddPhotos" @travel-action="openTravelAction" @advanced-playback="openAdvancedPlayback">
       <template #workspace-panel>
-        <aside v-if="panel" class="record-map-hub__dock" role="dialog" aria-modal="true" aria-label="지도 관리 패널">
-          <header class="record-map-hub__dock-header"><strong>{{ { records: '내 장소', travel: '여행 관리', shares: '공유받은 여행' }[panel] }}</strong><button type="button" data-modal-close @click="changeMode('home')">닫기</button></header>
+        <aside v-if="panel" class="record-map-hub__dock" data-map-sheet role="dialog" aria-modal="true" aria-label="지도 관리 패널">
+          <header class="record-map-hub__dock-header"><strong>{{ { records: '내 장소', travel: '여행 관리', shares: '공유받은 여행' }[panel] }}</strong><div class="record-map-hub__dock-actions"><AmountPrivacySlot /><button type="button" data-modal-close @click="changeMode('home')">닫기</button></div></header>
           <p v-if="createTargetName" role="status">새로 저장한 항목을 ‘{{ createTargetName }}’ 지도에 연결할지 확인합니다.</p>
-          <RecordMapWorkspace v-if="panel === 'records'" :key="panelKey" embedded :initial-action="recordAction" :initial-point="recordPoint" :initial-photos="recordPhotos" :place-focus-request="homePlaceFocus || placeFocusRequest" @initial-action-consumed="recordAction = ''; recordPoint = null; recordPhotos = []" @place-focus-consumed="homePlaceFocus = null; emit('place-focus-consumed')" @records-changed="recordsChanged" @open-travel="changeMode('travel')" />
+          <RecordMapWorkspace v-if="panel === 'records'" :key="panelKey" embedded :initial-action="recordAction" :initial-place="recordPlace" :initial-photos="recordPhotos" :place-focus-request="homePlaceFocus || placeFocusRequest" @initial-action-consumed="recordAction = ''; recordPlace = null; recordPhotos = []" @place-focus-consumed="homePlaceFocus = null; emit('place-focus-consumed')" @records-changed="recordsChanged" @open-travel="changeMode('travel')" />
           <RecordSharingWorkspace v-else-if="panel === 'shares'" kind="TRAVEL" :initial-share-id="homeShareId" @initial-share-consumed="homeShareId = null" />
           <TravelWorkspace v-else :key="panelKey" embedded route="my-map" :initial-action="travelAction" :record-focus-request="homeTravelFocus || recordFocusRequest" @initial-action-consumed="travelAction = ''" @records-changed="recordsChanged" @open-household-travel-ledger="emit('open-household-travel-ledger')" @record-focus-consumed="homeTravelFocus = null; emit('record-focus-consumed', $event)" />
         </aside>
@@ -145,6 +155,7 @@ const legacyRoute = computed(() => props.route === 'travel' ? 'my-map' : props.r
 .record-map-hub__dock { position: absolute; z-index: 1100; top: 0; right: 0; width: min(42rem, 48vw); height: 100%; overflow: auto; background: var(--panel-bg, #fff); color: var(--text, #17202a); box-shadow: 0 0 24px #0003; pointer-events: auto; }
 .record-map-hub__dock-header { position: sticky; top: 0; z-index: 20; display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--panel-bg, #fff); border-bottom: 1px solid #8884; }
 .record-map-hub__dock-header button { min-height: 44px; }
+.record-map-hub__dock-actions { display: flex; align-items: center; gap: 8px; }
 :global(html body .app-shell .record-map-hub .record-map-mode-switch .button[aria-pressed="true"]) { box-shadow: inset 0 -3px 0 var(--rm-accent) !important; font-weight: 700; }
 @media (max-width: 760px) {
   .record-map-hub__dock { top: auto; bottom: 0; width: 100%; height: min(68dvh, 38rem); border-radius: 16px 16px 0 0; }

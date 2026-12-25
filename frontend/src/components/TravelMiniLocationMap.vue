@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { photoMapCoordinates, photoMapLocationLabel, photoMapPoint } from '../lib/photoMapLocation'
+import { notifyOverlayLayout } from '../lib/overlayLayout'
 
 const props = defineProps({
   latitude: {
@@ -49,6 +50,7 @@ function destroyMap() {
     mapInstance.remove()
     mapInstance = null
     locationLayer = null
+    notifyOverlayLayout()
   }
 }
 
@@ -61,7 +63,7 @@ async function renderMap() {
 
   if (!mapInstance) {
     mapInstance = L.map(mapElement.value, {
-      attributionControl: false,
+      attributionControl: true,
       zoomControl: props.interactive,
       dragging: props.interactive,
       scrollWheelZoom: false,
@@ -71,12 +73,19 @@ async function renderMap() {
       tap: props.interactive,
       touchZoom: props.interactive,
     }).setView(point.value, 15)
+    mapInstance.attributionControl.setPrefix(false)
+    // A link inside a button or link would nest two interactive elements.
+    const credit = mapElement.value.closest('button, a')
+      ? 'OpenStreetMap'
+      : '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       detectRetina: true,
       updateWhenIdle: true,
       keepBuffer: 2,
+      attribution: `&copy; ${credit} contributors`,
     }).addTo(mapInstance)
+    notifyOverlayLayout()
   } else {
     mapInstance.setView(point.value, 15, { animate: true, duration: 0.25 })
   }

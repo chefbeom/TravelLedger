@@ -8,6 +8,21 @@ export function normalizeHomePreferences(value) {
     typeof value?.[key] === 'boolean' ? value[key] : HOME_DEFAULTS[key]]))
 }
 
+export const HOME_VIEW_PRESETS = Object.freeze(['all', 'routes', 'cluster', 'pin', 'places'])
+
+// Saved payloads may predate a field or point at a deleted collection or trip.
+export function resolveSavedView(view, { collectionIds = [], tripIds = [] } = {}) {
+  const known = (value, ids) => ids.includes(value) ? value : ''
+  return {
+    preferences: normalizeHomePreferences(view),
+    selectedCollection: known(view?.selectedCollection, collectionIds),
+    selectedTrip: known(view?.selectedTrip, tripIds),
+    selectedSharedTrip: typeof view?.selectedSharedTrip === 'string' ? view.selectedSharedTrip : '',
+    displayMode: ['cluster', 'pin'].includes(view?.displayMode) ? view.displayMode : null,
+    viewPreset: HOME_VIEW_PRESETS.includes(view?.viewPreset) ? view.viewPreset : 'all',
+  }
+}
+
 export function toCanvasLayers(value) {
   const p = normalizeHomePreferences(value)
   return { myPlaces: p.myPlaces, myTravels: p.myTrips, sharedTravels: p.sharedTrips }

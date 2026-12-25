@@ -23,3 +23,10 @@ export function pushEscape(close) {
     if (!stack.length) window.removeEventListener('keydown', onKeydown, true)
   }
 }
+
+// For a host whose window listener runs before this one (the home map in fullscreen).
+export function runTopEscape() {
+  if (!stack.length) return false
+  stack[stack.length - 1].close()
+  return true
+}

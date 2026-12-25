@@ -38,3 +38,24 @@ test('the popup chooses the available side and stays reachable on a short screen
   const fallback = petPopoverStyle(resolvePetPosition(null, short), short, 148)
   assert.ok(parseFloat(fallback.maxHeight) >= 110)
 })
+
+test('a bottomInset of zero leaves the bounds exactly as they were', () => {
+  for (const viewport of [{ left: 0, top: 0, width: 1440, height: 900 }, { left: 0, top: 0, width: 390, height: 844 }, { left: 0, top: 0, width: 390, height: 120 }]) {
+    assert.deepEqual(petViewportBounds({ ...viewport, bottomInset: 0 }, 100), petViewportBounds(viewport, 100))
+  }
+})
+
+test('a small bottomInset keeps the pet above map attribution and never shrinks the compact footroom', () => {
+  const desktop = petViewportBounds({ left: 0, top: 0, width: 1440, height: 900, bottomInset: 40 }, 100)
+  assert.equal(desktop.bottom, 900 - 40 - 12)
+  const compact = { left: 0, top: 0, width: 390, height: 844 }
+  assert.deepEqual(petViewportBounds({ ...compact, bottomInset: 40 }, 100), petViewportBounds(compact, 100))
+})
+
+test('a very large bottomInset still leaves room for the pet inside the viewport', () => {
+  const bounds = petViewportBounds({ left: 0, top: 0, width: 390, height: 260, bottomInset: 900 }, 100)
+  assert.ok(bounds.bottom >= bounds.top)
+  assert.equal(bounds.bottom, 260 - 160 - 12)
+  const position = resolvePetPosition(null, bounds)
+  assert.ok(position.y >= bounds.top && position.y + bounds.height <= bounds.bottom)
+})

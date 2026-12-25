@@ -43,8 +43,16 @@ function overview(state, url, shared = false) {
     visits, totalPlaces: matching.length, page: pageIndex, totalPages: Math.ceil(matching.length / size), visitsLimited: false, placesLimited: isMap && matching.length>500 }
 }
 
+// The server does every place search: the browser itself must never call Nominatim.
+let directNominatimRequests = []
+test.beforeEach(() => { directNominatimRequests = [] })
+test.afterEach(() => { expect(directNominatimRequests, 'no request may go to nominatim.openstreetmap.org').toEqual([]) })
+
 async function mock(page, state, authenticated = true) {
   page.on('pageerror', error => state.errors.push(error.message))
+  page.on('request', request => {
+    if (new URL(request.url()).hostname === 'nominatim.openstreetmap.org') directNominatimRequests.push(request.url())
+  })
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, route => route.abort())
   await page.route('**/api/**', route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method()
@@ -54,6 +62,7 @@ async function mock(page, state, authenticated = true) {
     if (path === '/api/auth/csrf') return route.fulfill({ json: { token: 'test-only-csrf' } })
     if (path === '/api/auth/registration-options') return route.fulfill({ json: { publicRegistrationEnabled: false, socialLoginProviders: [] } })
     if (path === '/api/record-map/overview' || path === '/api/record-map/map') return route.fulfill({ json: overview(state, url) })
+    if (path === '/api/integrated-calendar/diary/places/search') return route.fulfill({ json: { provider: 'NOMINATIM', results: [], submitRequired: true } })
     if (path === '/api/record-map/locations/search') return route.fulfill({ json: state.locationResultsByQuery?.[url.searchParams.get('q')] ?? state.locationResults ?? [{ name:'서울역', displayName:'서울역, 서울, 대한민국', latitude:37.556, longitude:126.971, country:'대한민국', region:'서울' }] })
     if (path.includes('/content')) return route.fulfill({ contentType: 'image/png', body: png })
     if (path === '/api/record-map/places' && method === 'POST') {
@@ -119,13 +128,20 @@ async function mock(page, state, authenticated = true) {
     if (/preferences|pet|statistics|recent|groups|plans|photos/.test(path)) return route.fulfill({ json: [] })
     return route.fulfill({ json: {} })
   })
-  await page.route(/^https:\/\/nominatim\.openstreetmap\.org\/search/, route => route.fulfill({ json: [
-    { place_id: 500, name: '서울역', display_name: '서울역, 서울, 대한민국', lat: '37.556', lon: '126.971', address: { country: '대한민국', city: '서울' } },
-  ] }))
 }
 
+// '장소 관리' docks the place list without a map.
+async function openPlaces(page) {
+  await page.goto('/#travel')
+  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+}
+// '내 장소' from the record map hub is the full width workspace with its map.
+async function openPlaceWorkspace(page) {
+  await page.goto('/#my-map')
+  await page.getByRole('button', { name: '내 장소', exact: true }).click()
+}
 async function action(page, name) {
-  const names = { '장소 저장': '＋ 장소 추가', '모음 관리': '카테고리·모음 관리' }
+  const names = { '장소 저장': '＋ 장소 추가' }
   const button = page.getByRole('button', { name: names[name] || name, exact:true })
   if (!await button.isVisible()) await page.locator('.record-map-add > summary').click()
   await button.click()
@@ -140,15 +156,14 @@ async function tab(page, name) {
 test('a place can have a new category and photo without inventing a visit date', async ({ page }) => {
   const state = fixture()
   await mock(page, state)
-  await page.goto('/#travel')
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await action(page, '장소 저장')
   const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
   await dialog.getByLabel('장소 이름', { exact: true }).fill('사진으로 남긴 장소')
   await dialog.getByText('국가·지역 및 좌표 직접 입력').click()
   await dialog.getByLabel('위도', { exact: true }).fill('37.55')
   await dialog.getByLabel('경도', { exact: true }).fill('126.97')
-  await dialog.getByLabel('새 카테고리 이름').fill('산책')
+  await dialog.getByLabel('새 모음 이름').fill('산책')
   await dialog.getByRole('button', { name: '추가', exact: true }).click()
   await expect(dialog.getByLabel('산책', { exact: true })).toBeChecked()
   await dialog.getByLabel('사진 · 선택').setInputFiles({ name: 'place.png', mimeType: 'image/png', buffer: png })
@@ -174,8 +189,7 @@ test('retrying a failed photo upload keeps the original place and record', async
     if (++uploadAttempts === 1) return route.fulfill({ status: 503, json: { message: '사진 업로드 오류' } })
     return route.fallback()
   })
-  await page.goto('/#travel')
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await action(page, '장소 저장')
   const dialog = page.locator('.record-map-dialog')
   await dialog.getByLabel('장소 이름', { exact: true }).fill('다시 올릴 사진')
@@ -211,8 +225,7 @@ test('travel creation starts from the map and returns with the new trip selected
     if (match) return route.fulfill({ json: plans.find(plan => String(plan.id) === match[1]) })
     return route.fulfill({ json: [] })
   })
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
-  await page.getByRole('button', { name: '여행 · 일정 · 경로' }).click()
+  await page.goto('/#my-map')
   await expect(page.getByRole('heading', { name: '내 여행 지도' })).toBeVisible()
   await page.getByRole('button', { name: '새 여행 만들기', exact: true }).click()
   const setup = page.locator('.travel-setup-workflow')
@@ -269,8 +282,7 @@ test('periodless travel is saved without fabricated dates and hides day tabs', a
     if (path === '/api/travel/plans/91') return route.fulfill({ json: plans[0] })
     return route.fulfill({ json: [] })
   })
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
-  await page.getByRole('button', { name: '여행 · 일정 · 경로' }).click()
+  await page.goto('/#my-map')
   await page.getByRole('button', { name: '새 여행 만들기', exact: true }).click()
   const setup = page.locator('.travel-setup-workflow')
   await setup.getByLabel('여행 이름').fill('기간 없는 장소 모음')
@@ -308,8 +320,7 @@ test('converting a dated trip requires confirmation and preserves its saved reco
     if (path === '/api/travel/plans/90') return route.fulfill({ json: plan })
     return route.fulfill({ json: [] })
   })
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
-  await page.getByRole('button', { name: '여행 · 일정 · 경로' }).click()
+  await page.goto('/#my-map')
   await page.getByRole('button', { name: '여행 정보 수정', exact: true }).click()
   const setup = page.locator('.travel-setup-workflow')
   await setup.getByLabel('기간 없음').check()
@@ -333,7 +344,7 @@ test('converting a dated trip requires confirmation and preserves its saved reco
 test('a date-free bookmark is saved without a trip and rendered as a transparent map pin', async ({ page }, testInfo) => {
   const state = fixture()
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaceWorkspace(page)
   await action(page, '장소 저장')
   const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
   await dialog.getByLabel('장소 이름', { exact: true }).fill('아직 안 간 도쿄 서점')
@@ -368,7 +379,7 @@ test('a dated visit and photo can be added to an existing bookmark', async ({ pa
   const state = fixture()
   state.places.push({ id: 1, name: '동네 카페', latitude: 37.55, longitude: 126.97, visited: false, collectionIds: [10] })
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaceWorkspace(page)
   await action(page, '방문 기록 남기기')
   const dialog = page.getByRole('dialog', { name: '방문 기록 남기기', exact: true })
   await dialog.getByLabel('제목', { exact: true }).fill('첫 방문')
@@ -391,7 +402,7 @@ test('a dated visit and photo can be added to an existing bookmark', async ({ pa
 test('record maps never expose travel playback and share the actual travel map theme', async ({ page }, testInfo) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaceWorkspace(page)
   await expect(page.locator('.record-map-playback, .record-map-playbar')).toHaveCount(0)
   await page.getByRole('button', { name:'전체 화면', exact:true }).click()
   await expect(page.locator('.record-map-playback, .record-map-playbar')).toHaveCount(0)
@@ -416,7 +427,7 @@ test('record maps never expose travel playback and share the actual travel map t
 test('fullscreen detail closes one layer and the mobile form stays inside the viewport', async ({ page }, testInfo) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaceWorkspace(page)
   await page.getByRole('button', { name: '전체 화면', exact: true }).click()
   await expect(page.locator('.travel-map')).toHaveClass(/travel-map--fullscreen/)
   await expect(page.locator('.pet-companion')).not.toBeVisible()
@@ -478,7 +489,7 @@ test('fullscreen detail closes one layer and the mobile form stays inside the vi
 test('a collection share is private by default, read-only, and revocable', async ({ page, context }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await action(page, '모음 공유')
   const dialog = page.getByRole('dialog', { name: '모음 지도 공유', exact: true })
   await expect(dialog.getByRole('checkbox')).not.toBeChecked()
@@ -507,9 +518,9 @@ test('a collection share is private by default, read-only, and revocable', async
 test('a place can belong to several collections and collection deletion keeps its visits', async ({ page }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await action(page, '모음 관리')
-  const collections = page.getByRole('dialog', { name: '내 장소 모음', exact: true })
+  const collections = page.getByRole('dialog', { name: '모음 관리', exact: true })
   await collections.getByLabel('이름', { exact: true }).fill('산책 기록 모음')
   await collections.getByRole('button', { name: '모음 저장', exact: true }).click()
   await expect(collections.locator('article').filter({ hasText: '산책 기록 모음' })).toBeVisible()
@@ -528,7 +539,7 @@ test('a place can belong to several collections and collection deletion keeps it
   await expect(collections.locator('article').filter({ hasText: '주말 맛집' })).toHaveCount(0)
   await collections.getByRole('button', { name: '창 닫기', exact: true }).click()
   await page.locator('.record-map-list-filter summary').click()
-  await page.getByRole('combobox', { name: '장소 모음', exact: true }).selectOption('11')
+  await page.getByRole('combobox', { name: '모음', exact: true }).selectOption('11')
   await expect(page.locator('.record-map-sidebar__places')).toContainText('서울 카페')
   expect(state.places[0].collectionIds).toEqual([11])
   expect(state.visits[0].photos).toHaveLength(1)
@@ -556,7 +567,7 @@ test('an opted-in public map includes only the selected collection photos and da
 test('owned travel places are linked into collections without a write to the original travel API', async ({ page }) => {
   const state = fixture()
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await action(page, '여행 장소 가져오기')
   const dialog = page.getByRole('dialog', { name: '여행 장소를 모음에 추가', exact: true })
   await dialog.getByLabel('주말 맛집', { exact: true }).check()
@@ -573,7 +584,7 @@ test('owned travel places are linked into collections without a write to the ori
 test('saved search covers other pages and list paging does not reload the map', async ({ page }, testInfo) => {
   const state = fixture()
   state.places = Array.from({length:65}, (_,i)=>({ id:i+1, name:i===64?'마지막 페이지 서점':'저장 장소 '+i, latitude:37.55+i*.002, longitude:126.97+i*.002, visited:false, collectionIds:[10] }))
-  await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
+  await mock(page,state); await openPlaceWorkspace(page); await tab(page,'장소 목록')
   await expect(page.locator('.record-map-sidebar__places article')).toHaveCount(30)
   const mapReads = state.requests.filter(r=>r.path==='/api/record-map/map').length
   await page.locator('.record-map-sidebar__pagination').getByRole('button',{name:'다음',exact:true}).click()
@@ -591,12 +602,14 @@ test('saved search covers other pages and list paging does not reload the map', 
 })
 
 test('location lookup is explicit and saving requires confirmation', async ({page},testInfo)=>{
-  const state=fixture(true); await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  const state=fixture(true); await mock(page,state); await openPlaceWorkspace(page)
   await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   await page.getByRole('searchbox',{name:'주소·지역 검색',exact:true}).fill('서울역')
-  expect(state.requests.filter(r=>r.path==='/api/record-map/locations/search')).toHaveLength(0)
+  expect(state.requests.filter(r=>r.path.endsWith('/search'))).toHaveLength(0)
   await page.getByRole('button',{name:'지도 검색',exact:true}).click()
+  await expect(page.locator('.record-map-sidebar__credit')).toHaveText('검색: OpenStreetMap')
+  expect(state.requests.filter(r=>r.path.endsWith('/search')).map(r=>r.path)).toEqual(['/api/integrated-calendar/diary/places/search','/api/record-map/locations/search'])
   const result=page.locator('.record-map-sidebar .record-map-list-card').filter({hasText:'서울역'})
   await expect(result).toHaveCount(1)
   await expect(page.locator('.leaflet-marker-pane .leaflet-marker-icon[title="검색 후보 1 · 서울역"]')).toBeVisible()
@@ -619,7 +632,7 @@ test('location lookup is explicit and saving requires confirmation', async ({pag
 
 test('repeated map drags and page scrolling do not grow or displace the workspace', async ({page},testInfo)=>{
   const state=fixture(); await mock(page,state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaceWorkspace(page)
   const frame=page.locator('.record-map-frame'), canvas=frame.locator('.travel-map__canvas')
   await expect(canvas).toBeVisible()
   await expect.poll(async()=> (await canvas.boundingBox()).height).toBeGreaterThan(280)
@@ -654,7 +667,7 @@ test('map overlays fit the viewport in FHD and compact mobile and remain inside 
   const sizes=testInfo.project.name.includes('mobile')?[{width:360,height:640},{width:390,height:844}]:[{width:1920,height:1080}]
   const state=fixture(true); await mock(page,state)
   for(const size of sizes) {
-    await page.setViewportSize(size); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
+    await page.setViewportSize(size); await openPlaceWorkspace(page); await tab(page,'장소 목록')
     await expect(page.locator('.record-map-sidebar__places article')).toHaveCount(3)
     await expect.poll(async()=> (await page.locator('.record-map-frame .travel-map__canvas').boundingBox()).height).toBeGreaterThan(300)
     const canvas=await page.locator('.record-map-frame .travel-map__canvas').boundingBox()
@@ -687,7 +700,7 @@ test('numbered search pins and real related exits remain visible, selectable and
     { name:'우장산역',displayName:'서울 강서구 우장산역',latitude:37.548,longitude:126.836,country:'대한민국',region:'서울' },
     { name:'우장산역 2번 출구',displayName:'서울 강서구 우장산역 2번 출구',latitude:37.5481,longitude:126.8361,country:'대한민국',region:'서울' },
   ]
-  await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
+  await mock(page,state); await openPlaceWorkspace(page); await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   const input=page.getByRole('searchbox',{name:'주소·지역 검색',exact:true})
   await input.fill('우장산역'); await input.press('Enter')
@@ -738,7 +751,7 @@ test('related keyword refinement is explicit and an empty search clears old pins
     '우장산역':[{name:'우장산역',displayName:'서울 강서구',latitude:37.548,longitude:126.836}],
     '우장산역 출구':[],
   }
-  await mock(page,state); await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
+  await mock(page,state); await openPlaceWorkspace(page); await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   await page.getByRole('searchbox',{name:'주소·지역 검색',exact:true}).fill('우장산역')
   expect(state.requests.filter(r=>r.path==='/api/record-map/locations/search')).toHaveLength(0)
@@ -767,7 +780,7 @@ test('a superseded location search cannot restore stale pins or popup', async ({
       finally { finished() }
     } else await route.fulfill({json:[{name:'현재 위치',displayName:'현재 위치 주소',latitude:37.55,longitude:126.95}]})
   })
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click(); await tab(page,'장소 목록')
+  await openPlaceWorkspace(page); await tab(page,'장소 목록')
   await page.getByRole('button',{name:'새 위치 찾기',exact:true}).click()
   const input=page.getByRole('searchbox',{name:'주소·지역 검색',exact:true})
   try {
@@ -810,7 +823,7 @@ test('shared travel entry is reachable from the record map hub with a pending ba
   await mock(page, state)
   await page.route('**/api/record-shares/counts', route => route.fulfill({ json: { ledger: 0, travel: 2 } }))
   await page.route(/\/api\/record-shares(\?.*)?$/, route => route.fulfill({ json: { items: [], page: 0, size: 10, totalElements: 0, totalPages: 0 } }))
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaceWorkspace(page)
   const sharedButton = page.getByRole('button', { name: /공유받은 여행/ })
   await expect(sharedButton.getByLabel('승인 대기 2건')).toBeVisible()
   await sharedButton.click()
@@ -825,7 +838,7 @@ test('shared travel entry is reachable from the record map hub with a pending ba
 test('place form keeps the save action reachable and shows the chosen coordinates', async ({ page }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await action(page, '장소 저장')
   const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
   await expect(dialog.getByText('아직 위치를 선택하지 않았습니다.')).toBeVisible()
@@ -856,7 +869,7 @@ test('place form keeps the save action reachable and shows the chosen coordinate
 test('sidebar category chips are visible and the mobile sheet shows list cards', async ({ page }) => {
   const state = fixture(true)
   await mock(page, state)
-  await page.goto('/#travel'); await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await tab(page, '장소 목록')
   const chip = page.getByRole('button', { name: '주말 맛집', exact: true })
   await expect(chip).toBeVisible()
@@ -873,3 +886,129 @@ test('sidebar category chips are visible and the mobile sheet shows list cards',
   expect(state.errors).toEqual([])
 })
 
+test('a Kakao search numbers its pins, credits the provider and fills the new place form', async ({ page }) => {
+  const state = fixture()
+  await mock(page, state)
+  await page.route('**/api/integrated-calendar/diary/places/search?*', route => route.fulfill({ json: { provider: 'KAKAO', submitRequired: false, results: [
+    { key: 'kakao:111', name: '성수 식당', address: '서울 성동구 성수동 1', category: '음식점', lat: 37.544, lng: 127.056 },
+    { key: 'kakao:222', name: '성수 카페', address: '경기 성남시 분당구 2', category: '카페', lat: 37.5445, lng: 127.0565 },
+  ] } }))
+  await openPlaceWorkspace(page); await tab(page, '장소 목록')
+  await page.getByRole('button', { name: '새 위치 찾기', exact: true }).click()
+  const input = page.getByRole('searchbox', { name: '주소·지역 검색', exact: true })
+  await input.fill('성수'); await input.press('Enter')
+  await expect(page.locator('.travel-map-pin-glyph__label')).toHaveText(['1', '2'])
+  await expect(page.locator('.record-map-sidebar__credit')).toHaveText('검색: 카카오')
+  await expect(page.locator('.record-map-sidebar')).not.toContainText('OpenStreetMap contributors')
+  await expect(page.locator('[data-location-id="location:0"]')).toHaveClass(/is-selected/)
+  if (await page.getByRole('button', { name: '목록 열기', exact: true }).isVisible()) await page.getByRole('button', { name: '목록 열기', exact: true }).click()
+  await expect(page.locator('[data-location-id="location:1"]')).toContainText('경기 성남시 분당구 2')
+  await expect(page.locator('.leaflet-popup .travel-map-preview strong')).toHaveText('성수 식당')
+  await page.getByRole('button', { name: '성수 카페 지도에서 보기', exact: true }).click()
+  await expect(page.locator('.leaflet-popup .travel-map-preview strong')).toHaveText('성수 카페')
+  if (await page.getByRole('button', { name: '목록 열기', exact: true }).isVisible()) await page.getByRole('button', { name: '목록 열기', exact: true }).click()
+  await page.locator('[data-location-id="location:1"]').getByRole('button', { name: '이 위치 저장', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
+  await expect(dialog.getByLabel('장소 이름', { exact: true })).toHaveValue('성수 카페')
+  await dialog.getByText('국가·지역 및 좌표 직접 입력').click()
+  await expect(dialog.getByLabel('국가', { exact: true })).toHaveValue('대한민국')
+  await expect(dialog.getByLabel('지역', { exact: true })).toHaveValue('경기 성남시')
+  await expect(dialog.getByLabel('위도', { exact: true })).toHaveValue('37.5445')
+  expect(state.requests.filter(r => r.path === '/api/record-map/locations/search')).toHaveLength(0)
+  expect(state.errors).toEqual([])
+})
+
+test('choosing a search result far from the first moves the map there', async ({ page }) => {
+  const state = fixture()
+  await mock(page, state)
+  await page.route('**/api/integrated-calendar/diary/places/search?*', route => route.fulfill({ json: { provider: 'KAKAO', submitRequired: false, results: [
+    { key: 'kakao:1', name: '중앙 식당 서울', address: '서울 중구 1', category: '음식점', lat: 37.5636, lng: 126.9976 },
+    { key: 'kakao:2', name: '중앙 식당 부산', address: '부산 중구 2', category: '음식점', lat: 35.1064, lng: 129.0324 },
+  ] } }))
+  await openPlaceWorkspace(page); await tab(page, '장소 목록')
+  await page.getByRole('button', { name: '새 위치 찾기', exact: true }).click()
+  const input = page.getByRole('searchbox', { name: '주소·지역 검색', exact: true })
+  const heading = page.locator('.leaflet-popup .travel-map-preview strong')
+  // The pin has to end up, and stay, inside the visible part of the map.
+  const inMap = title => page.locator(`.leaflet-marker-icon[title$="${title}"]`).evaluateAll(([icon]) => {
+    const pin = icon?.getBoundingClientRect(), map = document.querySelector('.travel-map__canvas').getBoundingClientRect()
+    return Boolean(pin) && pin.left >= map.left && pin.right <= map.right && pin.top >= map.top && pin.bottom <= map.bottom
+  })
+  await input.fill('중앙 식당'); await input.press('Enter')
+  await expect(heading).toHaveText('중앙 식당 서울')
+  await expect.poll(() => inMap('중앙 식당 서울')).toBe(true)
+  await page.waitForTimeout(1200)
+  for (const name of ['중앙 식당 부산', '중앙 식당 서울']) {
+    if (await page.getByRole('button', { name: '목록 열기', exact: true }).isVisible()) await page.getByRole('button', { name: '목록 열기', exact: true }).click()
+    await page.getByRole('button', { name: `${name} 지도에서 보기`, exact: true }).click()
+    await expect(heading).toHaveText(name)
+    await page.waitForTimeout(1800)
+    expect(await inMap(name), `${name} is on the visible map`).toBe(true)
+    await expect(page.locator('.record-map-tools .travel-cluster-map__zoom')).toHaveText('15')
+  }
+  expect(state.errors).toEqual([])
+})
+
+test('a rate limited search tells how long to wait and does not fall back', async ({ page }) => {
+  const state = fixture(true)
+  await mock(page, state)
+  await page.route('**/api/integrated-calendar/diary/places/search?*', route => route.fulfill({ status: 429, json: { code: 'PLACE_SEARCH_RATE_LIMITED', message: 'limited', retryAfterSeconds: 17 } }))
+  await openPlaceWorkspace(page); await tab(page, '장소 목록')
+  await page.getByRole('button', { name: '새 위치 찾기', exact: true }).click()
+  const input = page.getByRole('searchbox', { name: '주소·지역 검색', exact: true })
+  await input.fill('서울역'); await input.press('Enter')
+  const message = '검색이 너무 잦습니다. 17초 뒤에 다시 시도해 주세요.'
+  await expect(page.locator('.record-map-sidebar').getByRole('status')).toHaveText(message)
+  await action(page, '장소 저장')
+  const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
+  await dialog.getByRole('searchbox').fill('서울역')
+  await dialog.getByRole('searchbox').press('Enter')
+  await expect(dialog.getByText(message, { exact: true })).toBeVisible()
+  expect(state.requests.filter(r => r.path === '/api/record-map/locations/search')).toHaveLength(0)
+  expect(state.errors).toEqual([])
+})
+
+test('a place handed over by the map opens the new place form with its values', async ({ page }) => {
+  const state = fixture()
+  await mock(page, state, false)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible()
+  await page.evaluate(async () => {
+    const { createApp } = await import('/node_modules/.vite/deps/vue.js')
+    const { default: Workspace } = await import('/src/components/RecordMapWorkspace.vue')
+    document.querySelector('#app').style.display = 'none'
+    const host = document.createElement('div')
+    host.className = 'app-shell'
+    document.body.append(host)
+    window.consumed = 0
+    createApp(Workspace, { embedded: true, initialPlace: { name: '연남 빵집', latitude: 37.56, longitude: 126.92, country: '대한민국', region: '서울 마포구' }, onInitialActionConsumed: () => window.consumed++ }).mount(host)
+  })
+  const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
+  await expect(dialog.getByLabel('장소 이름', { exact: true })).toHaveValue('연남 빵집')
+  await expect(dialog.getByText('선택한 위치 · 37.56000, 126.92000')).toBeVisible()
+  await dialog.getByRole('button', { name: '장소 저장', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(state.places[0]).toMatchObject({ name: '연남 빵집', latitude: 37.56, longitude: 126.92, country: '대한민국', region: '서울 마포구' })
+  expect(await page.evaluate(() => window.consumed)).toBe(1)
+  expect(state.errors).toEqual([])
+})
+
+test('the visit record stays folded until it is needed and reopens for a missing date', async ({ page }) => {
+  const state = fixture()
+  await mock(page, state)
+  await openPlaces(page)
+  await action(page, '장소 저장')
+  const dialog = page.getByRole('dialog', { name: '장소 저장', exact: true })
+  const record = dialog.getByRole('checkbox', { name: '방문 날짜와 이야기도 기록' })
+  await expect(record).toBeHidden()
+  await dialog.getByLabel('장소 이름', { exact: true }).fill('접힌 기록')
+  await dialog.getByText('방문 기록', { exact: true }).click()
+  await record.check()
+  await dialog.getByLabel('방문 날짜', { exact: true }).fill('')
+  await dialog.getByText('방문 기록', { exact: true }).click()
+  await expect(record).toBeHidden()
+  await dialog.getByRole('button', { name: '장소 저장', exact: true }).click()
+  await expect(dialog.getByLabel('방문 날짜', { exact: true })).toBeVisible()
+  expect(state.places).toHaveLength(0)
+  expect(state.errors).toEqual([])
+})

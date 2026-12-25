@@ -160,7 +160,7 @@ html body .app-shell .travel-map .travel-map__toolbar :is(strong, small, output,
   html body .app-shell .travel-map.travel-map--fullscreen > .travel-map__toolbar { position: relative; top: auto; right: auto; bottom: auto; left: auto; transform: none; width: 100%; max-width: 100%; max-height: 50dvh; flex: 0 0 auto; gap: 4px; padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); border: 0; border-bottom: 1px solid var(--line); box-shadow: none; overflow-y: auto; }
   html body .app-shell .travel-map.travel-map--fullscreen .travel-map__stage { position: relative; inset: auto; flex: 1 1 auto; min-height: 0 !important; height: auto; }
   html body .app-shell .travel-map.travel-map--fullscreen .travel-map__canvas { min-height: 0 !important; height: 100%; }
-  html body .app-shell .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation { display: grid !important; grid-template-columns: 32px 32px 32px minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 4px; }
+  html body .app-shell .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation { display: grid !important; grid-template-columns: 32px 32px 32px minmax(0, 1.3fr) minmax(0, 1fr) 40px 44px; gap: 4px; }
   .travel-map .travel-cluster-map__zoom { white-space: nowrap; font-size: 12px; text-align: center; }
   .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation > .travel-map__toolbar-label { display: none; }
   .travel-map.travel-map--fullscreen .travel-map__toolbar-button { min-width: 0; min-height: 36px; padding: 4px; font-size: 12px; white-space: nowrap; }

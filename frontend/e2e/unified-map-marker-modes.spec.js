@@ -15,7 +15,7 @@ const ownedProjection = {
   routes: [],
 }
 
-async function openMap(page, { includePlacePhoto = false, enableSharedLayer = true, moreTravelData = false } = {}) {
+async function openMap(page, { includePlacePhoto = false, enableSharedLayer = true, moreTravelData = false, savedView = null } = {}) {
   const placePhoto = '/api/record-map/photos/60/content'
   const places = includePlacePhoto ? [{ id: 117, name: '앨범 사진이 있는 내 장소', visited: true, latitude: 37.546, longitude: 126.966 }] : []
   const visits = includePlacePhoto ? [{ id: 118, placeId: 117, title: '방문 사진', date: '2026-10-01', photos: [{ id: 'photo:60', photoUrl: placePhoto, name: '방문 사진' }] }] : []
@@ -31,7 +31,7 @@ async function openMap(page, { includePlacePhoto = false, enableSharedLayer = tr
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/auth/me') return route.fulfill({ json: { id: 7, loginId: 'map-fixture', displayName: '지도 검증', active: true, admin: false } })
-    if (path === '/api/account/preferences/layout-settings/record-map-display') return route.fulfill({ json: { scope: 'record-map-display', version: 1, payload: { myPlaces: false, myTrips: true, sharedTrips: true, selectedTrip: '9' } } })
+    if (path === '/api/account/preferences/layout-settings/record-map-display') return route.fulfill({ json: { scope: 'record-map-display', version: 1, payload: savedView } })
     if (path === '/api/record-map/map' || path === '/api/record-map/viewport') return route.fulfill({ json: { collections: [], places, visits, totalPages: places.length ? 1 : 0 } })
     if (path === '/api/record-map/routes') return route.fulfill({ json: [] })
     if (path === '/api/travel/my-map') return route.fulfill({ json: projection })
@@ -60,7 +60,7 @@ async function openMap(page, { includePlacePhoto = false, enableSharedLayer = tr
   const map = page.locator('.unified-map')
   await expect(map).toHaveAttribute('aria-busy', 'false')
   if (enableSharedLayer) {
-    const menu = map.getByText('레이어 및 설정', { exact: true })
+    const menu = map.getByText('보기', { exact: true })
     await menu.click()
     await map.getByLabel('공유받은 여행', { exact: true }).check()
     await menu.click()
@@ -76,7 +76,7 @@ test('통합 지도에서 같은 기록은 썸네일과 일반 핀을 겹쳐 표
   await expect(pane.locator('.travel-map-pin-glyph--record')).toHaveCount(1)
   await expect(pane.locator('[title^="사진 없는 장소"]')).toBeVisible()
 
-  await map.getByText('레이어 및 설정', { exact: true }).click()
+  await map.getByText('보기', { exact: true }).click()
   await map.getByLabel('표시 모드').selectOption('pin')
   await expect(pane.locator('.travel-map-photo-cluster')).toHaveCount(0)
   await expect(pane.locator('.leaflet-marker-icon')).toHaveCount(3)
@@ -87,6 +87,8 @@ test('빠른 보기로 경로·핀·사진·내 장소를 전환하고 다크 �
   await page.addInitScript(() => localStorage.setItem('calen-theme-mode', 'toss'))
   const map = await openMap(page, { includePlacePhoto: true, enableSharedLayer: false, moreTravelData: true })
   const view = map.getByRole('combobox', { name: '지도 빠른 보기' })
+  // The quick view is inside the 보기 menu now; choosing keeps the menu open.
+  await map.getByText('보기', { exact: true }).click()
   const pane = map.locator('.leaflet-marker-pane')
   const routeList = map.getByText('경로 선택', { exact: true })
   const travel = pane.locator('img[src*="/fixture-photo.png"]')
@@ -117,7 +119,7 @@ test('빠른 보기로 경로·핀·사진·내 장소를 전환하고 다크 �
 test('내 여행 썸네일의 상세 이동에 지도용 ID가 아닌 원본 기록 ID를 사용한다', async ({ page }) => {
   const map = await openMap(page)
   await map.locator('.leaflet-marker-pane [title^="내 썸네일"]').click()
-  await page.getByRole('button', { name: '상세 보기 및 관리' }).click()
+  await page.getByRole('button', { name: '자세히', exact: true }).click()
   await expect(page.locator('.travel-modal').getByRole('textbox', { name: '제목', exact: true })).toHaveValue('원본 기록 제목')
 })
 
@@ -208,18 +210,34 @@ test('내 장소 사진은 원본 권한 오류를 안내하고 같은 경로로
   expect(attempts).toBeGreaterThanOrEqual(2)
 })
 
-test('처음에는 저장한 좁은 여행 보기 대신 내 장소와 내 여행 전체를 표시한다', async ({ page }) => {
-  const map = await openMap(page, { includePlacePhoto: true, enableSharedLayer: false })
-  await map.getByText('레이어 및 설정', { exact: true }).click()
+test('저장한 보기는 처음부터 전부 적용되고 한 번에 전체로 돌아갈 수 있다', async ({ page }) => {
+  const savedView = { myPlaces: false, myTrips: true, sharedTrips: true, selectedTrip: '9' }
+  const map = await openMap(page, { includePlacePhoto: true, enableSharedLayer: false, savedView })
+  const menu = map.getByText('보기', { exact: true })
+  const indicator = map.locator('.record-map-home__status').filter({ hasText: '저장한 보기 적용 중' })
+  const expectSavedView = async () => {
+    await expect(map.getByLabel('내 장소', { exact: true })).not.toBeChecked()
+    await expect(map.getByLabel('내 여행', { exact: true })).toBeChecked()
+    await expect(map.getByLabel('공유받은 여행', { exact: true })).toBeChecked()
+    await expect(map.getByLabel('내 여행 선택')).toHaveValue('9')
+  }
+  await expect(indicator).toBeVisible()
+  await menu.click()
+  await expectSavedView()
+  await menu.click()
+
+  await indicator.getByRole('button', { name: '내 기록 전체', exact: true }).click()
+  await expect(indicator).toHaveCount(0)
+  await menu.click()
   await expect(map.getByLabel('내 장소', { exact: true })).toBeChecked()
   await expect(map.getByLabel('내 여행 선택')).toHaveValue('')
   await expect(map.getByLabel('공유받은 여행', { exact: true })).not.toBeChecked()
   await expect(map.locator('.leaflet-marker-pane img[src*="/record-map/photos/60/content"]')).toBeInViewport()
   await expect(map.locator('.leaflet-marker-pane img[src*="fixture-photo.png"]')).toBeInViewport()
   await map.getByRole('button', { name: '저장한 보기 적용' }).click()
-  await expect(map.getByLabel('내 여행 선택')).toHaveValue('9')
-  await expect(map.getByLabel('내 장소', { exact: true })).not.toBeChecked()
-  await map.getByRole('button', { name: '내 기록 전체' }).click()
+  await expectSavedView()
+  await expect(indicator).toBeVisible()
+  await map.locator('.unified-map__menu-content').getByRole('button', { name: '내 기록 전체', exact: true }).click()
   await expect(map.getByLabel('내 여행 선택')).toHaveValue('')
   await expect(map.getByLabel('내 장소', { exact: true })).toBeChecked()
 })
@@ -250,6 +268,6 @@ test('내 지도는 여행 사진 원본 정보와 다음 사진, 여행별 경�
   await expect(route).toContainText('호숫가 산책')
   await expect(route).toContainText('도보 / 2.50km / 40분 / 3,200걸음')
   await expect.poll(async () => Number(await zoom.textContent())).toBeGreaterThan(before)
-  await route.getByRole('button', { name: '여행 지도·재생' }).click()
+  await route.getByRole('button', { name: '여정 재생', exact: true }).click()
   await expect(page.getByRole('combobox', { name: '여행 선택', exact: true })).toHaveValue('1')
 })

@@ -6,6 +6,7 @@ import { searchTravelLocations } from '../lib/useTravelImport'
 import { IMPORT_CATEGORIES } from '../lib/travelImport'
 import { formatDate, formatDateTime, toIsoDate, toNullableNumber, todayIso } from '../lib/uiFormat'
 import TravelMapPanel from './TravelMapPanel.vue'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
 
 const ROUTE_LEAVE_GUARD_EVENT = 'calen-route-leave-guard'
 const DEFAULT_UPLOAD_LEAVE_WARNING = '페이지를 벗어나면 다시 처음부터 업로드 해야합니다.'
@@ -1077,12 +1078,14 @@ function submitMemory() {
     </section>
 
     <div v-if="isEditorOpen" class="travel-modal" @keydown.esc="closeEditor">
-      <div class="travel-modal__dialog">
+      <div class="travel-modal__dialog" role="dialog" aria-modal="true" :aria-label="editorTitle">
         <div class="travel-modal__header">
           <div>
             <h2>{{ editorTitle }}</h2>
             <p>지도의 핀 좌표를 기준으로 장소 정보와 메모, 사진을 입력합니다. ESC를 누르면 저장하지 않고 닫을 수 있습니다.</p>
           </div>
+          <!-- The amount control docks here instead of floating over the footer buttons. -->
+          <AmountPrivacySlot />
           <button class="button button--ghost" type="button" @click="closeEditor">닫기</button>
         </div>
 

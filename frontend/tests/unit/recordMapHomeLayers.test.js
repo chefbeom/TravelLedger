@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HOME_DEFAULTS, normalizeHomePreferences, toCanvasLayers, fromCanvasLayers, buildHomeMapLayers, buildSharedTripMapLayers, normalizeHomeViewport, runHomeRequest } from '../../src/lib/recordMapHomeLayers.js'
+import { HOME_DEFAULTS, normalizeHomePreferences, toCanvasLayers, fromCanvasLayers, buildHomeMapLayers, buildSharedTripMapLayers, normalizeHomeViewport, runHomeRequest, resolveSavedView } from '../../src/lib/recordMapHomeLayers.js'
 import { buildTravelMapPhotoGroups } from '../../src/lib/travelMapPhotoGroups.js'
 import { filterRecordMarkersRepresentedByPhotos } from '../../src/lib/travelMapMarkerVisibility.js'
 
@@ -168,4 +168,27 @@ test('one source failure does not block another source', async () => {
     runHomeRequest(() => Promise.resolve([]), () => true, value => seen.push(value), () => {}),
   ])
   assert.deepEqual(seen, ['error', []])
+})
+
+test('an empty saved view resolves to the defaults', () => {
+  assert.deepEqual(resolveSavedView({}), { preferences: { ...HOME_DEFAULTS }, selectedCollection: '', selectedTrip: '', selectedSharedTrip: '', displayMode: null, viewPreset: 'all' })
+})
+
+test('an old saved view with only some fields keeps them and defaults the rest', () => {
+  const view = resolveSavedView({ displayMode: 'pin', viewPreset: 'timeline' })
+  assert.equal(view.displayMode, 'pin')
+  assert.equal(view.viewPreset, 'all')
+  assert.deepEqual(view.preferences, { ...HOME_DEFAULTS })
+})
+
+test('a saved view drops a trip and collection that no longer exist', () => {
+  const saved = { myPlaces: false, selectedTrip: '9', selectedCollection: '4', viewPreset: 'routes' }
+  const gone = resolveSavedView(saved, { collectionIds: ['1'], tripIds: ['1'] })
+  assert.equal(gone.selectedTrip, '')
+  assert.equal(gone.selectedCollection, '')
+  const kept = resolveSavedView(saved, { collectionIds: ['4'], tripIds: ['9'] })
+  assert.equal(kept.selectedTrip, '9')
+  assert.equal(kept.selectedCollection, '4')
+  assert.equal(kept.preferences.myPlaces, false)
+  assert.equal(kept.viewPreset, 'routes')
 })

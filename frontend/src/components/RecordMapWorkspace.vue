@@ -6,6 +6,8 @@ import { fetchCalendarPlaceSource, fetchCalendarMapView, fetchCalendarSharedPlac
 import { buildRecordMapData } from '../lib/recordMap'
 import { buildFirstPhotoIndex, buildLocationMarkers, formatPlaceMeta, mergePlacesById, placeIdFromMapItem, sortDiaryVisits } from '../lib/recordMapView'
 import { locationSuggestions, normalizeLocationResults, relatedLocationQueries } from '../lib/recordMapLocationSearch'
+import { searchPlaces, searchTravelLocations } from '../lib/locationSearch'
+import { searchErrorMessage } from '../lib/diaryPlaceSearch'
 import { extractPhotoMetadata } from '../lib/photoMetadata'
 import { photosHaveDistantLocations } from '../lib/recordMapPhotoLocation'
 import { buildThumbnailUrl } from '../lib/mediaPreview'
@@ -14,8 +16,10 @@ import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
 import TravelMapPanel from './TravelMapPanel.vue'
 import RecordMapDialog from './RecordMapDialog.vue'
 import RecordMapSidebar from './RecordMapSidebar.vue'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
+import { notifyOverlayLayout } from '../lib/overlayLayout'
 
-const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number], embedded: Boolean, initialAction: { type: String, default: '' }, initialPhotos: { type: Array, default: () => [] }, initialPoint: Object, initialCollectionId: [String, Number] })
+const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number], embedded: Boolean, initialAction: { type: String, default: '' }, initialPhotos: { type: Array, default: () => [] }, initialPoint: Object, initialPlace: Object, initialCollectionId: [String, Number] })
 const emit = defineEmits(['open-travel', 'place-focus-consumed', 'initial-action-consumed', 'records-changed'])
 function recordsChanged(payload) { if (props.embedded) payload ? emit('records-changed', payload) : emit('records-changed') }
 const readOnly = computed(() => props.publicView || Boolean(props.token))
@@ -26,7 +30,8 @@ const loading = ref(false), busy = ref(false), error = ref(''), feedback = ref('
 const view = ref('places'), displayMode = ref('cluster'), pickMode = ref(false)
 const compact = ref(window.matchMedia('(max-width: 760px)').matches), sidebarOpen = ref(!compact.value)
 const searchMode = ref('saved'), searchText = ref(''), locationResults = ref([]), locationLoading = ref(false), locationMessage = ref(''), foundLocation = ref(null)
-const locationHistory = ref([]), lastLocationQuery = ref('')
+const locationHistory = ref([]), lastLocationQuery = ref(''), locationProvider = ref('')
+const visitDetailsOpen = ref(false)
 const frameRef = ref(null), frameHeight = ref(620), listLoading = ref(false)
 const mapActionsAnchor = ref(null), addMenu = ref(null)
 const sidebarActionsAnchor = ref(null)
@@ -83,7 +88,7 @@ const photoSequence = computed(() => (detailVisits.value.some(v => v.placeId ===
   .flatMap(v => (v.photos || []).map(p => ({ ...p, visit: v }))))
 const activePhotoIndex = computed(() => photoSequence.value.findIndex(p => p.id === selectedPhoto.value?.id))
 const dialogTitle = computed(() => ({ place: placeForm.id ? '장소 수정' : '장소 저장', visit: visitForm.id ? '방문 기록 수정' : '방문 기록 남기기',
-  collection: '내 장소 모음', travel: '여행 장소를 모음에 추가', share: '모음 지도 공유', detail: selectedPlace.value?.name || '장소 상세', photo: selectedPhoto.value?.name || '사진 보기' }[modal.value] || '기록 지도'))
+  collection: '모음 관리', travel: '여행 장소를 모음에 추가', share: '모음 지도 공유', detail: selectedPlace.value?.name || '장소 상세', photo: selectedPhoto.value?.name || '사진 보기' }[modal.value] || '기록 지도'))
 
 async function load() {
   const sequence = ++requestSequence
@@ -138,7 +143,7 @@ function updateSearch(text) {
   else { locationAbort?.abort(); locationSequence++; locationLoading.value = false; clearLocationResults() }
 }
 function clearLocationResults() {
-  locationResults.value = []; locationMessage.value = ''; foundLocation.value = null
+  locationResults.value = []; locationMessage.value = ''; foundLocation.value = null; locationProvider.value = ''
   if (String(selectedMarkerId.value || '').startsWith('location:')) selectedMarkerId.value = null
 }
 function changeSearchMode(mode) {
@@ -156,21 +161,32 @@ async function submitSearch() {
   const query = searchText.value.trim()
   locationLoading.value = true; clearLocationResults()
   try {
-    const rows = normalizeLocationResults(await api.searchLocations(query, { signal: locationAbort.signal }))
+    const found = await searchPlaces(query, { submit: true, signal: locationAbort.signal })
     if (sequence !== locationSequence) return
-    locationResults.value = rows; lastLocationQuery.value = query
+    // Rows carry `address`; the list and popup read `displayName`. Ids are renumbered to `location:{n}`.
+    const rows = normalizeLocationResults(found.rows.map(row => ({ ...row, displayName: row.address || row.name })))
+      .map(row => ({ ...row, provider: found.provider }))
+    locationResults.value = rows; lastLocationQuery.value = query; locationProvider.value = found.provider
     locationHistory.value = [...rows, ...locationHistory.value].slice(0, 40)
     locationMessage.value = rows.length ? (props.embedded ? `검색 후보 ${rows.length}개 · 원하는 위치를 선택하거나 저장하세요.` : `검색 후보 ${rows.length}개 · 지도 핀의 번호와 목록을 함께 확인하세요.`) : '검색 결과가 없습니다. 출구·상호 정보가 없으면 상세 주소나 주변 지역을 함께 검색해 주세요.'
     sidebarOpen.value = true
     await nextTick()
     if (sequence === locationSequence && rows.length) focusLocation(rows[0], compact.value && !props.embedded)
-  } catch (e) { if (sequence === locationSequence && e.name !== 'AbortError') locationMessage.value = e.message }
+  } catch (e) {
+    if (sequence !== locationSequence || e.name === 'AbortError') return
+    const rateLimited = e.status === 429 || String(e.details?.code || '').startsWith('PLACE_SEARCH_')
+    locationMessage.value = rateLimited ? searchErrorMessage(e) : e.message
+  }
   finally { if (sequence === locationSequence) locationLoading.value = false }
 }
 function focusLocation(location, collapse = true) {
   // Suggestions reuse already fetched coordinates without an upstream request.
   const existing = locationResults.value.find(row => row.name === location.name && row.latitude === location.latitude && row.longitude === location.longitude)
-  if (!existing) locationResults.value = normalizeLocationResults([location, ...locationResults.value])
+  if (!existing) {
+    // Renumbering drops the provider, so it is read back for the credit line.
+    locationProvider.value = location.provider || locationProvider.value
+    locationResults.value = normalizeLocationResults([location, ...locationResults.value])
+  }
   const target = existing || locationResults.value[0]
   if (!target) return
   foundLocation.value = target; selectedPlaceId.value = null; selectedPhotoId.value = null; selectedMarkerId.value = target.id
@@ -178,7 +194,7 @@ function focusLocation(location, collapse = true) {
   focusTarget.value = { requestId: ++focusSequence, ...target, zoom: 15, duration: .8, showPreview: true }
 }
 function searchRelated(query) { searchText.value = query; submitSearch() }
-function saveLocation(location) { beginPlace(location); placeForm.name = location.name; placeForm.country = location.country; placeForm.region = location.region }
+function saveLocation(location) { beginPlace(location) }
 function selectCollection(id) { filters.collectionId = String(id || ''); view.value = 'places'; sidebarOpen.value = true }
 function setFilter(key, value) { filters[key] = value }
 function switchTab(tab) { view.value = tab; sidebarOpen.value = true }
@@ -191,6 +207,8 @@ function refreshFrame() {
     frameHeight.value = Math.max(280, Math.floor(window.innerHeight - documentTop - 12))
   }
 }
+// The collapsed list sits at the bottom of the map; the pet has to move when it changes.
+watch([sidebarOpen, frameHeight], () => nextTick(notifyOverlayLayout))
 watch(() => sidebarOpen.value, async open => {
   // Automatic collapse on a place click must not replace its explicit zoom
   // with a keepZoom pan while that camera transition is still starting.
@@ -205,10 +223,10 @@ onMounted(() => {
   frameObserver = new ResizeObserver(refreshFrame)
   if (frameRef.value) { frameObserver.observe(frameRef.value); frameObserver.observe(frameRef.value.parentElement) }
   if (props.embedded) sidebarOpen.value = true
-  if (!readOnly.value && props.initialAction === 'place') beginPlace(props.initialPoint)
+  if (!readOnly.value && (props.initialAction === 'place' || props.initialPlace)) beginPlace(props.initialPlace || props.initialPoint)
   if (!readOnly.value && props.initialAction === 'photo') nextTick(() => photoInput.value?.click())
   if (!readOnly.value && props.initialPhotos.length) photoPicked({ target: { files: props.initialPhotos, value: '' } })
-  if (props.initialAction || props.initialPhotos.length) emit('initial-action-consumed')
+  if (props.initialAction || props.initialPlace || props.initialPhotos.length) emit('initial-action-consumed')
 })
 watch(() => [props.token, props.calendarGrantId], () => {
   clearTimeout(searchTimer); locationAbort?.abort(); locationSequence++; locationLoading.value = false; searchText.value = ''
@@ -237,8 +255,10 @@ function beginPlace(point = null, recordNow = false) {
   recordNowTouched.value = false; visitDateFromPhoto.value = ''
   metadataSequence++; metadataLoading.value = false; gpsLoading.value = false; dirty.value = false; error.value = ''
   inlineCategoryName.value = ''
-  Object.assign(placeForm, { id: null, name: '', memo: '', country: '', region: '', latitude: point?.latitude ?? '', longitude: point?.longitude ?? '',
+  Object.assign(placeForm, { id: null, name: point?.name ?? '', memo: '', country: point?.country ?? '', region: point?.region ?? '',
+    latitude: point?.latitude ?? '', longitude: point?.longitude ?? '',
     visited: false, collectionIds: defaultCollections(), recordNow, sourceTravelRecordId: null })
+  visitDetailsOpen.value = recordNow
   resetVisit(); modal.value = 'place'; pickMode.value = false
 }
 function editPlace(place) {
@@ -246,6 +266,7 @@ function editPlace(place) {
   metadataSequence++; metadataLoading.value = false; gpsLoading.value = false; dirty.value = false
   Object.assign(placeForm, { ...place, recordNow: false, collectionIds: [...place.collectionIds] })
   inlineCategoryName.value = ''
+  visitDetailsOpen.value = false
   resetVisit(place.id); modal.value = 'place'
 }
 function pickPoint(point) {
@@ -291,6 +312,8 @@ function visitFilesPicked(event) {
   photosPending.value = [...photosPending.value, ...files]; dirty.value = true
 }
 function removePendingPhoto(file) { photosPending.value = photosPending.value.filter(item => item !== file); dirty.value = true }
+// Turning the visit record on (the checkbox or a photo date) must show the fields it fills in.
+watch(() => placeForm.recordNow, on => { if (on) visitDetailsOpen.value = true })
 watch(photosPending, files => {
   pendingPreviews.value.forEach(item => URL.revokeObjectURL(item.url))
   pendingPreviews.value = files.map(file => ({ file, url: URL.createObjectURL(file) }))
@@ -346,7 +369,7 @@ function savePlace() {
 }
 function addInlineCategory() {
   const name = inlineCategoryName.value.trim()
-  if (!name) { error.value = '카테고리 이름을 입력해 주세요.'; return }
+  if (!name) { error.value = '모음 이름을 입력해 주세요.'; return }
   act(async () => {
     const existing = snapshot.value.collections.find(c => c.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())
     const category = existing || await api.collection(null, { name, memo: '', colorHex: '#009E8C' })
@@ -547,19 +570,20 @@ onBeforeUnmount(() => {
     <Teleport :to="actionsTarget || 'body'" :disabled="!actionsTarget"><div v-if="!readOnly" class="record-map-add-actions"><button class="button button--primary record-map-add-primary" @click="beginPlace()" :disabled="busy">＋ 장소 추가</button><details ref="addMenu" class="record-map-add" @toggle="onAddMenuToggle" @keydown.esc="closeAddMenu"><summary class="button">더보기</summary><div class="record-map-add__menu" @click="$event.target.closest('button') && ($event.currentTarget.closest('details').open = false)">
         <button class="button" @click="photoInput.click()" :disabled="busy">사진으로 기록</button>
         <button class="button" @click="beginVisit()" :disabled="busy">방문 기록 남기기</button>
-        <button class="button" @click="beginCollections">카테고리·모음 관리</button>
+        <button class="button" @click="beginCollections">모음 관리</button>
         <button class="button" @click="beginTravelImport">여행 장소 가져오기</button>
         <button class="button" :disabled="!snapshot.collections.length" @click="beginShare">모음 공유</button>
         <input ref="photoInput" type="file" accept="image/*" multiple hidden @change="photoPicked" />
       </div></details></div></Teleport>
     <header v-if="readOnly" class="panel record-map-header">
       <div><h2>{{ snapshot.title || '공유 지도' }}</h2><span class="record-map-note">공유된 자료 · 읽기 전용</span></div>
+      <AmountPrivacySlot v-if="publicView && !calendarGrantId" page />
     </header>
     <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
     <p v-if="feedback" class="feedback feedback--success" role="status">{{ feedback }}</p>
     <div v-if="embedded" class="record-map-embedded-list">
       <RecordMapSidebar :open="sidebarOpen" :tab="view" :read-only="readOnly" :busy="busy" :loading="loading || listLoading" :filters="filters" :snapshot="listSnapshot" :places="listPlaces" :visits="diaryVisits" :selected="selectedPlace"
-        :search-mode="searchMode" :search-text="searchText" :locations="locationResults" :location-loading="locationLoading" :location-message="locationMessage"
+        :search-mode="searchMode" :search-text="searchText" :locations="locationResults" :location-loading="locationLoading" :location-message="locationMessage" :location-provider="locationProvider"
         :selected-location-id="foundLocation?.id" :suggestions="suggestions" :related-queries="relatedQueries" :map-limits="snapshot"
         @toggle="sidebarOpen = !sidebarOpen" @tab="switchTab" @search-text="updateSearch" @search-mode="changeSearchMode" @search="submitSearch" @filter="setFilter" @collection="selectCollection" @select="openDetail" @detail="openDetail" @photo="openPhoto" @location="focusLocation($event, false)" @save-location="saveLocation" @related="searchRelated" @page="filters.page = $event" @collections="beginCollections" @share="beginShare"><template #actions><div v-if="!readOnly" ref="sidebarActionsAnchor"></div></template></RecordMapSidebar>
     </div>
@@ -573,14 +597,15 @@ onBeforeUnmount(() => {
           <div v-if="!readOnly" ref="mapActionsAnchor"></div>
           <div class="record-map-tools__zoom"><button class="button" type="button" aria-label="지도 축소" @click="controls.zoomOut">−</button><strong class="travel-cluster-map__zoom">{{ controls.zoom }}</strong><button class="button" type="button" aria-label="지도 확대" @click="controls.zoomIn">＋</button></div>
           <button class="button" type="button" @click="controls.fitAll">전체 보기</button><button class="button" type="button" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
-          <details><summary>표시 설정</summary><div class="record-map-tools__settings"><button class="button" @click="displayMode = displayMode === 'cluster' ? 'pin' : 'cluster'">{{ displayMode === 'cluster' ? '핀 보기' : '썸네일 보기' }}</button><button v-if="!readOnly" class="button" :aria-pressed="pickMode" @click="pickMode = !pickMode">{{ pickMode ? '핀 위치를 눌러 주세요' : '지도에 핀 찍기' }}</button><button class="button" @click="load" :disabled="loading">새로고침</button></div></details>
+          <details><summary>표시 설정</summary><div class="record-map-tools__settings"><button class="button" @click="displayMode = displayMode === 'cluster' ? 'pin' : 'cluster'">{{ displayMode === 'cluster' ? '핀' : '사진 묶음' }}</button><button v-if="!readOnly" class="button" :aria-pressed="pickMode" @click="pickMode = !pickMode">{{ pickMode ? '핀 위치를 눌러 주세요' : '지도에 핀 찍기' }}</button><button class="button" @click="load" :disabled="loading">새로고침</button></div></details>
+          <AmountPrivacySlot v-if="!publicView && !calendarGrantId" class="record-map-tools__privacy" :page="!controls.isFullscreen" />
         </nav>
       </template>
       <template #workspace-overlays>
         <RecordMapSidebar :open="sidebarOpen" :tab="view" :read-only="readOnly" :busy="busy" :loading="loading || listLoading" :filters="filters" :snapshot="listSnapshot" :places="listPlaces" :visits="diaryVisits" :selected="selectedPlace"
-          :search-mode="searchMode" :search-text="searchText" :locations="locationResults" :location-loading="locationLoading" :location-message="locationMessage"
+          :search-mode="searchMode" :search-text="searchText" :locations="locationResults" :location-loading="locationLoading" :location-message="locationMessage" :location-provider="locationProvider"
           :selected-location-id="foundLocation?.id" :suggestions="suggestions" :related-queries="relatedQueries" :map-limits="snapshot"
-          @toggle="sidebarOpen = !sidebarOpen" @tab="switchTab" @search-text="updateSearch" @search-mode="changeSearchMode" @search="submitSearch" @filter="setFilter" @collection="selectCollection" @select="focusPlace" @detail="openDetail" @photo="openPhoto" @location="focusLocation" @save-location="saveLocation" @related="searchRelated" @page="filters.page = $event" @collections="beginCollections" @share="beginShare"><template #actions><div v-if="!readOnly" ref="sidebarActionsAnchor"></div></template></RecordMapSidebar>
+          @toggle="sidebarOpen = !sidebarOpen" @tab="switchTab" @search-text="updateSearch" @search-mode="changeSearchMode" @search="submitSearch" @filter="setFilter" @collection="selectCollection" @select="focusPlace" @detail="openDetail" @photo="openPhoto" @location="focusLocation" @save-location="saveLocation" @related="searchRelated" @page="filters.page = $event" @collections="beginCollections" @share="beginShare"><template #actions><div v-if="!readOnly" ref="sidebarActionsAnchor"></div><!-- On phones the open list hides the map toolbar, so the amount control moves here. --><AmountPrivacySlot v-if="compact && sidebarOpen && !publicView && !calendarGrantId" page /></template></RecordMapSidebar>
       </template>
     </TravelMyMapClusterPanel>
     </div>
@@ -592,27 +617,30 @@ onBeforeUnmount(() => {
             <section class="record-map-form__section">
               <h3>기본 정보</h3>
               <label class="field">장소 이름<input v-model="placeForm.name" required maxlength="160" placeholder="예: 성수동 A식당" /></label>
-              <label class="field">장소 설명 · 선택<textarea v-model="placeForm.memo" maxlength="2000" rows="2" /></label>
             </section>
             <section class="record-map-form__section">
               <h3>위치</h3>
               <p class="record-map-note">검색하거나 지도를 눌러 위치를 선택하세요. 위치는 저장할 때 필요합니다.</p>
-              <TravelMapPanel :markers="[]" :zoom-animation="false" :location-search="api.searchLocations" :selected-point="placeForm.latitude !== '' && placeForm.longitude !== '' ? { latitude: Number(placeForm.latitude), longitude: Number(placeForm.longitude) } : null" initial-map-size="compact" @pick-location="pickPoint" />
+              <TravelMapPanel :markers="[]" :zoom-animation="false" :location-search="searchTravelLocations" :selected-point="placeForm.latitude !== '' && placeForm.longitude !== '' ? { latitude: Number(placeForm.latitude), longitude: Number(placeForm.longitude) } : null" initial-map-size="compact" @pick-location="pickPoint"><template #above-map><p class="record-map-note record-map-coordinates" role="status">{{ chosenLocationLabel }}</p></template></TravelMapPanel>
               <button type="button" class="button" :disabled="gpsLoading" @click="useGps">{{ gpsLoading ? '위치 확인 중' : '현재 위치 사용' }}</button>
-              <p class="record-map-note record-map-coordinates" role="status">{{ chosenLocationLabel }}</p>
             </section>
             <section class="record-map-form__section">
-              <h3>카테고리</h3>
-              <fieldset><legend>카테고리 · 여러 개 선택 가능</legend><label v-for="c in snapshot.collections" :key="c.id" class="checkbox-row"><input v-model="placeForm.collectionIds" type="checkbox" :value="c.id" /><span>{{ c.name }}</span></label><p v-if="!snapshot.collections.length">카테고리 없이 저장할 수 있습니다.</p><div class="record-map-category-create"><input v-model="inlineCategoryName" maxlength="100" aria-label="새 카테고리 이름" placeholder="새 카테고리 이름" /><button type="button" class="button" :disabled="busy" @click="addInlineCategory">추가</button></div><small>새 카테고리는 추가 즉시 저장됩니다.</small></fieldset>
+              <h3>모음</h3>
+              <fieldset><legend>모음 · 여러 개 선택 가능</legend><label v-for="c in snapshot.collections" :key="c.id" class="checkbox-row"><input v-model="placeForm.collectionIds" type="checkbox" :value="c.id" /><span>{{ c.name }}</span></label><p v-if="!snapshot.collections.length">모음 없이 저장할 수 있습니다.</p><div class="record-map-category-create"><input v-model="inlineCategoryName" maxlength="100" aria-label="새 모음 이름" placeholder="새 모음 이름" /><button type="button" class="button" :disabled="busy" @click="addInlineCategory">추가</button></div><small>새 모음은 추가 즉시 저장됩니다.</small></fieldset>
             </section>
             <section class="record-map-form__section">
-              <h3>사진과 방문 기록</h3>
-              <label class="checkbox-row"><input v-model="placeForm.visited" type="checkbox" /><span>이미 방문한 곳으로 표시</span></label>
+              <h3>사진과 설명</h3>
               <label class="field">사진 · 선택<input type="file" accept="image/*" multiple @change="visitFilesPicked" /></label>
               <span class="record-map-note">선택한 사진 {{ photosPending.length }}장 · 모두 이 장소에 첨부됩니다. 방문 날짜는 선택 사항입니다. 한 장당 15MB, 최대 20장</span>
               <ul v-if="pendingPreviews.length" class="record-map-pending-photos">
                 <li v-for="item in pendingPreviews" :key="item.url"><img :src="item.url" :alt="item.file.name" width="56" height="56" decoding="async" /><span>{{ item.file.name }}</span><button type="button" class="button button--ghost" :aria-label="item.file.name + ' 빼기'" @click="removePendingPhoto(item.file)">×</button></li>
               </ul>
+              <label class="field">장소 설명 · 선택<textarea v-model="placeForm.memo" maxlength="2000" rows="2" /></label>
+            </section>
+            <details class="record-map-advanced record-map-visit-fields" :open="visitDetailsOpen" @toggle="visitDetailsOpen = $event.target.open" @invalid.capture="$event.currentTarget.open = true">
+              <summary>방문 기록</summary>
+              <div class="record-map-form">
+              <label class="checkbox-row"><input v-model="placeForm.visited" type="checkbox" /><span>이미 방문한 곳으로 표시</span></label>
               <label class="checkbox-row"><input v-model="placeForm.recordNow" type="checkbox" @change="recordNowTouched = true" /><span>방문 날짜와 이야기도 기록</span></label>
               <p v-if="visitDateFromPhoto && placeForm.recordNow" class="record-map-note" role="status">사진 촬영일({{ visitDateFromPhoto }})로 방문 날짜를 채웠습니다. 날짜 없이 저장하려면 ‘방문 날짜와 이야기도 기록’을 해제하세요.</p>
               <div v-if="placeForm.recordNow" class="record-map-form">
@@ -620,8 +648,9 @@ onBeforeUnmount(() => {
                 <label class="field">방문 제목<input v-model="visitForm.title" maxlength="160" :placeholder="placeForm.name || '방문 제목'" /></label>
                 <label class="field">이날의 이야기<textarea v-model="visitForm.memo" maxlength="4000" rows="4" /></label>
               </div>
-            </section>
-            <details class="record-map-advanced"><summary>국가·지역 및 좌표 직접 입력</summary><div class="record-map-form-grid"><label class="field">국가<input v-model="placeForm.country" maxlength="80" /></label><label class="field">지역<input v-model="placeForm.region" maxlength="120" /></label><label class="field">위도<input v-model="placeForm.latitude" type="number" step="any" min="-90" max="90" /></label><label class="field">경도<input v-model="placeForm.longitude" type="number" step="any" min="-180" max="180" /></label></div></details>
+              </div>
+            </details>
+            <details class="record-map-advanced" @invalid.capture="$event.currentTarget.open = true"><summary>국가·지역 및 좌표 직접 입력</summary><div class="record-map-form-grid"><label class="field">국가<input v-model="placeForm.country" maxlength="80" /></label><label class="field">지역<input v-model="placeForm.region" maxlength="120" /></label><label class="field">위도<input v-model="placeForm.latitude" type="number" step="any" min="-90" max="90" /></label><label class="field">경도<input v-model="placeForm.longitude" type="number" step="any" min="-180" max="180" /></label></div></details>
             <p v-if="placeForm.sourceTravelRecordId" class="record-map-note">연결된 여행 기록은 원본 여행에서 관리합니다. 여기서 수정하는 장소 정보는 원본 여행에 영향을 주지 않습니다.</p>
             <div class="record-map-form__footer"><button class="button button--primary" :disabled="busy || gpsLoading">{{ busy ? '저장 중...' : '장소 저장' }}</button></div>
           </form>
@@ -693,6 +722,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .record-map-embedded-list :deep(.record-map-sidebar) { position: relative; inset: auto; width: 100%; max-width: 100%; max-height: 32rem; box-shadow: none; }
 .record-map-embedded-list :deep(.record-map-sidebar.is-open) { bottom: auto; }
+/* The dock has no map behind the list, so a phone does not keep part of it free. */
+@media(max-width:760px) { .record-map-embedded-list :deep(.record-map-sidebar.is-open) { height: auto; } }
 :global(body:has(.record-map-workspace .travel-map--fullscreen) .pet-companion) { display: none !important; }
 :global(body:has(.record-map-workspace .travel-map--fullscreen) .theme-switcher) { display:none !important; }
 .record-map-workspace > .feedback { margin:0; padding:6px 10px; font-size:.8rem; }
@@ -709,7 +740,7 @@ onBeforeUnmount(() => {
 .record-map-add summary { cursor:pointer; list-style:none; font-size:.78rem; padding:7px 4px; }
 :global(html body .app-shell .record-map-workspace .travel-map .record-map-tools .record-map-add summary.button--primary) { background:var(--rm-accent) !important; color:var(--rm-accent-contrast) !important; -webkit-text-fill-color:var(--rm-accent-contrast) !important; text-shadow:none !important; }
 :global(html body .app-shell .record-map-workspace .travel-map .record-map-sidebar .record-map-sidebar__header .record-map-add summary.button--primary) { background:var(--rm-accent) !important; color:var(--rm-accent-contrast) !important; -webkit-text-fill-color:var(--rm-accent-contrast) !important; text-shadow:none !important; font-size:12px !important; padding:6px !important; }
-:global(html body .app-shell .record-map-workspace .travel-map .record-map-sidebar .record-map-search button.button[type="submit"]) { background:var(--panel-bg) !important; color:var(--text) !important; -webkit-text-fill-color:var(--text) !important; text-shadow:none !important; }
+:global(html body .app-shell .record-map-workspace .travel-map .record-map-sidebar .record-map-search button.button[type="submit"]) { background:var(--rm-accent) !important; color:var(--rm-accent-contrast) !important; -webkit-text-fill-color:var(--rm-accent-contrast) !important; text-shadow:none !important; }
 .record-map-add__menu { position:absolute; top:calc(100% + 6px); right:0; width:200px; max-height:50dvh; overflow-y:auto; display:grid; gap:4px; padding:8px; border:1px solid var(--line); background:var(--panel-bg); box-shadow:0 6px 24px #0003; }
 .record-map-add__menu .button { text-align:left; width:100%; }
 .record-map-workspace { --map-tile-filter:var(--travel-map-tile-filter-light); }
@@ -726,6 +757,7 @@ onBeforeUnmount(() => {
 .record-map-tools__zoom .travel-cluster-map__zoom { min-width:20px; font-size:.8rem; }
 .record-map-tools summary { cursor:pointer; text-align:center; padding:8px 0; font-size:.74rem; white-space:nowrap; }
 .record-map-tools__settings { display:grid; gap:5px; }
+.record-map-tools__privacy { justify-self:center; }
 @media(max-width:760px) {
   :global(body:has(.record-map-workspace--shared) .app-shell) { padding-top:0 !important; }
   :global(body:has(.record-map-workspace--shared) .theme-switcher) { position:static !important; padding:4px 8px !important; margin:0 !important; min-height:0 !important; justify-content:flex-end; }
@@ -735,6 +767,7 @@ onBeforeUnmount(() => {
   .record-map-tools { width:100%; padding:5px; grid-template-columns:repeat(4,minmax(0,1fr)); }
   .record-map-tools__zoom { grid-column:span 2; }
   .record-map-tools > details { grid-column:span 2; }
+  .record-map-tools:has(> .record-map-tools__privacy) > details:not([open]) { grid-column:span 1; }
   .record-map-tools > div:has(.record-map-add-actions) { grid-column:span 2; }
   .record-map-tools .record-map-add-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .record-map-tools .record-map-add__menu { right:auto; left:0; }
@@ -748,6 +781,8 @@ onBeforeUnmount(() => {
 .record-map-form__section { display: grid; gap: 10px; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--rm-line); }
 .record-map-form__section > h3 { margin: 0; font-size: .85rem; letter-spacing: .02em; color: var(--rm-text-soft, inherit); }
 .record-map-coordinates { font-variant-numeric: tabular-nums; }
+/* The chosen position sits between the toolbar and the map. */
+.record-map-form :deep(.travel-map) { grid-template-rows: auto auto minmax(0,1fr) auto; }
 .record-map-form__footer { position: sticky; bottom: 0; z-index: 1; margin: 0 -18px -18px; padding: 12px 18px; background: var(--rm-panel); border-top: 1px solid var(--rm-line); }
 .record-map-form__footer .button { width: 100%; min-height: 44px; }
 .record-map-form :deep(.travel-map__toolbar-group:has(> .travel-map__toolbar-label)) { display: none; }
@@ -762,6 +797,18 @@ onBeforeUnmount(() => {
 .record-map-category-create input { flex:1; min-width:0; }
 .record-map-category-create .button { flex:0 0 auto; width:auto; }
 .record-map-advanced summary { cursor:pointer; margin-bottom:8px; }
+@media(max-width:760px) {
+  .record-map-advanced summary { min-height:44px; line-height:44px; margin-bottom:0; }
+  .record-map-form .checkbox-row { min-height:44px; align-items:center; }
+  /* The picker map leaves the chosen position and the rest of the form on screen. */
+  .record-map-form :deep(.travel-map__canvas) { height:min(38dvh, 280px) !important; min-height:0 !important; }
+  .record-map-form :deep(.travel-map) { height:auto; gap:6px; }
+  .record-map-form :deep(.travel-map__toolbar) { inset:auto !important; gap:6px; margin:0; }
+  .record-map-form :deep(.travel-map__search-form) { display:flex; flex-wrap:nowrap; gap:6px; }
+  .record-map-form :deep(.travel-map__search-input) { flex:1 1 0; width:0; min-height:44px; }
+  .record-map-form :deep(.travel-map__search-button) { flex:0 0 auto; width:auto; min-height:44px; }
+  .record-map-form :deep(.travel-map__stage) { height:auto !important; min-height:0 !important; }
+}
 .record-map-form .field { min-width: 0; }
 .record-map-form :deep(.travel-map) { min-width: 0; max-width: 100%; width: 100%; margin: 0; padding: 12px; box-sizing: border-box; }
 .record-map-form :deep(.travel-map__toolbar), .record-map-form :deep(.travel-map__search), .record-map-form :deep(.travel-map__search-form), .record-map-form :deep(.travel-map__toolbar-group) { min-width: 0; max-width: 100%; box-sizing: border-box; }

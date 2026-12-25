@@ -5,17 +5,10 @@ import {
   fetchTravelPublicMapSharePhotoCluster,
 } from '../lib/api'
 import { formatDate, formatTime, safeNumber } from '../lib/uiFormat'
-import {
-  buildTravelJourneyDays,
-  buildTravelJourneyRoutePhotoDistances,
-  buildTravelRoutePlaybackPath,
-  findNextTravelJourneyDay,
-  getTravelJourneyRouteDistanceAtElapsed,
-  getTravelRoutePosition,
-  matchesTravelJourneyDay,
-  sortTravelJourneyPhotos,
-} from '../lib/travelJourney'
+import { matchesTravelJourneyDay, sortTravelJourneyPhotos } from '../lib/travelJourney'
+import { useTravelJourneyPlayback } from '../lib/useTravelJourneyPlayback'
 import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import TravelPublicMapPhotoDetailModal from './TravelPublicMapPhotoDetailModal.vue'
 import TravelJourneyPlaybackControls from './TravelJourneyPlaybackControls.vue'
 
@@ -42,26 +35,10 @@ const photoModalOpen = ref(false)
 const displayMode = ref('cluster')
 const mapFitRequestKey = ref(0)
 const isMapFullscreen = ref(false)
-const selectedJourneyDayKey = ref('')
-const journeyPhotoIndex = ref(-1)
-const journeySpeedSeconds = ref(4)
-const isJourneyPlaying = ref(false)
-const journeyRouteFollowEnabled = ref(true)
-const journeyTransitionCountdown = ref(0)
-const journeyRouteDistanceMeters = ref(0)
-const journeyPlaybackElapsedMs = ref(0)
-const journeyRouteAutoZoomPending = ref(false)
-const journeyLegPreparing = ref(false)
 const mapPanelRef = ref(null)
-const mapFocusTarget = ref(null)
+const playButton = ref(null)
+let fullscreenForPlayback = false
 let clusterDetailRequestSequence = 0
-let journeyPlaybackTimer = null
-let journeyPlaybackSequence = 0
-let journeyRouteFollowTimer = null
-let journeyRouteFollowSequence = 0
-let journeyPlaybackStartedAt = 0
-let mapFocusSequence = 0
-
 const overview = computed(() => share.value?.overview ?? null)
 const markers = computed(() => overview.value?.markers ?? [])
 const photoClusters = computed(() => overview.value?.photoClusters ?? [])
@@ -93,30 +70,44 @@ const allDisplayedPhotoSequence = computed(() => {
     return true
   }))
 })
-const journeyDays = computed(() => buildTravelJourneyDays(
-  allDisplayedPhotoSequence.value,
-  [...markers.value, ...routes.value],
-))
-const selectedJourneyDay = computed(() => journeyDays.value.find((day) => day.key === selectedJourneyDayKey.value) ?? null)
-const journeyPhotoPins = computed(() => selectedJourneyDay.value
-  ? sortTravelJourneyPhotos(allDisplayedPhotoSequence.value.filter((pin) => matchesTravelJourneyDay(pin, selectedJourneyDay.value)))
-  : [])
-const journeyRoutes = computed(() => selectedJourneyDay.value
-  ? routes.value.filter((route) => matchesTravelJourneyDay(route, selectedJourneyDay.value))
-  : [])
-const journeyRoutePath = computed(() => buildTravelRoutePlaybackPath(
-  journeyRoutes.value,
-  journeyPhotoPins.value[0] ?? null,
-))
-const journeyRoutePhotoDistances = computed(() => buildTravelJourneyRoutePhotoDistances(
-  journeyRoutePath.value,
-  journeyPhotoPins.value,
-))
-const journeyRouteCount = computed(() => journeyRoutes.value
-  .filter((route) => buildTravelRoutePlaybackPath(route).isPlayable).length)
-const journeyTransitionDay = computed(() => findNextTravelJourneyDay(journeyDays.value, selectedJourneyDayKey.value))
-const activeJourneyPhotoId = computed(() => journeyPhotoPins.value[journeyPhotoIndex.value]?.mediaId ?? null)
-const journeyRouteDistanceKm = computed(() => journeyRoutePath.value.totalDistanceKm ?? 0)
+const {
+  selectedJourneyDayKey,
+  journeyPhotoIndex,
+  journeySpeedSeconds,
+  isJourneyPlaying,
+  journeyRouteFollowEnabled,
+  journeyTransitionCountdown,
+  mapFocusTarget,
+  journeyDays,
+  selectedJourneyDay,
+  journeyPhotoPins,
+  journeyRouteCount,
+  journeyTransitionDay,
+  activeJourneyPhotoId,
+  journeyRouteDistanceKm,
+  journeyPlaybackState,
+  toggleJourneyPlayback,
+  pauseJourneyPlayback,
+  pauseJourneyRoutePlayback,
+  resetJourneyPlayback,
+  setJourneyPlaybackSpeed,
+  setJourneyRouteFollowEnabled,
+  handleJourneyDayChange,
+  selectJourneyPhoto,
+  focusMapAtJourneyPhoto,
+} = useTravelJourneyPlayback({
+  photos: allDisplayedPhotoSequence,
+  markers,
+  routes,
+  displayMode,
+  isFullscreen: isMapFullscreen,
+  isBusy: isDetailLoading,
+  resolvePhotoLeg: (...args) => mapPanelRef.value?.prepareJourneyLeg(...args),
+  cancelPhotoLeg: () => mapPanelRef.value?.cancelJourneyLeg(),
+  resetSelection: () => clearSelection(),
+  clearPlaybackDetails: clearJourneyPlaybackDetails,
+  requestFit: () => { mapFitRequestKey.value += 1 },
+})
 const displayedPhotoSequence = computed(() => selectedJourneyDay.value ? journeyPhotoPins.value : allDisplayedPhotoSequence.value)
 const mapPhotoClusters = computed(() => selectedJourneyDay.value ? [] : photoClusters.value)
 const mapPhotoPins = computed(() => selectedJourneyDay.value ? journeyPhotoPins.value : photoPins.value)
@@ -130,18 +121,6 @@ const mapDisplayMode = computed(() => selectedJourneyDay.value ? 'pin' : display
 const modalPhotos = computed(() => selectedJourneyDay.value
   ? selectedPhotos.value.filter((photo) => matchesTravelJourneyDay(photo, selectedJourneyDay.value))
   : selectedPhotos.value)
-const journeyPlaybackState = computed(() => (
-  selectedJourneyDay.value && isMapFullscreen.value
-    ? {
-        isPlaying: isJourneyPlaying.value,
-        photoIndex: journeyPhotoIndex.value,
-        photoCount: journeyPhotoPins.value.length,
-        speedSeconds: journeySpeedSeconds.value,
-        isBusy: isDetailLoading.value,
-        hasCompleted: !isJourneyPlaying.value && journeyPhotoIndex.value === journeyPhotoPins.value.length - 1,
-      }
-    : null
-))
 const canNavigatePhotos = computed(() => displayedPhotoSequence.value.length > 1)
 const photoModalTitle = computed(() => selectedPhoto.value?.placeName || selectedPhoto.value?.title || selectedPhoto.value?.originalFileName || selectedClusterSummary.value?.title || '여행 사진')
 const photoModalMeta = computed(() => {
@@ -156,6 +135,12 @@ const photoModalMeta = computed(() => {
   ].filter(Boolean).join(' · ')
 })
 const shareTitle = computed(() => share.value?.title || '공유 여행 지도')
+const ownerName = computed(() => share.value?.ownerDisplayName || share.value?.ownerLoginId || '-')
+const periodLabel = computed(() => {
+  const dates = journeyDays.value.map((day) => day.date).sort()
+  return dates.length ? formatDateRange(dates[0], dates.at(-1)) : ''
+})
+const firstPlayableDay = computed(() => journeyDays.value.find((day) => day.photoCount > 0) ?? null)
 
 function setError(message = '') {
   errorMessage.value = message
@@ -166,12 +151,7 @@ function setDetailError(message = '') {
 }
 
 async function loadShare({ autoSelect = false } = {}) {
-  pauseJourneyPlayback()
-  pauseJourneyRoutePlayback({ preserveDistance: false })
-  selectedJourneyDayKey.value = ''
-  journeyRouteDistanceMeters.value = 0
-  journeyPlaybackElapsedMs.value = 0
-  journeyPhotoIndex.value = -1
+  resetJourneyPlayback()
   const token = String(props.token || '').trim()
   if (!token) {
     share.value = null
@@ -263,13 +243,7 @@ async function handleSelectPhotoPin(pin, options = {}) {
     pauseJourneyPlayback()
     pauseJourneyRoutePlayback()
   }
-  const journeyIndex = journeyPhotoPins.value.findIndex((item) => String(item.mediaId) === String(pin.mediaId))
-  if (journeyIndex >= 0) {
-    journeyPhotoIndex.value = journeyIndex
-    if (!isJourneyPlaying.value) {
-      journeyPlaybackElapsedMs.value = journeyIndex * journeySpeedSeconds.value * 1000
-    }
-  }
+  selectJourneyPhoto(pin.mediaId)
   focusMapAtJourneyPhoto(pin)
   const cluster = photoClusters.value.find((candidate) => String(candidate.id) === String(pin.clusterId))
   selectedClusterSummary.value = cluster ?? selectedClusterSummary.value
@@ -315,250 +289,22 @@ function handleMapFullscreenChange(nextValue) {
   if (!isMapFullscreen.value) {
     pauseJourneyPlayback()
     pauseJourneyRoutePlayback()
-  }
-}
-
-function pauseJourneyPlayback() {
-  if (journeyPlaybackTimer !== null) {
-    clearTimeout(journeyPlaybackTimer)
-    journeyPlaybackTimer = null
-  }
-  if (isJourneyPlaying.value && journeyPlaybackStartedAt) {
-    journeyPlaybackElapsedMs.value += Math.max(0, performance.now() - journeyPlaybackStartedAt)
-  }
-  journeyPlaybackStartedAt = 0
-  journeyLegPreparing.value = false
-  mapPanelRef.value?.cancelJourneyLeg()
-  journeyPlaybackSequence += 1
-  isJourneyPlaying.value = false
-  journeyTransitionCountdown.value = 0
-  pauseJourneyRoutePlayback()
-}
-
-function focusMapAtCoordinate(latitudeValue, longitudeValue, {
-  keepZoom = false,
-  autoZoom = false,
-  zoom,
-  duration = 0.8,
-} = {}) {
-  const latitude = Number(latitudeValue)
-  const longitude = Number(longitudeValue)
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return
-  }
-
-  mapFocusSequence += 1
-  const focusTarget = { requestId: mapFocusSequence, latitude, longitude, keepZoom, autoZoom, duration }
-  if (zoom != null) {
-    focusTarget.zoom = zoom
-  }
-  mapFocusTarget.value = focusTarget
-}
-
-function focusMapAtJourneyPhoto(photo, options = {}) {
-  const rawLatitude = photo?.latitude ?? photo?.gpsLatitude
-  const rawLongitude = photo?.longitude ?? photo?.gpsLongitude
-  if (rawLatitude == null || rawLongitude == null) {
-    return
-  }
-
-  focusMapAtCoordinate(rawLatitude, rawLongitude, { autoZoom: true, ...options })
-}
-
-async function prepareJourneyPhotoLeg(sequence, { focusCurrent = true } = {}) {
-  if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) return
-
-  pauseJourneyRoutePlayback()
-  journeyLegPreparing.value = true
-  journeyPlaybackStartedAt = 0
-  const currentPin = journeyPhotoPins.value[journeyPhotoIndex.value]
-  const nextPin = journeyPhotoPins.value[journeyPhotoIndex.value + 1]
-  let currentPoint = currentPin
-  if (!focusCurrent && journeyRouteFollowEnabled.value && journeyRoutePath.value.isPlayable) {
-    const distance = getTravelJourneyRouteDistanceAtElapsed(
-      journeyRoutePath.value,
-      journeyRoutePhotoDistances.value,
-      journeyPlaybackElapsedMs.value,
-      journeySpeedSeconds.value * 1000,
-    )
-    currentPoint = getTravelRoutePosition(journeyRoutePath.value, distance) ?? currentPin
-  }
-
-  let result
-  try {
-    result = await mapPanelRef.value?.prepareJourneyLeg(currentPoint, nextPin, { focusCurrent })
-  } catch {
-    if (sequence === journeyPlaybackSequence) focusMapAtJourneyPhoto(currentPin)
-  }
-  if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence || result?.cancelled) return
-
-  journeyLegPreparing.value = false
-  journeyRouteAutoZoomPending.value = false
-  journeyPlaybackStartedAt = performance.now()
-  scheduleJourneyRouteFollow(sequence)
-  scheduleNextJourneyPhoto(sequence)
-}
-
-function scheduleNextJourneyPhoto(sequence) {
-  if (!isJourneyPlaying.value || journeyLegPreparing.value || !journeyPlaybackStartedAt
-    || sequence !== journeyPlaybackSequence) {
-    return
-  }
-  if (journeyPlaybackTimer !== null) {
-    clearTimeout(journeyPlaybackTimer)
-  }
-  const targetElapsedMs = (journeyPhotoIndex.value + 1) * journeySpeedSeconds.value * 1000
-  const elapsedMs = journeyPlaybackElapsedMs.value + Math.max(0, performance.now() - journeyPlaybackStartedAt)
-  const delayMs = Math.max(0, targetElapsedMs - elapsedMs)
-  journeyPlaybackTimer = setTimeout(async () => {
-    journeyPlaybackTimer = null
-    if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) {
-      return
+    if (fullscreenForPlayback) {
+      fullscreenForPlayback = false
+      // 지도 패널이 자기 버튼으로 초점을 돌린 다음에, 실제로 누른 버튼으로 옮긴다.
+      requestAnimationFrame(() => playButton.value?.focus({ preventScroll: true }))
     }
-    journeyPlaybackElapsedMs.value = Math.max(
-      targetElapsedMs,
-      journeyPlaybackElapsedMs.value + Math.max(0, performance.now() - journeyPlaybackStartedAt),
-    )
-    journeyPlaybackStartedAt = 0
-    const nextIndex = journeyPhotoIndex.value + 1
-    if (nextIndex >= journeyPhotoPins.value.length) {
-      if (journeyTransitionDay.value) {
-        scheduleJourneyDayTransition(sequence)
-      } else {
-        isJourneyPlaying.value = false
-        journeyPlaybackStartedAt = 0
-        journeyPlaybackSequence += 1
-        pauseJourneyRoutePlayback()
-      }
-      return
-    }
-
-    journeyPhotoIndex.value = nextIndex
-    await prepareJourneyPhotoLeg(sequence)
-  }, delayMs)
-}
-
-function scheduleJourneyDayTransition(sequence) {
-  const nextDay = journeyTransitionDay.value
-  if (!nextDay) {
-    isJourneyPlaying.value = false
-    journeyPlaybackStartedAt = 0
-    journeyPlaybackSequence += 1
-    pauseJourneyRoutePlayback()
-    return
-  }
-
-  journeyTransitionCountdown.value = 3
-  const tick = async () => {
-    journeyPlaybackTimer = null
-    if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) {
-      return
-    }
-    if (journeyTransitionCountdown.value > 1) {
-      journeyTransitionCountdown.value -= 1
-      journeyPlaybackTimer = setTimeout(tick, 1000)
-      return
-    }
-
-    journeyTransitionCountdown.value = 0
-    selectedJourneyDayKey.value = nextDay.key
-    journeyPhotoIndex.value = -1
-    journeyPlaybackElapsedMs.value = 0
-    journeyRouteDistanceMeters.value = 0
-    journeyRouteAutoZoomPending.value = false
-    displayMode.value = 'pin'
-    clearJourneyPlaybackDetails()
-    journeyPlaybackStartedAt = 0
-    await nextTick()
-    if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) {
-      return
-    }
-
-    if (!journeyPhotoPins.value[0]) {
-      scheduleJourneyDayTransition(sequence)
-      return
-    }
-    journeyPhotoIndex.value = 0
-    await prepareJourneyPhotoLeg(sequence)
-  }
-  journeyPlaybackTimer = setTimeout(tick, 1000)
-}
-
-async function toggleJourneyPlayback() {
-  if (isJourneyPlaying.value) {
-    pauseJourneyPlayback()
-    return
-  }
-  if (!selectedJourneyDay.value || !journeyPhotoPins.value.length) {
-    return
-  }
-
-  const canResume = journeyPhotoIndex.value >= 0
-    && journeyPhotoIndex.value < journeyPhotoPins.value.length - 1
-  pauseJourneyRoutePlayback()
-  clearJourneyPlaybackDetails()
-  if (!canResume) {
-    journeyPhotoIndex.value = 0
-    journeyPlaybackElapsedMs.value = 0
-  }
-  isJourneyPlaying.value = true
-  journeyPlaybackStartedAt = 0
-  journeyPlaybackSequence += 1
-  const sequence = journeyPlaybackSequence
-  await prepareJourneyPhotoLeg(sequence, { focusCurrent: !canResume })
-}
-
-function setJourneyPlaybackSpeed(value) {
-  const nextSpeed = Number(value)
-  if (![1, 2, 3, 4, 5].includes(nextSpeed)) {
-    return
-  }
-  const oldInterval = Math.max(1, journeySpeedSeconds.value * 1000)
-  const nextInterval = nextSpeed * 1000
-  const elapsed = journeyPlaybackElapsedMs.value + (isJourneyPlaying.value && journeyPlaybackStartedAt
-    ? Math.max(0, performance.now() - journeyPlaybackStartedAt)
-    : 0)
-  if (journeyPhotoPins.value.length) {
-    const completedIntervals = Math.floor(elapsed / oldInterval)
-    const intervalProgress = (elapsed - (completedIntervals * oldInterval)) / oldInterval
-    journeyPlaybackElapsedMs.value = (completedIntervals + intervalProgress) * nextInterval
-  }
-  if (isJourneyPlaying.value && journeyPlaybackStartedAt) {
-    journeyPlaybackStartedAt = performance.now()
-  }
-  journeySpeedSeconds.value = nextSpeed
-  if (isJourneyPlaying.value && !journeyTransitionCountdown.value && !journeyLegPreparing.value) {
-    if (journeyPlaybackTimer !== null) clearTimeout(journeyPlaybackTimer)
-    scheduleNextJourneyPhoto(journeyPlaybackSequence)
-    pauseJourneyRoutePlayback()
-    scheduleJourneyRouteFollow(journeyPlaybackSequence)
   }
 }
 
-function handleJourneyDayChange(dayKey) {
-  const nextKey = String(dayKey ?? '')
-  if (nextKey === selectedJourneyDayKey.value) {
-    return
-  }
-  pauseJourneyPlayback()
-  selectedJourneyDayKey.value = nextKey
-  journeyPhotoIndex.value = -1
-  journeyPlaybackElapsedMs.value = 0
-  journeyRouteDistanceMeters.value = 0
-  journeyRouteAutoZoomPending.value = false
-  clearSelection()
-  if (nextKey) {
-    displayMode.value = 'pin'
-  }
-  mapFitRequestKey.value += 1
-}
-
-function pauseJourneyRoutePlayback() {
-  if (journeyRouteFollowTimer !== null) {
-    clearTimeout(journeyRouteFollowTimer)
-    journeyRouteFollowTimer = null
-  }
-  journeyRouteFollowSequence += 1
+async function startJourney() {
+  const day = selectedJourneyDay.value?.photoCount ? selectedJourneyDay.value : firstPlayableDay.value
+  if (!day || !mapPanelRef.value) return
+  fullscreenForPlayback = true
+  await mapPanelRef.value.setFullscreen(true)
+  handleJourneyDayChange(day.key)
+  await nextTick()
+  if (isMapFullscreen.value && !isJourneyPlaying.value) await toggleJourneyPlayback()
 }
 
 function clearJourneyPlaybackDetails() {
@@ -570,77 +316,6 @@ function clearJourneyPlaybackDetails() {
   selectedMarkerId.value = null
   selectedClusterPage.value = 0
   photoModalOpen.value = false
-}
-
-function scheduleJourneyRouteFollow(sequence, routeSequence = journeyRouteFollowSequence) {
-  const path = journeyRoutePath.value
-  if (!isJourneyPlaying.value || journeyLegPreparing.value || !journeyPlaybackStartedAt
-    || !journeyRouteFollowEnabled.value
-    || sequence !== journeyPlaybackSequence || routeSequence !== journeyRouteFollowSequence || !path.isPlayable) {
-    return
-  }
-
-  const intervalMs = journeySpeedSeconds.value * 1000
-  const elapsedMs = journeyPlaybackElapsedMs.value + Math.max(0, performance.now() - journeyPlaybackStartedAt)
-  const totalDurationMs = Math.max(intervalMs, journeyPhotoPins.value.length * intervalMs)
-  const nextDistance = getTravelJourneyRouteDistanceAtElapsed(
-    path,
-    journeyRoutePhotoDistances.value,
-    elapsedMs,
-    intervalMs,
-  )
-  journeyRouteDistanceMeters.value = nextDistance
-  const position = getTravelRoutePosition(path, nextDistance)
-  if (position) {
-    const shouldResolveZoom = journeyRouteAutoZoomPending.value
-    focusMapAtCoordinate(position.latitude, position.longitude, {
-      keepZoom: !shouldResolveZoom,
-      autoZoom: shouldResolveZoom,
-      duration: shouldResolveZoom ? 0.45 : 0.14,
-    })
-    journeyRouteAutoZoomPending.value = false
-  }
-
-  if (elapsedMs >= totalDurationMs || !isJourneyPlaying.value) {
-    journeyRouteFollowTimer = null
-    return
-  }
-
-  journeyRouteFollowTimer = setTimeout(() => {
-    journeyRouteFollowTimer = null
-    scheduleJourneyRouteFollow(sequence, routeSequence)
-  }, 140)
-}
-
-function setJourneyRouteFollowEnabled(value) {
-  const shouldFollow = Boolean(value)
-  if (shouldFollow === journeyRouteFollowEnabled.value) {
-    return
-  }
-  pauseJourneyRoutePlayback()
-  journeyRouteFollowEnabled.value = shouldFollow
-  if (journeyLegPreparing.value) return
-  if (isJourneyPlaying.value && shouldFollow) {
-    const elapsed = journeyPlaybackElapsedMs.value + (journeyPlaybackStartedAt
-      ? Math.max(0, performance.now() - journeyPlaybackStartedAt) : 0)
-    const distance = getTravelJourneyRouteDistanceAtElapsed(
-      journeyRoutePath.value,
-      journeyRoutePhotoDistances.value,
-      elapsed,
-      journeySpeedSeconds.value * 1000,
-    )
-    const position = getTravelRoutePosition(journeyRoutePath.value, distance)
-    if (position) {
-      focusMapAtCoordinate(position.latitude, position.longitude, { keepZoom: true, duration: 0.5 })
-    }
-    scheduleJourneyRouteFollow(journeyPlaybackSequence)
-  } else if (!shouldFollow) {
-    journeyRouteAutoZoomPending.value = false
-    const activePin = journeyPhotoPins.value[journeyPhotoIndex.value]
-    if (activePin) {
-      focusMapAtJourneyPhoto(activePin, { autoZoom: true, duration: 0.5 })
-    }
-  }
 }
 
 function setMapDisplayMode(mode) {
@@ -662,11 +337,7 @@ function handleSelectDetailPhoto(photo) {
   pauseJourneyRoutePlayback()
   selectedPhotoId.value = photo.id
   const pin = allDisplayedPhotoSequence.value.find((item) => String(item.mediaId) === String(photo.id))
-  const journeyIndex = journeyPhotoPins.value.findIndex((item) => String(item.mediaId) === String(photo.id))
-  if (journeyIndex >= 0) {
-    journeyPhotoIndex.value = journeyIndex
-    journeyPlaybackElapsedMs.value = journeyIndex * journeySpeedSeconds.value * 1000
-  }
+  selectJourneyPhoto(photo.id)
   focusMapAtJourneyPhoto(pin ?? photo)
 }
 
@@ -690,11 +361,7 @@ async function selectAdjacentPhoto(offset) {
   }
   pauseJourneyPlayback()
   pauseJourneyRoutePlayback()
-  const journeyIndex = journeyPhotoPins.value.findIndex((pin) => String(pin.mediaId) === String(targetPin.mediaId))
-  if (journeyIndex >= 0) {
-    journeyPhotoIndex.value = journeyIndex
-    journeyPlaybackElapsedMs.value = journeyIndex * journeySpeedSeconds.value * 1000
-  }
+  selectJourneyPhoto(targetPin.mediaId)
   focusMapAtJourneyPhoto(targetPin)
 
   const targetPhoto = selectedPhotos.value.find((photo) => String(photo.id) === String(targetPin.mediaId))
@@ -727,19 +394,6 @@ watch(() => props.token, () => {
   loadShare()
 })
 
-watch(journeyDays, (days) => {
-  if (selectedJourneyDayKey.value && !days.some((day) => day.key === selectedJourneyDayKey.value)) {
-    handleJourneyDayChange('')
-  }
-})
-
-watch(journeyRoutePath, (path) => {
-  if (!path.isPlayable) {
-    pauseJourneyRoutePlayback()
-    journeyRouteDistanceMeters.value = 0
-  }
-}, { immediate: true })
-
 onMounted(() => {
   loadShare()
 })
@@ -753,40 +407,42 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="public-map-share-page">
-    <section class="panel public-map-share-hero">
-      <div>
-        <span class="panel__eyebrow">TRAVEL SHARE</span>
-        <h1>{{ shareTitle }}</h1>
-        <p v-if="share">공유자 {{ share.ownerDisplayName || share.ownerLoginId || '-' }} · {{ formatDate(share.createdAt) }}</p>
+    <header class="panel public-map-share-hero">
+      <div class="public-map-share-hero__text">
+        <h1 :title="shareTitle">{{ shareTitle }}</h1>
+        <p v-if="share"><span v-if="periodLabel">{{ periodLabel }} · </span>공유자 {{ ownerName }}</p>
         <p v-else>공유된 여행 지도를 불러옵니다.</p>
       </div>
-      <div class="public-map-share-hero__stats">
-        <span>{{ summary.planCount }}개 여행</span>
-        <span>{{ summary.photoCount }}장 사진</span>
-        <span>{{ summary.markerCount }}개 장소</span>
-        <span>{{ summary.routeCount }}개 경로</span>
-      </div>
-    </section>
+      <AmountPrivacySlot page class="public-map-share-hero__privacy" />
+    </header>
 
-    <section class="panel panel--map-fill public-map-share-map">
-      <div class="panel__header">
-        <div>
-          <h2>공유 지도</h2>
-          <p>읽기 전용 공개 지도입니다.</p>
-        </div>
-        <div class="travel-map-mode-switch">
+    <section class="public-map-share-map" :class="{ 'public-map-share-map--status': errorMessage || isLoading }" aria-label="공유 지도">
+      <div v-if="!errorMessage && !isLoading" v-show="!isMapFullscreen" class="public-map-share-map__tools">
+        <button
+          ref="playButton"
+          class="public-map-share-map__play"
+          type="button"
+          :disabled="!firstPlayableDay"
+          :title="firstPlayableDay ? undefined : '재생할 사진이 없습니다.'"
+          @click="startJourney"
+        >
+          여정 재생
+        </button>
+        <div class="public-map-share-map__modes" role="group" aria-label="표시 모드">
           <button
             class="travel-map__toolbar-button"
             :class="{ 'is-active': mapDisplayMode === 'cluster' }"
             type="button"
+            :aria-pressed="mapDisplayMode === 'cluster'"
             @click="setMapDisplayMode('cluster')"
           >
-            클러스터
+            묶음
           </button>
           <button
             class="travel-map__toolbar-button"
             :class="{ 'is-active': mapDisplayMode === 'pin' }"
             type="button"
+            :aria-pressed="mapDisplayMode === 'pin'"
             @click="setMapDisplayMode('pin')"
           >
             핀
@@ -794,8 +450,12 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <p v-if="errorMessage" class="panel__empty">{{ errorMessage }}</p>
-      <p v-else-if="isLoading" class="panel__empty">공유 지도를 불러오는 중입니다...</p>
+      <div v-if="errorMessage || isLoading" class="panel public-map-share-map__status">
+        <h2>공유 지도</h2>
+        <p>읽기 전용 공개 지도입니다.</p>
+        <p v-if="errorMessage" class="panel__empty">{{ errorMessage }}</p>
+        <p v-else class="panel__empty">공유 지도를 불러오는 중입니다...</p>
+      </div>
       <TravelMyMapClusterPanel
         v-else
         ref="mapPanelRef"
@@ -867,6 +527,29 @@ onBeforeUnmount(() => {
       </TravelMyMapClusterPanel>
     </section>
 
+    <section v-if="share && !errorMessage && !isLoading" class="panel public-map-share-summary" aria-label="여행 정보">
+      <ul class="public-map-share-summary__stats">
+        <li>{{ summary.planCount }}개 여행</li>
+        <li>{{ summary.photoCount }}장 사진</li>
+        <li>{{ summary.markerCount }}개 장소</li>
+        <li>{{ summary.routeCount }}개 경로</li>
+      </ul>
+      <div v-if="journeyDays.length">
+        <h2>일자별</h2>
+        <ul class="public-map-share-summary__days">
+          <li v-for="day in journeyDays" :key="day.key">
+            <strong>{{ day.dayNumber }}일차 · {{ day.date }}</strong>
+            <span>{{ day.planName }} · 사진 {{ day.photoCount }}장</span>
+          </li>
+        </ul>
+      </div>
+      <div>
+        <h2>소개</h2>
+        <p class="public-map-share-summary__title">{{ shareTitle }}</p>
+        <p>공유자 {{ ownerName }} · {{ formatDate(share.createdAt) }}</p>
+        <p>읽기 전용 공개 지도입니다.</p>
+      </div>
+    </section>
 
     <TravelPublicMapPhotoDetailModal
       v-if="photoModalOpen && !isMapFullscreen"
@@ -888,3 +571,80 @@ onBeforeUnmount(() => {
     />
   </main>
 </template>
+
+<style scoped>
+/* 머리글 한 줄, 그 아래는 첫 화면을 채우는 지도. 통계와 소개는 아래로 스크롤한다. */
+.public-map-share-page { --public-share-top: 140px; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 0; }
+.public-map-share-page .public-map-share-hero { display: flex; flex-direction: row; align-items: center; gap: 8px; box-sizing: border-box; height: 56px; min-height: 0; margin: 0; padding: 4px 8px 4px 12px !important; }
+.public-map-share-hero__text { flex: 1 1 auto; min-width: 0; }
+.public-map-share-page .public-map-share-hero h1 { margin: 0; font-size: 1.05rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.public-map-share-hero p { margin: 0; font-size: 0.78rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.public-map-share-hero__privacy { flex: 0 0 auto; }
+
+.public-map-share-page .public-map-share-map { position: relative; box-sizing: border-box; height: calc(100dvh - var(--public-share-top)); min-height: 420px; }
+.public-map-share-page .public-map-share-map--status { height: auto; min-height: 0; }
+.public-map-share-map__status h2 { margin: 0; font-size: 1.1rem; }
+
+.public-map-share-map__tools { position: absolute; z-index: 1001; top: 8px; left: 8px; display: flex; gap: 8px; }
+.public-map-share-map__modes { display: flex; }
+.public-map-share-map__tools button { box-sizing: border-box; min-height: 44px; min-width: 44px; padding: 0 14px; white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / 18%); }
+:global(html body .app-shell .public-map-share-page .public-map-share-map__tools .public-map-share-map__play) { border: 1px solid var(--line); background: var(--panel-bg) !important; color: var(--text) !important; -webkit-text-fill-color: var(--text) !important; font: inherit; font-weight: 800; cursor: pointer; }
+:global(html body .app-shell .public-map-share-page .public-map-share-map__tools .public-map-share-map__play:disabled) { opacity: 0.6; cursor: default; }
+
+/* 전체 화면이 아닐 때만: 지도 패널의 도구 줄을 지도 위에 얹는다. 도구 줄이 차지하는 띠는 지도 맞춤에서 빠진다. */
+.public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen)) { display: block; position: relative; height: 100%; }
+.public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__stage) { height: 100%; padding: 0; }
+.public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__canvas) { height: 100% !important; min-height: 0 !important; }
+.public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) > .travel-map__toolbar) { position: absolute !important; z-index: 1000; top: 8px; right: 8px; left: 8px; display: flex; justify-content: flex-end; box-sizing: border-box; width: auto !important; margin: 0; padding: 0 0 0 232px !important; border: 0 !important; background: transparent !important; box-shadow: none !important; backdrop-filter: none; pointer-events: none; }
+.public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__preview:not(.travel-map__preview--sized)) { max-height: calc(100% - 144px); }
+
+.public-map-share-summary { display: grid; gap: 16px; }
+.public-map-share-summary h2 { margin: 0 0 8px; font-size: 1rem; }
+.public-map-share-summary p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.public-map-share-summary ul { margin: 0; padding: 0; list-style: none; }
+.public-map-share-summary__stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.public-map-share-summary__stats li { padding: 8px 10px; border: 1px solid var(--line); background: var(--surface-soft); font-weight: 800; }
+.public-map-share-summary__days { display: grid; gap: 6px; }
+.public-map-share-summary__days li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  :global(body:has(.public-map-share-page) .app-shell) { padding-top: 0 !important; }
+  :global(body:has(.public-map-share-page) .theme-switcher) { position: static !important; box-sizing: border-box; min-height: 0 !important; margin: 0 !important; padding: 2px 8px !important; justify-content: flex-end; }
+  :global(body:has(.public-map-share-page) .theme-switcher__actions) { flex-wrap: nowrap !important; }
+  :global(body:has(.public-map-share-page) .layout-mode-toggle) { padding: 0 !important; border: 0 !important; }
+  :global(html body:has(.public-map-share-page) .app-shell .theme-switcher button) { box-sizing: border-box; height: 44px; min-height: 44px !important; min-width: 44px; }
+  .public-map-share-page { --public-share-top: 120px; gap: 4px; padding: 4px 0; }
+  /* 긴 여행 이름은 56px 안에서 두 줄까지 보여 준다. */
+  .public-map-share-page .public-map-share-hero { padding: 1px 6px 1px 10px !important; }
+  .public-map-share-page .public-map-share-hero h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 0.92rem; line-height: 1.2; }
+  .public-map-share-hero p { font-size: 0.72rem; }
+  /* 사진 창: 버튼 44px, 떠 있는 금액 컨트롤이 앉을 아래쪽을 비운다. */
+  :global(html body .app-shell .public-map-share-page .public-map-share-photo-modal) { align-items: start !important; padding: 10px 10px 68px !important; }
+  :global(html body .app-shell.app-shell.app-shell .public-map-share-page .public-map-share-photo-modal .public-map-share-photo-modal__panel) { height: calc(100svh - 78px) !important; max-height: calc(100svh - 78px) !important; }
+  :global(html body .app-shell .public-map-share-page .public-map-share-photo-modal .public-map-share-photo-modal__nav) { min-width: 44px; min-height: 44px; }
+  .public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) > .travel-map__toolbar) { justify-content: flex-start; padding: 52px 0 0 !important; }
+  .public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__toolbar-group--navigation) { display: flex !important; flex-wrap: wrap; gap: 4px; padding: 4px !important; }
+  .public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__toolbar-group--navigation .travel-map__toolbar-label) { display: none; }
+  .public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__toolbar-group--navigation .travel-map__toolbar-button) { box-sizing: border-box; width: auto !important; min-width: 44px !important; height: auto !important; min-height: 44px !important; padding: 0 10px !important; white-space: nowrap; }
+  .public-map-share-map :deep(.travel-map:not(.travel-map--fullscreen) .travel-map__toolbar-group--navigation .travel-cluster-map__zoom) { min-width: 28px; text-align: center; }
+  .public-map-share-map :deep(.travel-map-pin-popup .leaflet-popup-close-button) { display: grid; place-items: center; width: 44px; height: 44px; }
+}
+@media (max-width: 760px) {
+  :global(html body .app-shell .public-map-share-page .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation .travel-map__toolbar-button) { padding: 4px 2px !important; }
+  :global(html body .app-shell .public-map-share-page .travel-map.travel-map--fullscreen > .travel-map__toolbar .travel-map__toolbar-group) { padding: 0 !important; }
+}
+/* 전체 화면 도구 줄도 휴대폰에서는 44px. 낮은 화면은 지도 높이를 위해 작은 크기를 그대로 쓴다. */
+@media (max-width: 760px) and (min-height: 501px) {
+  /* 출처 표기(지도 아래 한 줄)를 사진 미리보기가 덮지 않는다. */
+  :global(html body .app-shell .public-map-share-page .public-map-share-map .travel-map .travel-map__preview) { bottom: 28px; }
+  .public-map-share-map :deep(.travel-map__preview .travel-map-preview__header button) { box-sizing: border-box; min-width: 44px !important; min-height: 44px !important; }
+  .public-map-share-map :deep(.travel-map__preview .travel-map-preview__header) { padding-right: 46px; }
+  .public-map-share-map :deep(.travel-map .travel-map__preview .travel-map__preview-resize) { width: 44px !important; min-width: 44px !important; height: 44px !important; min-height: 44px !important; }
+  :global(html body .app-shell .public-map-share-page .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation) { grid-template-columns: 44px 28px 44px minmax(0, 1.3fr) minmax(0, 1fr) 44px 44px; }
+  :global(html body .app-shell .public-map-share-page .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation .travel-map__toolbar-button) { min-height: 44px; }
+}
+@media (max-width: 374px) and (min-height: 501px) {
+  :global(html body .app-shell .public-map-share-page .travel-map.travel-map--fullscreen .travel-map__toolbar-group--navigation) { grid-template-columns: 44px 44px minmax(0, 1.3fr) minmax(0, 1fr) 44px 44px; }
+  :global(html body .app-shell .public-map-share-page .travel-map.travel-map--fullscreen .travel-cluster-map__zoom) { display: none; }
+}
+</style>

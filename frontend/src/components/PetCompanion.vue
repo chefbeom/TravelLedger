@@ -5,6 +5,7 @@ import yunaWalkRightStripUrl from '../assets/pets/yuna-walk-right-strip.png'
 import momoImageUrl from '../assets/pets/momo-cat.webp'
 import bomiImageUrl from '../assets/pets/bomi-dog.webp'
 import { clampPetPosition, nextPetWalk, petPopoverStyle, petViewportBounds, resolvePetPosition } from '../lib/petViewport'
+import { OVERLAY_LAYOUT_EVENT } from '../lib/overlayLayout'
 
 const PET_STORAGE_KEY = 'calen-pet-companion:v1'
 const PET_SIZES = [100, 150, 200, 250, 300]
@@ -108,16 +109,30 @@ function fallbackPetId() {
   return PETS.find((pet) => isPetAvailable(pet.id))?.id || 'momo'
 }
 
+// Room to leave at the bottom for map attribution and collapsed panels that reach the last 160px.
+function readBottomInset(viewportBottom) {
+  let inset = 0
+  for (const element of document.querySelectorAll('[data-pet-keepout], .leaflet-control-attribution')) {
+    if (!element.getClientRects().length || getComputedStyle(element).visibility === 'hidden') continue
+    const rect = element.getBoundingClientRect()
+    if (rect.top >= viewportBottom || rect.bottom <= viewportBottom - 160) continue
+    inset = Math.max(inset, viewportBottom - rect.top + 4)
+  }
+  return Math.min(inset, 200)
+}
+
 function readViewport() {
   const visual = window.visualViewport
   const top = visual?.offsetTop ?? 0
   const nav = document.querySelector('.main-shell--standalone > .topbar')?.getBoundingClientRect()
+  const height = visual?.height || window.innerHeight
   return {
     left: visual?.offsetLeft ?? 0,
     top,
     width: visual?.width || document.documentElement.clientWidth || window.innerWidth,
-    height: visual?.height || window.innerHeight,
+    height,
     topInset: nav ? Math.max(0, nav.bottom - top) : 0,
+    bottomInset: readBottomInset(top + height),
   }
 }
 
@@ -518,6 +533,7 @@ watch(
 )
 onMounted(() => {
   updateViewport()
+  window.addEventListener(OVERLAY_LAYOUT_EVENT, scheduleViewportUpdate)
   window.addEventListener('resize', scheduleViewportUpdate)
   window.addEventListener('scroll', scheduleViewportUpdate, { passive: true })
   window.visualViewport?.addEventListener('resize', scheduleViewportUpdate)
@@ -531,6 +547,7 @@ onMounted(() => {
   idleTalkTimer = window.setInterval(maybeTalkToUser, 30000)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener(OVERLAY_LAYOUT_EVENT, scheduleViewportUpdate)
   window.removeEventListener('resize', scheduleViewportUpdate)
   window.removeEventListener('scroll', scheduleViewportUpdate)
   window.visualViewport?.removeEventListener('resize', scheduleViewportUpdate)
@@ -668,6 +685,8 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
 .pet-companion__dock { position: fixed; z-index: 850; width: var(--pet-size); background: transparent !important; border: 0 !important; box-shadow: none !important; user-select: none; }
 /* Free every drag handle while editing; the saved pet position is kept for view mode. */
 .app-shell:has(.calendar-dashboard--editing) .pet-companion__dock { display: none; }
+/* On phones a map sheet takes the lower half of the screen. */
+@media (max-width: 760px) { body:has([data-map-sheet]) .pet-companion__dock { display: none; } }
 .pet-companion__dock.is-dragging .pet-companion__avatar { cursor: grabbing; }
 .pet-companion__avatar { position: relative; display: grid; width: var(--pet-size); height: var(--pet-height); padding: 0; appearance: none; -webkit-appearance: none; border: 0 !important; background: transparent !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important; cursor: grab; touch-action: none; place-items: center; }
 .pet-companion__avatar > * { pointer-events: none; }

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 
 import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 import CalendarIcon from './integrated-calendar/CalendarIcon.vue'
 import { createModalMutationFilter } from '../lib/modalMutationFilter.js'
+import { OVERLAY_LAYOUT_EVENT } from '../lib/overlayLayout.js'
 
 const { hidden, expiresAt, storageAvailable, hide, show } = useAmountPrivacy()
 const duration = ref('timed')
@@ -10,6 +11,7 @@ const hours = ref(1)
 const hoursInput = ref(null)
 const error = ref('')
 const control = ref(null)
+const panel = ref(null)
 const target = shallowRef('body')
 const docked = ref(false)
 const modalSelector = 'dialog:modal, [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
@@ -17,6 +19,30 @@ const isModalMutation = createModalMutationFilter(`dialog, ${modalSelector}`)
 let observer
 let frame
 let reopen = false
+
+// A docked panel hangs from a slot that can sit anywhere in a header, so pull it back inside
+// the dialog or screen when it would stick out. Panels that already fit are not moved.
+function fitPanel() {
+  const element = panel.value
+  if (!element) return
+  element.style.right = element.style.maxWidth = ''
+  if (!docked.value || !control.value?.open) return
+  const viewportWidth = document.documentElement.clientWidth
+  const frame = control.value.closest(modalSelector)?.getBoundingClientRect()
+  const left = Math.max(0, frame?.left ?? 0) + 8
+  const right = Math.min(viewportWidth, frame?.right ?? viewportWidth) - 8
+  element.style.maxWidth = `${right - left}px`
+  const rect = element.getBoundingClientRect()
+  const shift = rect.left < left ? left - rect.left : rect.right > right ? right - rect.right : 0
+  if (shift) element.style.right = `${-shift}px`
+  // Inside a scrolling toolbar the panel opens in the flow and has to be scrolled to.
+  if (getComputedStyle(element).position === 'static') element.scrollIntoView({ block: 'nearest' })
+}
+
+function onToggle() {
+  if (control.value?.open) reopen = false
+  fitPanel()
+}
 
 function syncTarget() {
   frame = null
@@ -49,26 +75,36 @@ function syncTarget() {
   // A modal may offer a docking slot so the control does not cover its own buttons.
   const slot = modal && [...modal.querySelectorAll('[data-amount-privacy-slot]')]
     .find(element => element.closest(modalSelector) === modal && visible(element))
-  const next = slot || modal || 'body'
+  // Without a modal, a page may reserve a place so the control does not float over its map buttons.
+  const pageSlot = !modal && [...document.querySelectorAll('[data-amount-privacy-page-slot]')].find(visible)
+  const next = slot || modal || pageSlot || 'body'
   // Moving to another place closes an open panel so it never lands on top of the new surface's controls.
   // It is reopened when the control returns to the page body.
   if (next !== target.value && control.value) {
     if (next !== 'body' && control.value.open) { control.value.open = false; reopen = true }
     else if (next === 'body' && reopen) { control.value.open = true; reopen = false }
   }
-  docked.value = Boolean(slot)
+  docked.value = Boolean(slot || pageSlot)
   target.value = next
+  nextTick(fitPanel)
+}
+
+// Slots appear and disappear without touching any modal attribute, so they announce themselves.
+function scheduleSync() {
+  if (frame == null) frame = requestAnimationFrame(syncTarget)
 }
 
 onMounted(() => {
   syncTarget()
+  window.addEventListener(OVERLAY_LAYOUT_EVENT, scheduleSync)
+  window.addEventListener('resize', fitPanel)
   observer = new MutationObserver(records => {
     if (!isModalMutation(records) && !records.some(record => record.type === 'attributes' && record.attributeName === 'open' && record.target.matches('dialog'))) return
-    if (frame == null) frame = requestAnimationFrame(syncTarget)
+    scheduleSync()
   })
   observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'role', 'aria-modal', 'open'] })
 })
-onBeforeUnmount(() => { observer?.disconnect(); if (frame != null) cancelAnimationFrame(frame) })
+onBeforeUnmount(() => { window.removeEventListener(OVERLAY_LAYOUT_EVENT, scheduleSync); window.removeEventListener('resize', fitPanel); observer?.disconnect(); if (frame != null) cancelAnimationFrame(frame) })
 const status = computed(() => !hidden.value ? '표시 중' : expiresAt.value === null
   ? '숨김 중 · 무기한'
   : `숨김 중 · ${new Date(expiresAt.value).toLocaleString('ko-KR')}까지`)
@@ -92,9 +128,9 @@ function reveal() {
 
 <template>
   <Teleport :to="target">
-  <details ref="control" class="amount-privacy-control" @toggle="control?.open && (reopen = false)" :class="{ 'amount-privacy-control--docked': docked, 'amount-privacy-control--hidden': hidden }">
+  <details ref="control" class="amount-privacy-control" @toggle="onToggle" :class="{ 'amount-privacy-control--docked': docked, 'amount-privacy-control--hidden': hidden }">
     <summary :aria-label="`금액 숨김 설정, ${status}`"><CalendarIcon v-if="docked" class="amount-privacy-control__icon" :name="hidden ? 'eye-off' : 'eye'" :size="18" /><span :class="{ 'amount-privacy-control__label': docked }">금액 {{ hidden ? '숨김 중' : '표시 중' }}</span></summary>
-    <div class="amount-privacy-control__panel">
+    <div ref="panel" class="amount-privacy-control__panel">
       <strong>금액 숨김 설정</strong>
       <p aria-live="polite">현재 상태: {{ status }}</p>
       <div class="amount-privacy-control__form">
@@ -120,6 +156,8 @@ function reveal() {
 .amount-privacy-control { position: fixed; z-index: 2147483001; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); color: #202938; font-size: 14px; }
 summary { cursor: pointer; padding: 8px 10px; border: 1px solid #8795a8; border-radius: 8px; background: #fff; }
 .amount-privacy-control__panel { position: absolute; right: 0; bottom: calc(100% + 6px); width: min(300px, 90vw); max-height: 75vh; overflow: auto; padding: 16px; border: 1px solid #8795a8; border-radius: 10px; background: #fff; color: #202938; box-shadow: 0 8px 24px #0003; }
+.amount-privacy-control:not([open]) > .amount-privacy-control__panel { display: none; }
+.amount-privacy-control__panel { box-sizing: border-box; }
 .amount-privacy-control__panel p { margin: 8px 0; overflow-wrap: anywhere; }
 .amount-privacy-control__form { display: grid; gap: 8px; }
 .amount-privacy-control__hours input { width: 90px; }
@@ -132,6 +170,11 @@ html body details.amount-privacy-control .amount-privacy-control__panel label { 
 html body details.amount-privacy-control .amount-privacy-control__panel input[type='radio'] { flex: 0 0 auto !important; width: 1rem !important; height: 1rem !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
 html body details.amount-privacy-control .amount-privacy-control__panel input[type='number'] { flex: 0 0 auto !important; width: 90px !important; min-height: 0 !important; }
 html body details.amount-privacy-control .amount-privacy-control__panel .amount-privacy-control__actions button { width: auto !important; min-height: 0 !important; }
+
+/* The panel stays light in the dark theme too, so its text must not take that theme's light colours. */
+:global(:root[data-theme='toss'] body details.amount-privacy-control .amount-privacy-control__panel :is(strong, p, label, small)) { color: #202938 !important; -webkit-text-fill-color: #202938 !important; text-shadow: none !important; }
+:global(:root[data-theme='toss'] body details.amount-privacy-control .amount-privacy-control__panel :is(button, input[type='number'])) { background: #fff !important; border: 1px solid #8795a8 !important; color: #202938 !important; -webkit-text-fill-color: #202938 !important; text-shadow: none !important; }
+:global(:root[data-theme='toss'] body details.amount-privacy-control .amount-privacy-control__panel button:disabled) { background: #eef1f5 !important; color: #55606e !important; -webkit-text-fill-color: #55606e !important; opacity: 1 !important; }
 
 /* Docked: lives in a modal header slot, in normal flow. */
 html body details.amount-privacy-control.amount-privacy-control--docked { position: relative; right: auto; bottom: auto; z-index: 5; display: inline-block; flex: 0 0 auto; }

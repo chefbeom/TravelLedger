@@ -1,19 +1,24 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { notifyOverlayLayout } from '../lib/overlayLayout'
 import { buildThumbnailUrl } from '../lib/mediaPreview'
 import { countActiveFilters } from '../lib/recordMapView'
+import { SEARCH_COPY } from '../lib/diaryPlaceSearch'
 const props = defineProps({ open: Boolean, tab: String, readOnly: Boolean, busy: Boolean, loading: Boolean,
   filters: Object, snapshot: Object, places: Array, visits: Array, selected: Object,
   searchMode: String, searchText: String, locations: Array, locationLoading: Boolean, locationMessage: String,
-  selectedLocationId: String, suggestions: Array, relatedQueries: Array, mapLimits: Object })
+  selectedLocationId: String, locationProvider: String, suggestions: Array, relatedQueries: Array, mapLimits: Object })
 const emit = defineEmits(['toggle', 'tab', 'search-text', 'search-mode', 'search', 'filter', 'collection', 'select', 'detail', 'photo', 'location', 'save-location', 'related', 'page', 'collections', 'share'])
 const hasVisits = computed(() => !props.readOnly || props.snapshot?.visitsIncluded)
 const page = computed(() => Number(props.filters?.page || 0))
 const activeFilterCount = computed(() => countActiveFilters(props.filters))
+onMounted(() => nextTick(notifyOverlayLayout))
+onBeforeUnmount(() => nextTick(notifyOverlayLayout))
+const credit = computed(() => SEARCH_COPY.credit[props.locationProvider] || SEARCH_COPY.credit.NOMINATIM)
 function filter(key, event) { emit('filter', key, event.target.value) }
 </script>
 <template>
-  <aside class="record-map-sidebar" :class="{ 'is-open': open }" aria-label="장소와 기록 목록" data-map-overlay @click.stop @pointerdown.stop @wheel.stop>
+  <aside class="record-map-sidebar" :class="{ 'is-open': open }" aria-label="장소와 기록 목록" data-map-overlay :data-pet-keepout="open ? null : ''" :data-map-sheet="open ? '' : null" @click.stop @pointerdown.stop @wheel.stop>
     <header class="record-map-sidebar__header"><strong class="record-map-sidebar__title">{{ readOnly ? '공유 장소와 기록' : '내 장소' }}<small> · {{ snapshot.totalPlaces || 0 }}곳</small></strong><div class="record-map-sidebar__actions"><slot name="actions" /><button class="button" type="button" :aria-expanded="open" :aria-label="open ? '목록 접기' : '목록 열기'" @click="emit('toggle')">{{ open ? '접기' : searchMode === 'location' && locations?.length ? '후보 ' + locations.length : '목록' }}</button></div></header>
     <div class="record-map-search-modes" v-if="!readOnly"><button type="button" :aria-pressed="searchMode === 'saved'" @click="emit('search-mode', 'saved')">내 장소 검색</button><button type="button" :aria-pressed="searchMode === 'location'" @click="emit('search-mode', 'location')">새 위치 찾기</button></div>
     <form class="record-map-search" @submit.stop.prevent="emit('search')">
@@ -22,7 +27,7 @@ function filter(key, event) { emit('filter', key, event.target.value) }
     </form>
     <div v-show="open" class="record-map-sidebar__panel">
       <div v-if="searchMode !== 'location'" class="record-map-sidebar__controls">
-        <div v-if="!readOnly" class="record-map-categories" aria-label="카테고리 필터">
+        <div v-if="!readOnly" class="record-map-categories" aria-label="모음 필터">
           <button type="button" :aria-pressed="!filters.collectionId" @click="emit('collection', '')">전체</button>
           <button v-for="category in snapshot.collections" :key="category.id" type="button" :aria-pressed="String(category.id) === String(filters.collectionId)" @click="emit('collection', category.id)">{{ category.name }}</button>
           <button type="button" @click="emit('collections')">+ 관리</button>
@@ -33,7 +38,7 @@ function filter(key, event) { emit('filter', key, event.target.value) }
         <div class="record-map-list-filter">
           <label>방문 상태<select :value="filters.state" :disabled="busy" @change="filter('state', $event)"><option value="ALL">전체</option><option value="WANTED">가고 싶은 곳</option><option value="VISITED">방문한 곳</option></select></label>
           <details><summary>필터{{ activeFilterCount ? ' · ' + activeFilterCount : '' }}</summary>
-            <label v-if="!readOnly">장소 모음<select :value="filters.collectionId" :disabled="busy" @change="filter('collectionId', $event)"><option value="">전체 장소</option><option v-for="c in snapshot.collections" :key="c.id" :value="String(c.id)">{{ c.name }}</option></select></label>
+            <label v-if="!readOnly">모음<select :value="filters.collectionId" :disabled="busy" @change="filter('collectionId', $event)"><option value="">전체 장소</option><option v-for="c in snapshot.collections" :key="c.id" :value="String(c.id)">{{ c.name }}</option></select></label>
             <template v-if="hasVisits"><label>기록 시작일<input type="date" :value="filters.from" :disabled="busy" @change="filter('from', $event)" /></label><label>기록 종료일<input type="date" :value="filters.to" :disabled="busy" @change="filter('to', $event)" /></label></template>
             <button type="button" class="button" @click="emit('filter', 'collectionId', ''); emit('filter', 'state', 'ALL'); emit('filter', 'from', ''); emit('filter', 'to', '')">필터 초기화</button>
           </details>
@@ -45,12 +50,13 @@ function filter(key, event) { emit('filter', key, event.target.value) }
         <div v-if="suggestions?.length" class="record-map-suggestions" role="group" aria-label="연관 장소 후보"><strong>조회했던 연관 후보</strong><button v-for="item in suggestions" :key="item.name" type="button" @click="emit('location', item)">{{ item.name }}</button></div>
         <div v-if="relatedQueries?.length" class="record-map-suggestions" role="group" aria-label="연관 검색어"><strong>검색어 좁히기</strong><button v-for="query in relatedQueries" :key="query" type="button" :disabled="locationLoading" :aria-label="query + ' 검색'" @click="emit('related', query)">{{ query }}</button></div>
         <p v-if="locationLoading || locationMessage" role="status">{{ locationLoading ? '위치를 찾는 중입니다…' : locationMessage }}</p>
+        <p v-if="locations?.length" class="record-map-sidebar__hint record-map-sidebar__credit">{{ credit }}</p>
         <article v-for="(location, index) in locations" :key="location.id" class="record-map-list-card" :class="{ 'is-selected': selectedLocationId === location.id }" :data-location-id="location.id">
           <button type="button" class="record-map-list-card__main" :aria-pressed="selectedLocationId === location.id" :aria-label="location.name + ' 지도에서 보기'" @click="emit('location', location)"><span class="record-map-location-number" aria-hidden="true">{{ index + 1 }}</span><span class="record-map-list-card__copy"><strong>{{ location.name }}</strong><span>{{ location.displayName }}</span><span v-if="selectedLocationId === location.id">선택한 위치 · {{ location.latitude.toFixed(5) }}, {{ location.longitude.toFixed(5) }}</span></span></button>
           <button class="button record-map-list-card__save" type="button" @click="emit('save-location', location)">이 위치 저장</button>
         </article>
         <p class="record-map-sidebar__hint">출입구 후보는 제공자에 이름·좌표가 등록된 경우에만 표시합니다. 등록되지 않은 출구 위치를 임의로 만들지 않습니다.</p>
-        <p class="record-map-sidebar__hint">위치 검색 © OpenStreetMap contributors · <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">사용 정책</a></p>
+        <p v-if="locationProvider !== 'KAKAO'" class="record-map-sidebar__hint">위치 검색 © OpenStreetMap contributors · <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener noreferrer">사용 정책</a></p>
       </template>
       <template v-else>
         <p v-if="loading" role="status">목록을 불러오는 중입니다…</p>
@@ -87,15 +93,17 @@ function filter(key, event) { emit('filter', key, event.target.value) }
 .record-map-sidebar.is-open { bottom:12px; }
 .record-map-sidebar__header { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-shrink:0; }
 .record-map-sidebar__title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.record-map-sidebar__title small { font-weight:400; opacity:.8; }
+.record-map-sidebar__title small { font-weight:400; opacity:.9; }
 .record-map-sidebar__actions { display:flex; align-items:center; gap:4px; flex-shrink:0; }
 .record-map-sidebar__header .button { min-height:32px; padding:5px 9px; }
 .record-map-search, .record-map-search-modes, .record-map-sidebar__tabs { display:flex; gap:4px; min-width:0; flex-shrink:0; }
 .record-map-search input { flex:1; min-width:0; width:0; min-height:38px; padding:8px; border:1px solid var(--rm-line); background:var(--rm-surface); color:var(--rm-text); }
 .record-map-search .button { padding:7px 10px; min-height:38px; }
+:global(html body .app-shell.app-shell .record-map-sidebar .record-map-search button.button[type="submit"]) { background:var(--rm-accent) !important; border-color:var(--rm-accent) !important; color:var(--rm-accent-contrast) !important; -webkit-text-fill-color:var(--rm-accent-contrast) !important; text-shadow:none !important; }
 .record-map-search-modes button, .record-map-sidebar__tabs button { flex:1; padding:6px 3px; min-width:0; min-height:32px; border:1px solid var(--rm-line); background:transparent; color:var(--rm-text); font:inherit; font-size:.8rem; cursor:pointer; }
 :global(html body .app-shell.app-shell.app-shell.app-shell.app-shell.app-shell.app-shell.app-shell.app-shell.app-shell .record-map-sidebar :is(.record-map-search-modes button, .record-map-sidebar__tabs button, .record-map-categories button, .record-map-collection-card)[aria-pressed="true"]) { border-color:var(--rm-accent) !important; box-shadow:inset 0 -3px 0 var(--rm-accent) !important; background:var(--rm-accent-soft) !important; font-weight:700; }
 .record-map-location-number { flex-shrink:0; display:grid; place-items:center; width:24px; height:24px; background:var(--rm-search-badge); color:#fff; font-size:.8rem; font-weight:700; }
+:global(html body .app-shell.app-shell .record-map-sidebar span.record-map-location-number) { color:#fff !important; -webkit-text-fill-color:#fff !important; }
 .record-map-suggestions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; font-size:.78rem; flex-shrink:0; }
 .record-map-suggestions strong { width:100%; }
 .record-map-suggestions button { padding:6px 8px; min-height:32px; border:1px solid var(--rm-line); background:var(--rm-panel); color:var(--rm-text); font:inherit; text-align:left; cursor:pointer; }
@@ -137,8 +145,9 @@ function filter(key, event) { emit('filter', key, event.target.value) }
 .record-map-sidebar__hint, .record-map-empty { font-size:.78rem; line-height:1.6; margin:0; flex-shrink:0; }
 .record-map-sidebar :is(button,input,select,summary):focus-visible { outline:2px solid var(--rm-focus); outline-offset:2px; }
 @media(max-width:760px) {
-  .record-map-sidebar { top:auto; bottom:8px; left:8px; right:8px; width:auto; max-width:none; max-height:55%; padding:8px; gap:5px; }
-  .record-map-sidebar.is-open { bottom:8px; height:72%; max-height:none; }
+  /* 26px keeps the map attribution under the sheet readable. */
+  .record-map-sidebar { top:auto; bottom:26px; left:8px; right:8px; width:auto; max-width:none; max-height:55%; padding:8px; gap:5px; }
+  .record-map-sidebar.is-open { bottom:26px; height:72%; max-height:none; }
   /* Short phones cannot spare a fixed control block: the whole panel scrolls (controls first, then the list). */
   .record-map-sidebar__panel { gap:5px; overflow-y:auto; overscroll-behavior:contain; }
   .record-map-sidebar__controls { gap:5px; }
@@ -156,5 +165,11 @@ function filter(key, event) { emit('filter', key, event.target.value) }
   .record-map-categories button { min-height:40px; }
   .record-map-list-card__detail { min-height:44px; }
   .record-map-list-filter summary { min-height:40px; line-height:40px; }
+  /* Touch targets: these rows are pressed with a thumb. */
+  :global(html body .app-shell.app-shell .record-map-sidebar :is(.record-map-sidebar__header button, .record-map-sidebar__header summary, .record-map-search-modes button, .record-map-search button)) { min-height:44px !important; box-sizing:border-box; }
+  :global(html body .app-shell.app-shell .record-map-sidebar :is(.record-map-search input, .record-map-categories button, .record-map-sidebar__tabs button, .record-map-list-filter select, .record-map-list-filter summary, .record-map-list-filter details input, .record-map-list-filter details button, .record-map-suggestions button, .record-map-list-card__detail, .record-map-list-card__save, .record-map-sidebar__pagination button, .record-map-collection-card, .record-map-sidebar__collections > .button)) { min-height:44px !important; box-sizing:border-box; }
+  .record-map-categories { min-height:48px; }
+  .record-map-list-filter summary { line-height:44px; }
+  .record-map-sidebar__hint a { display:inline-flex; align-items:center; min-height:44px; }
 }
 </style>

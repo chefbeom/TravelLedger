@@ -1,8 +1,10 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import { travelMapRouteSummary } from '../lib/travelMapDetails.js'
 import { formatDate } from '../lib/uiFormat.js'
+import { pushEscape } from '../lib/integratedCalendarEscape.js'
 
 // Data is already filtered by the parent according to layers. No source data is
 // mutated here; saving preferences and opening details also belong to the parent.
@@ -24,31 +26,63 @@ const props = defineProps({
   fitRequestKey: { type: [String, Number], default: 0 },
   focusTarget: { type: Object, default: null },
   enablePickLocation: { type: Boolean, default: false },
+  // Name of the chosen personal map; null hides the personal map menu.
+  mapName: { type: String, default: null },
+  addOpen: { type: Boolean, default: false },
+  // Keeps unsaved and search pins from starting an automatic fit.
+  autoFitHold: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
   'update:layers', 'save-defaults', 'add', 'update:display-mode',
   'select-marker', 'select-photo-pin', 'select-cluster', 'select-route',
   'preview-cluster', 'clear-selection', 'pick-location', 'fullscreen-change', 'viewport-change',
-  'fit-all',
+  'fit-all', 'menu-open',
 ])
 
 function setLayer(layers, key, checked) {
   emit('update:layers', { ...layers, [key]: checked })
 }
-function closeOtherMenus(event) {
-  if (!event.target.open) return
-  event.target.parentElement?.querySelectorAll('details[open]').forEach(menu => {
-    if (menu !== event.target) menu.open = false
-  })
+// One menu at a time: the details menus here and the add menu the host owns.
+const tools = ref(null)
+const openMenus = ref(0)
+const menuEscapes = new Map()
+function onMenuToggle(event) {
+  const menu = event.target
+  menuEscapes.get(menu)?.()
+  menuEscapes.delete(menu)
+  if (menu.open) {
+    closeMenus(menu)
+    emit('menu-open')
+    menuEscapes.set(menu, pushEscape(() => closeMenu(menu, true)))
+  }
+  openMenus.value = menuEscapes.size
 }
+function closeMenu(menu, focus = false) {
+  menu.open = false
+  if (focus) menu.querySelector('summary')?.focus({ preventScroll: true })
+}
+function closeMenus(except = null) {
+  tools.value?.querySelectorAll('details[open]').forEach(menu => { if (menu !== except) menu.open = false })
+}
+function hasOpenMenu() { return Boolean(tools.value?.querySelector('details[open]')) }
+// On phones the navigation column starts below the tools, however many rows they take.
+const toolsHeight = ref(96)
+let toolsObserver = null
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !tools.value) return
+  toolsObserver = new ResizeObserver(() => { toolsHeight.value = tools.value?.offsetHeight || 96 })
+  toolsObserver.observe(tools.value)
+})
+onBeforeUnmount(() => { toolsObserver?.disconnect(); menuEscapes.forEach(pop => pop()) })
 const fullscreenButton = ref(null)
+const fitButton = ref(null)
 const panel = ref(null)
 const routeGroups = computed(() => {
   const groups = new Map()
   for (const route of props.routes) {
     const key = JSON.stringify([route.sourceLayer, route.shareId, route.planId ?? route.planName])
-    if (!groups.has(key)) groups.set(key, { key, title: route.planName || (route.sourceLayer === 'independent' ? '독립 경로' : '여행 미지정'), routes: [] })
+    if (!groups.has(key)) groups.set(key, { key, title: route.planName || (route.sourceLayer === 'independent' ? '내 경로' : '여행 미지정'), routes: [] })
     groups.get(key).routes.push(route)
   }
   return [...groups.values()]
@@ -61,7 +95,11 @@ async function chooseRoute(route, event) {
   await nextTick()
   focusRoute(route)
 }
-defineExpose({ focusRoute, fitAll: () => panel.value?.fitToAll() })
+defineExpose({
+  focusRoute, closeMenus, hasOpenMenu,
+  fitAll: () => panel.value?.fitToAll(),
+  focusFitAll: () => fitButton.value?.focus({ preventScroll: true }),
+})
 let fullscreenActive = false
 function onFullscreenChange(value) {
   const exiting = fullscreenActive && !value
@@ -72,9 +110,9 @@ function onFullscreenChange(value) {
 </script>
 
 <template>
-  <section class="unified-map" aria-label="통합 기록 지도" :aria-busy="loading">
+  <section class="unified-map" aria-label="통합 기록 지도" :aria-busy="loading" :style="{ '--unified-tools-height': `${toolsHeight}px` }">
     <TravelMyMapClusterPanel
-      ref="panel" :active="active" :auto-fit-ready="!loading" workspace-layout include-record-markers preserve-user-view
+      ref="panel" :active="active" :auto-fit-ready="!loading && !autoFitHold" workspace-layout include-record-markers preserve-user-view
       :markers="markers" :photo-pins="photoPins" :photo-clusters="photoClusters" :routes="routes"
       :display-mode="displayMode" :tile-provider="tileProvider"
       :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId" :selected-cluster-id="selectedClusterId"
@@ -93,17 +131,23 @@ function onFullscreenChange(value) {
             <span aria-label="지도 확대 수준">{{ controls.zoom }}</span>
             <button type="button" aria-label="지도 확대" @click="controls.zoomIn">+</button>
           </div>
-          <button type="button" @click="emit('fit-all')">전체 보기</button>
+          <button ref="fitButton" type="button" @click="emit('fit-all')">전체 보기</button>
           <button ref="fullscreenButton" type="button" :aria-pressed="controls.isFullscreen" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
+          <AmountPrivacySlot page />
         </nav>
       </template>
       <template #workspace-overlays>
-        <div class="unified-map__overlays">
-          <div class="unified-map__tools" data-map-overlay>
-            <slot name="quick-view" />
-            <details class="unified-map__menu" @toggle="closeOtherMenus">
-              <summary>레이어 및 설정</summary>
+        <div class="unified-map__overlays" :class="{ 'unified-map__overlays--front': openMenus > 0 || addOpen }">
+          <div ref="tools" class="unified-map__tools" data-map-overlay>
+            <div v-if="$slots.search" class="unified-map__search"><slot name="search" /></div>
+            <details v-if="mapName !== null" class="unified-map__menu unified-map__menu--maps" @toggle="onMenuToggle">
+              <summary :title="mapName"><span class="unified-map__summary-text">내 지도: {{ mapName }}</span></summary>
+              <div class="unified-map__menu-content"><slot name="map-select" /></div>
+            </details>
+            <details class="unified-map__menu unified-map__menu--view" @toggle="onMenuToggle">
+              <summary>보기</summary>
               <div class="unified-map__menu-content">
+                <slot name="quick-view" />
                 <fieldset>
                   <legend>지도에 표시</legend>
                   <label><input type="checkbox" :checked="layers.myPlaces" @change="setLayer(layers, 'myPlaces', $event.target.checked)"> 내 장소</label>
@@ -113,14 +157,18 @@ function onFullscreenChange(value) {
                 <slot name="filters" />
                 <label class="unified-map__mode">표시 모드
                   <select :value="displayMode" @change="emit('update:display-mode', $event.target.value)">
-                    <option value="cluster">사진 보기</option><option value="pin">핀 보기</option>
+                    <option value="cluster">사진 묶음</option><option value="pin">핀</option>
                   </select>
                 </label>
                 <button type="button" :disabled="savingDefaults" @click="emit('save-defaults', { layers: { ...layers }, displayMode })">{{ savingDefaults ? '저장 중…' : '현재 보기 저장' }}</button>
+                <slot name="view-actions" />
               </div>
             </details>
-            <button type="button" class="unified-map__add-button" @click="emit('add')">추가</button>
-            <details v-if="routes.length" class="unified-map__menu unified-map__menu--routes" @toggle="closeOtherMenus">
+            <div class="unified-map__add" data-pet-keepout>
+              <button type="button" class="unified-map__add-button" :aria-expanded="addOpen" @click="closeMenus(); emit('add')"><span aria-hidden="true">＋ </span>추가</button>
+              <slot name="add-menu" />
+            </div>
+            <details v-if="routes.length" class="unified-map__menu unified-map__menu--routes" @toggle="onMenuToggle">
               <summary>경로 선택</summary>
               <div class="unified-map__menu-content unified-map__routes">
                 <section v-for="group in routeGroups" :key="group.key" class="unified-map__route-group">
@@ -133,10 +181,13 @@ function onFullscreenChange(value) {
               </div>
             </details>
           </div>
+          <slot name="status" />
           <p v-if="loading" class="unified-map__message" role="status">지도를 불러오는 중입니다.</p>
           <p v-if="error" class="unified-map__message unified-map__message--error" role="alert">{{ error }}</p>
         </div>
+        <div class="unified-map__empty"><slot name="empty" /></div>
         <div id="unified-map-home-controls" class="unified-map__home-controls"><slot name="home-controls" /></div>
+        <slot name="sheet" />
       </template>
       <template #workspace-dialogs>
         <div id="unified-map-home-dialog" />
@@ -149,12 +200,16 @@ function onFullscreenChange(value) {
 .unified-map { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .unified-map :deep(.travel-map--record-workspace) { position: relative; display: block !important; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; overflow: hidden; box-sizing: border-box; }
 .unified-map :deep(.travel-map--record-workspace.travel-map--fullscreen) { position: fixed; width: 100vw; height: 100dvh; }
-.unified-map :deep(.travel-map--record-workspace > .travel-map__toolbar) { position: absolute !important; z-index: 1002; top: 8px !important; right: 8px !important; bottom: auto !important; left: auto !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; margin: 0; padding: 0 !important; border: 0 !important; background: transparent !important; transform: none !important; overflow: visible !important; }
+.unified-map :deep(.travel-map--record-workspace > .travel-map__toolbar) { position: absolute !important; z-index: 1002 !important; top: 8px !important; right: 8px !important; bottom: auto !important; left: auto !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; margin: 0; padding: 0 !important; border: 0 !important; background: transparent !important; transform: none !important; overflow: visible !important; }
 .unified-map :deep(.travel-map__stage), .unified-map :deep(.travel-map__canvas) { width: 100%; height: 100% !important; min-height: 0 !important; }
-.unified-map :deep(.travel-map__stage) { position: relative; padding: 0; }
-.unified-map__overlays { position: absolute; z-index: 500; top: 8px; left: 8px; width: min(240px, calc(100% - 132px)); max-height: calc(100% - 16px); overflow: visible; pointer-events: none; }
+/* No stacking context on the stage: an open menu, a sheet and the navigation are ordered against each other. */
+.unified-map :deep(.travel-map__stage) { position: relative; padding: 0; transform: none !important; z-index: auto !important; }
+.unified-map__overlays { position: absolute; z-index: 500; top: 8px; left: 8px; width: min(360px, calc(100% - 132px)); max-height: calc(100% - 16px); overflow: visible; pointer-events: none; }
+/* An open menu or search list sits above a sheet (z-index 1100). */
+.unified-map__overlays--front, .unified-map__overlays:has(.unified-map__search:focus-within) { z-index: 1150; }
 .unified-map__tools, .unified-map__navigation { box-sizing: border-box; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-bg); box-shadow: 0 4px 18px #0002; }
-.unified-map__tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; padding: 9px; }
+.unified-map__tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; padding: 8px; }
+.unified-map__search { flex: 1 0 100%; min-width: 0; pointer-events: auto; }
 .unified-map__navigation { display: grid; min-width: 96px; padding: 4px; gap: 0; justify-items: stretch; }
 .unified-map__zoom { display: flex; align-items: center; justify-content: center; gap: 2px; color: var(--text); }
 .unified-map button, .unified-map summary, .unified-map select { min-height: 44px; font: inherit; color: var(--text, #17202a); background: var(--panel-bg, #fff); border: 1px solid var(--line, #cbd5e1); border-radius: 9px; cursor: pointer; }
@@ -166,14 +221,23 @@ function onFullscreenChange(value) {
 .unified-map__navigation button:hover, .unified-map__tools summary:hover, .unified-map__menu[open] > summary { background: var(--surface-soft-strong); }
 .unified-map .unified-map__add-button { background: #176e48; border-color: #176e48; color: white; font-weight: 700; }
 :global(html[data-theme='toss']) .unified-map .unified-map__add-button { background: #85dea6; border-color: #85dea6; color: #10251a; }
-.unified-map__tools > button, .unified-map__menu, .unified-map__message { pointer-events: auto; }
-.unified-map__tools :deep(.unified-map__quick-view) { grid-column: 1 / -1; width: 100%; max-width: 100%; min-height: 44px; padding: 4px 8px; color: var(--text); background: var(--panel-bg); border: 1px solid var(--line); border-radius: 9px; pointer-events: auto; }
-.unified-map__menu { position: static; }
-.unified-map__menu--routes { grid-column: 1 / -1; }
+.unified-map__menu, .unified-map__add, .unified-map__message { pointer-events: auto; }
+.unified-map__menu-content :deep(.unified-map__quick-view) { width: 100%; max-width: 100%; min-height: 44px; padding: 4px 8px; color: var(--text); background: var(--panel-bg); border: 1px solid var(--line); border-radius: 9px; }
+.unified-map__menu { position: static; flex: 0 0 auto; }
+.unified-map__menu--maps { flex: 1 1 140px; min-width: 0; }
+.unified-map__menu--maps > summary { width: 100%; box-sizing: border-box; }
+.unified-map__summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unified-map__menu--view > summary::after, .unified-map__menu--maps > summary::after { content: '▾'; content: '▾' / ''; margin-left: 4px; }
+.unified-map__add { position: relative; flex: 0 0 auto; }
+.unified-map__add-button { white-space: nowrap; }
 .unified-map summary { display: flex; align-items: center; justify-content: center; text-align: center; list-style: none; }
 .unified-map summary::-webkit-details-marker { display: none; }
 .unified-map__menu-content { position: absolute; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: 100%; max-height: min(60dvh, 400px); overflow: auto; overscroll-behavior: contain; padding: 10px; box-sizing: border-box; background: var(--panel-bg, #fff); color: var(--text, #17202a); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; box-shadow: 0 4px 16px #0003; }
+.unified-map__navigation .amount-privacy-slot { justify-self: center; }
+.unified-map__empty { position: absolute; z-index: 440; top: 58%; left: 50%; width: max-content; max-width: calc(100% - 16px); transform: translateX(-50%); pointer-events: none; }
 .unified-map__home-controls { position: absolute; z-index: 450; bottom: 8px; left: 8px; width: min(440px, calc(100% - 16px)); max-height: 40%; overflow: auto; overscroll-behavior: contain; pointer-events: none; }
+.unified-map__menu-content :deep(label) { display: grid; gap: 4px; }
+.unified-map__menu-content :deep(select) { width: 100%; min-width: 0; }
 .unified-map fieldset { display: grid; margin: 0; padding: 0; border: 0; }
 .unified-map fieldset label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .unified-map input { width: 20px; height: 20px; }
@@ -185,7 +249,30 @@ function onFullscreenChange(value) {
 .unified-map__message--error { color: #b42318; }
 .unified-map :is(button, summary, input, select):focus-visible { outline: 3px solid #3182f6; outline-offset: 2px; }
 .unified-map button:disabled { cursor: wait; opacity: .65; }
-@media (max-width: 480px) { .unified-map__overlays { width: calc(100% - 132px); } .unified-map__navigation { font-size: .8rem; } }
+/* The bottom-left controls can span the whole width; keep them off the map credit. */
+@media (max-width: 760px) { .unified-map__home-controls { bottom: 1.5rem; } }
+/* Phones: search across the top, one row of menus under it, and the navigation as one column below on the right. */
+@media (max-width: 760px) {
+  .unified-map__overlays { width: calc(100% - 16px); }
+  .unified-map__tools { gap: 4px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  .unified-map__tools summary, .unified-map__add-button { padding: 4px 8px; font-size: .875rem; }
+  .unified-map__menu-content { width: calc(100% - 60px); max-height: min(52dvh, 400px); }
+  /* The add button goes last so that its right-aligned menu stays on a 320px screen. */
+  .unified-map__add { order: 1; margin-left: auto; }
+  .unified-map :deep(.travel-map--record-workspace > .travel-map__toolbar) { top: calc(var(--unified-tools-height, 96px) + 12px) !important; }
+  .unified-map__navigation { min-width: 0; width: 54px; padding: 2px; font-size: .75rem; }
+  .unified-map__zoom { flex-direction: column-reverse; gap: 0; }
+  .unified-map__zoom span { line-height: 1.2; }
+  .unified-map .unified-map__navigation button { min-width: 44px; width: 100%; padding: 4px 2px; white-space: normal; word-break: keep-all; line-height: 1.25; }
+  .unified-map__zoom button { font-size: 1.1rem !important; }
+  /* A sheet takes the bottom of the map; the bottom-left controls would only peek out from behind it. */
+  .unified-map:has([data-map-sheet].map-sheet) .unified-map__home-controls { display: none; }
+  /* With a sheet open the map is short: the navigation becomes one row under the tools. */
+  .unified-map:has([data-map-sheet].map-sheet) .unified-map__navigation { display: flex; align-items: center; width: auto; }
+  .unified-map:has([data-map-sheet].map-sheet) .unified-map__navigation > button { border-top: 0; border-left: 1px solid var(--line); width: 46px; }
+  .unified-map:has([data-map-sheet].map-sheet) .unified-map__zoom { flex-direction: row; }
+  .unified-map:has([data-map-sheet].map-sheet) .unified-map__zoom span { display: none; }
+}
 </style>
 
 <style>
@@ -196,4 +283,6 @@ function onFullscreenChange(value) {
    this workspace owns fullscreen; it returns unchanged on exit. */
 .app-shell:has(.unified-map .travel-map--fullscreen) > .theme-switcher,
 .app-shell:has(.unified-map .travel-map--fullscreen) .pet-companion { display: none !important; }
+/* The pet never sits on an open map menu or search list. */
+@media (max-width: 760px) { body:has(.unified-map__menu[open], .unified-map__search:focus-within) .pet-companion__dock { display: none; } }
 </style>

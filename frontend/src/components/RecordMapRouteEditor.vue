@@ -21,6 +21,11 @@ const selectedIndex = ref(-1)
 const reading = ref(false)
 let readVersion = 0
 let baseline = ''
+// Phones fold the less used fields; wider screens always show them.
+const phoneQuery = window.matchMedia('(max-width: 720px)')
+const phone = ref(phoneQuery.matches)
+const metaOpen = ref(false), gpxOpen = ref(false)
+function syncPhone() { phone.value = phoneQuery.matches }
 
 function snapshot() {
   return JSON.stringify({ title: title.value, recordDate: recordDate.value, memo: memo.value, lineColor: lineColor.value, points: points.value })
@@ -46,8 +51,8 @@ watch(() => props.initialRoute, (route) => {
 function beforeUnload(event) {
   if (dirty.value || reading.value) { event.preventDefault(); event.returnValue = '' }
 }
-onMounted(() => window.addEventListener('beforeunload', beforeUnload))
-onBeforeUnmount(() => { readVersion += 1; window.removeEventListener('beforeunload', beforeUnload) })
+onMounted(() => { window.addEventListener('beforeunload', beforeUnload); phoneQuery.addEventListener('change', syncPhone) })
+onBeforeUnmount(() => { readVersion += 1; window.removeEventListener('beforeunload', beforeUnload); phoneQuery.removeEventListener('change', syncPhone) })
 
 function validPoint(p) {
   return typeof p?.latitude === 'number' && Number.isFinite(p.latitude) && Math.abs(p.latitude) <= 90
@@ -145,44 +150,88 @@ function cancel() {
 </script>
 
 <template>
-  <section class="route-editor" aria-label="독립 경로 편집">
+  <section class="route-editor" aria-label="내 경로 편집">
+    <div class="route-editor__head">
+      <label class="route-editor__title">제목 <input v-model="title" form="route-editor-form" :disabled="busy" maxlength="120" required autocomplete="off" placeholder="경로 제목"></label>
+      <div class="route-editor__actions route-editor__submit">
+        <button type="submit" form="route-editor-form" :disabled="busy">{{ saving ? '저장 중…' : '저장' }}</button>
+        <button type="button" :disabled="busy" @click="cancel">취소</button>
+      </div>
+      <p v-if="message" class="route-editor__message" role="status">{{ message }}</p>
+    </div>
     <div class="route-editor__map">
-      <TravelMapPanel :draft-path="points" :draft-path-color-hex="lineColor" :enable-draw-route="!busy" :enable-pick-location="false" :draggable-draft-path="!busy" :highlighted-draft-index="selectedIndex" :show-draft-point-markers="points.length <= 200" hint-title="경로 그리기" hint-text="지도를 눌러 점을 추가하세요. 점을 눌러 선택하거나 드래그해 이동할 수 있습니다." @pick-route-point="addPoint" @move-draft-point="movePoint" @select-draft-point="selectedIndex = $event" />
-      <p>지도에서 점을 차례대로 찍어 선을 만드세요. {{ points.length }} / {{ MAX_POINTS }}개</p>
+      <TravelMapPanel compact-toolbar :draft-path="points" :draft-path-color-hex="lineColor" :enable-draw-route="!busy" :enable-pick-location="false" :draggable-draft-path="!busy" :highlighted-draft-index="selectedIndex" :show-draft-point-markers="points.length <= 200" hint-title="경로 그리기" hint-text="지도를 눌러 점을 추가하세요. 점을 눌러 선택하거나 드래그해 이동할 수 있습니다." @pick-route-point="addPoint" @move-draft-point="movePoint" @select-draft-point="selectedIndex = $event" />
+      <p>{{ phone ? '지도를 눌러 점 추가 · 점을 눌러 선택·이동.' : '지도에서 점을 차례대로 찍어 선을 만드세요.' }} {{ points.length }} / {{ MAX_POINTS }}개</p>
       <p v-if="points.length > 200">점이 많아 마커를 숨겼습니다. 마지막 점 삭제는 가능합니다.</p>
-      <div class="route-editor__actions">
+      <div class="route-editor__actions route-editor__points">
         <button type="button" :disabled="busy || !points.length" @click="removePoint(points.length - 1)">마지막 점 삭제</button>
         <button type="button" :disabled="busy || selectedIndex < 0" @click="removePoint(selectedIndex)">선택한 점 삭제</button>
         <button type="button" :disabled="busy || !points.length" @click="clearPoints">전체 점 지우기</button>
       </div>
     </div>
-    <form class="route-editor__form" @submit.prevent="save">
-      <label>제목 <input v-model="title" :disabled="busy" maxlength="120" required autocomplete="off" placeholder="경로 제목"></label>
-      <label>날짜 (선택) <input v-model="recordDate" :disabled="busy" type="date"></label>
-      <label>메모 (선택) <textarea v-model="memo" :disabled="busy" maxlength="500" rows="4" placeholder="메모를 입력하세요"></textarea></label>
-      <label>경로 색상 <input v-model="lineColor" :disabled="busy" type="color"></label>
-      <label>GPX 가져오기 <input type="file" accept=".gpx,application/gpx+xml" :disabled="busy" @change="importFile"></label>
-      <p>2MB 이하, 단일 경로 또는 단일 트랙 구간, 최대 1,000점. 기존 점을 교체하며 원본 파일은 저장하지 않습니다.</p>
-      <p v-if="message" class="route-editor__message" role="status">{{ message }}</p>
-      <div class="route-editor__actions">
-        <button type="submit" :disabled="busy">{{ saving ? '저장 중…' : '저장' }}</button>
-        <button type="button" :disabled="busy" @click="cancel">취소</button>
-      </div>
+    <form id="route-editor-form" class="route-editor__form" @submit.prevent="save">
+      <details class="route-editor__group" :open="!phone || metaOpen" @toggle="phone && (metaOpen = $event.target.open)">
+        <summary>날짜·메모·색상</summary>
+        <label>날짜 (선택) <input v-model="recordDate" :disabled="busy" type="date"></label>
+        <label>메모 (선택) <textarea v-model="memo" :disabled="busy" maxlength="500" rows="4" placeholder="메모를 입력하세요"></textarea></label>
+        <label>경로 색상 <input v-model="lineColor" :disabled="busy" type="color"></label>
+      </details>
+      <details class="route-editor__group" :open="!phone || gpxOpen" @toggle="phone && (gpxOpen = $event.target.open)">
+        <summary>GPX 가져오기</summary>
+        <label>GPX 가져오기 <input type="file" accept=".gpx,application/gpx+xml" :disabled="busy" @change="importFile"></label>
+        <p>2MB 이하, 단일 경로 또는 단일 트랙 구간, 최대 1,000점. 기존 점을 교체하며 원본 파일은 저장하지 않습니다.</p>
+      </details>
     </form>
   </section>
 </template>
 
 <style scoped>
-.route-editor { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 1rem; min-width: 0; }
-.route-editor__map, .route-editor__form { min-width: 0; }
-.route-editor__form { display: flex; flex-direction: column; gap: .8rem; }
+/* Wide: map on the left; title, the other fields and the save buttons stacked on the right. */
+.route-editor { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); grid-template-rows: auto auto auto 1fr; grid-template-areas: "map title" "map form" "map message" "map submit" ; column-gap: 1rem; row-gap: .8rem; min-width: 0; align-content: start; }
+.route-editor__head { display: contents; }
+.route-editor__title { grid-area: title; min-width: 0; }
+.route-editor__message { grid-area: message; }
+.route-editor__submit { grid-area: submit; align-self: start; }
+.route-editor__map { grid-area: map; min-width: 0; }
+.route-editor__form { grid-area: form; min-width: 0; display: flex; flex-direction: column; gap: .8rem; }
+.route-editor__group { display: flex; flex-direction: column; min-width: 0; }
+.route-editor__group > summary { display: none; }
+.route-editor__group > label { margin-bottom: .8rem; }
+.route-editor__group > label:last-child { margin-bottom: 0; }
 .route-editor label { display: grid; gap: .35rem; font-weight: 600; }
 .route-editor input:not([type='color']), .route-editor textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: .65rem; font: inherit; }
 .route-editor input[type='color'] { width: 4rem; height: 2.75rem; }
 .route-editor p { margin: .5rem 0; font-size: .875rem; line-height: 1.5; }
-.route-editor__message { color: #b42318; overflow-wrap: anywhere; }
+/* The panel's alert token stays readable on both themes. */
+.route-editor p.route-editor__message { margin: 0; overflow-wrap: anywhere; font-weight: 700; }
+:global(html body .app-shell .route-editor p.route-editor__message) { color: var(--route-editor-alert) !important; -webkit-text-fill-color: var(--route-editor-alert) !important; }
+.route-editor { --route-editor-alert: #b42318; }
+:global(html[data-theme="toss"] .route-editor) { --route-editor-alert: #ffb4ab; }
 .route-editor__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .route-editor button { min-height: 44px; padding: .55rem .8rem; cursor: pointer; }
 .route-editor button:disabled { cursor: not-allowed; }
-@media (max-width: 720px) { .route-editor { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) {
+  .route-editor { display: flex; flex-direction: column; gap: .5rem; }
+  /* Title and save stay on screen while the rest scrolls. */
+  .route-editor__head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; position: sticky; top: 0; z-index: 1100; padding: .25rem 0; background: var(--panel-bg, #fff); }
+  .route-editor__title { flex: 1 1 10rem; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .route-editor__title input { min-height: 44px; }
+  .route-editor__submit { flex: 0 0 auto; flex-wrap: nowrap; }
+  .route-editor__head .route-editor__message { flex-basis: 100%; }
+  .route-editor__map p { margin: .35rem 0; }
+  .route-editor__points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+  .route-editor__points button { padding: .35rem; }
+  .route-editor__map :deep(.travel-map) { display: block; height: auto; }
+  .route-editor__map :deep(.travel-map__toolbar) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .35rem; margin-bottom: .35rem; inset: auto !important; }
+  .route-editor__map :deep(.travel-map__stage) { height: auto !important; min-height: 0 !important; }
+  .route-editor__map :deep(.travel-map__search) { flex: 1 1 0; min-width: 0; }
+  .route-editor__map :deep(.travel-map__search-form) { display: flex; flex-wrap: nowrap; gap: .35rem; }
+  .route-editor__map :deep(.travel-map__search-input) { flex: 1 1 0; width: 0; min-width: 0; min-height: 44px; }
+  .route-editor__map :deep(.travel-map__search-button) { flex: 0 0 auto; width: auto; min-height: 44px; }
+  .route-editor__map :deep(.travel-map__search-result) { min-height: 44px; }
+  .route-editor__map :deep(.travel-map__canvas) { height: min(52dvh, 420px) !important; min-height: 0 !important; }
+  .route-editor__map :deep(.travel-map__hint) { display: none; }
+  .route-editor__group > summary { display: block; min-height: 44px; line-height: 44px; font-weight: 700; cursor: pointer; }
+  .route-editor__group input[type='file'], .route-editor__group input[type='date'] { min-height: 44px; }
+}
 </style>

@@ -1,9 +1,12 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { buildThumbnailUrl, THUMBNAIL_VARIANTS } from '../lib/mediaPreview'
 import { formatCurrency, formatCurrencyByCode, formatDate, formatTime } from '../lib/uiFormat'
+import { searchTravelLocations } from '../lib/locationSearch'
+import { SEARCH_COPY, searchErrorMessage } from '../lib/diaryPlaceSearch'
+import { notifyOverlayLayout } from '../lib/overlayLayout'
 
 const DEFAULT_CENTER = [37.5547, 126.9706]
 const DEFAULT_ZOOM = 11
@@ -102,7 +105,7 @@ const props = defineProps({
     default: 'default',
   },
   zoomAnimation: { type: Boolean, default: true },
-  locationSearch: { type: Function, default: null },
+  locationSearch: { type: Function, default: searchTravelLocations },
   autoFit: {
     type: Boolean,
     default: true,
@@ -111,6 +114,8 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
+  // Phones only: folds the view, size and fit buttons behind `지도 설정`.
+  compactToolbar: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
@@ -136,6 +141,11 @@ const searchQuery = ref('')
 const searchResults = ref([])
 const searchMessage = ref('')
 const searchStatus = ref('idle')
+const settingsBody = ref(null)
+const narrowQuery = typeof window !== 'undefined' ? window.matchMedia?.('(max-width: 720px)') : null
+const narrow = ref(Boolean(narrowQuery?.matches))
+const foldSettings = computed(() => props.compactToolbar && narrow.value)
+function syncNarrow() { narrow.value = Boolean(narrowQuery?.matches) }
 
 let mapInstance = null
 let markersLayer = null
@@ -302,55 +312,6 @@ function normalizePoint(pointLike) {
   return {
     latitude: Number(latitude.toFixed(7)),
     longitude: Number(longitude.toFixed(7)),
-  }
-}
-
-function trimLocationText(value) {
-  const normalized = String(value || '').trim()
-  return normalized || ''
-}
-
-function firstLocationText(...values) {
-  return values.map((value) => trimLocationText(value)).find(Boolean) || ''
-}
-
-function buildSearchLocationResult(item, query) {
-  const address = item?.address ?? {}
-  const title = firstLocationText(
-    item?.name,
-    String(item?.display_name || '').split(',')[0],
-    query,
-  )
-
-  return {
-    id: item.place_id,
-    title,
-    displayName: item.display_name || query,
-    latitude: Number(item.lat),
-    longitude: Number(item.lon),
-    country: firstLocationText(address.country),
-    region: firstLocationText(
-      address.state,
-      address.province,
-      address.region,
-      address.state_district,
-      address.city,
-      address.town,
-      address.village,
-      address.municipality,
-      address.county,
-      address.suburb,
-    ),
-    placeName: firstLocationText(
-      item?.name,
-      address.amenity,
-      address.attraction,
-      address.tourism,
-      address.shop,
-      address.building,
-      address.road,
-      title,
-    ),
   }
 }
 
@@ -658,42 +619,36 @@ function focusSearchResult(result) {
 }
 
 async function submitSearch() {
-  const query = searchQuery.value.trim()
+  // The server accepts 2-100 characters. A selected result can leave a longer display name here.
+  const query = searchQuery.value.trim().slice(0, 100)
 
-  if (!query) {
+  searchAbortController?.abort()
+  searchAbortController = null
+
+  if (query.length < 2) {
     clearSearchMarker()
     clearSearchResults({ keepQuery: true })
-    searchMessage.value = '검색어를 입력해 주세요.'
+    searchMessage.value = query ? '두 글자 이상 입력해 주세요.' : '검색어를 입력해 주세요.'
     return
   }
 
-  if (searchAbortController) {
-    searchAbortController.abort()
-  }
-
-  searchAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const controller = new AbortController()
+  searchAbortController = controller
   searchStatus.value = 'loading'
   searchMessage.value = ''
   searchResults.value = []
 
   try {
-    const response = props.locationSearch ? null : await fetch(
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&q=${encodeURIComponent(query)}`,
-      {
-        headers: {
-          'Accept-Language': 'ko,en',
-        },
-        signal: searchAbortController?.signal,
-      },
-    )
+    const payload = await props.locationSearch(query, { signal: controller.signal })
+    if (controller.signal.aborted) return
 
-    if (response && !response.ok) {
-      throw new Error('검색 요청에 실패했습니다.')
-    }
-
-    const payload = props.locationSearch ? await props.locationSearch(query, { signal: searchAbortController?.signal }) : await response.json()
     searchResults.value = (Array.isArray(payload) ? payload : [])
-      .map((item, index) => item.latitude != null ? { ...item, id: 'location:' + index } : buildSearchLocationResult(item, query))
+      .map((item, index) => ({
+        ...item,
+        id: 'location:' + index,
+        title: item.title || item.name || query,
+        placeName: item.placeName || item.name || '',
+      }))
       .filter((item) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude))
 
     searchStatus.value = 'done'
@@ -703,13 +658,19 @@ async function submitSearch() {
       searchMessage.value = '검색 결과를 누르면 해당 위치로 지도가 이동합니다.'
     }
   } catch (error) {
-    if (error?.name === 'AbortError') {
+    if (controller.signal.aborted || error?.name === 'AbortError') {
       return
     }
     searchStatus.value = 'error'
-    searchMessage.value = '검색 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+    // A rate limit says how long to wait; other failures keep the panel's own wording.
+    const rateLimited = error?.status === 429 || String(error?.details?.code || '').startsWith('PLACE_SEARCH_')
+    searchMessage.value = rateLimited
+      ? searchErrorMessage(error)
+      : error?.status === 401
+        ? '로그인 후 검색할 수 있습니다.'
+        : '검색 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'
   } finally {
-    searchAbortController = null
+    if (searchAbortController === controller) searchAbortController = null
   }
 }
 
@@ -986,11 +947,14 @@ onMounted(() => {
   searchLayer = L.layerGroup().addTo(mapInstance)
 
   mapInstance.on('click', handleMapClick)
+  narrowQuery?.addEventListener?.('change', syncNarrow)
   renderMapLayers({ shouldFit: props.autoFit })
+  nextTick(notifyOverlayLayout)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
+  narrowQuery?.removeEventListener?.('change', syncNarrow)
   cancelQueuedMapResize()
 
   if (searchAbortController) {
@@ -1002,6 +966,7 @@ onBeforeUnmount(() => {
     mapInstance.off('click', handleMapClick)
     mapInstance.remove()
     mapInstance = null
+    nextTick(notifyOverlayLayout)
   }
 })
 
@@ -1122,9 +1087,15 @@ watch(viewportMode, (mode) => {
             <strong>{{ result.title }}</strong>
             <span>{{ result.displayName }}</span>
           </button>
+          <p v-if="searchResults.length" class="travel-map__search-message travel-map__search-credit">{{ SEARCH_COPY.credit[searchResults[0]?.provider] || SEARCH_COPY.credit.NOMINATIM }}</p>
         </div>
       </div>
 
+      <details v-if="foldSettings" class="travel-map__settings">
+        <summary>지도 설정</summary>
+        <div ref="settingsBody" class="travel-map__settings-body"></div>
+      </details>
+      <Teleport defer :to="settingsBody" :disabled="!foldSettings || !settingsBody">
       <div class="travel-map__toolbar-group">
         <span class="travel-map__toolbar-label">시야</span>
         <button
@@ -1179,6 +1150,7 @@ watch(viewportMode, (mode) => {
           {{ isFullscreen ? '전체 화면 종료' : '전체 화면' }}
         </button>
       </div>
+      </Teleport>
 
       <slot
         name="toolbar"
@@ -1190,6 +1162,9 @@ watch(viewportMode, (mode) => {
       />
     </div>
 
+    <!-- A parent that fills this adds a grid row: it must widen grid-template-rows to match. -->
+    <slot name="above-map" />
+
     <div class="travel-map__stage">
       <div ref="mapElement" class="travel-map__canvas" />
     </div>
@@ -1200,3 +1175,39 @@ watch(viewportMode, (mode) => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.travel-map__search-credit {
+  font-size: 0.72rem;
+}
+
+.travel-map__settings {
+  border: 1px solid var(--map-toolbar-border);
+  background: var(--map-toolbar-bg);
+}
+
+.travel-map__settings summary {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 10px;
+  line-height: 42px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.travel-map__settings[open] {
+  flex-basis: 100%;
+}
+
+.travel-map__settings-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+
+.travel-map__settings-body .travel-map__toolbar-button {
+  min-height: 44px;
+}
+</style>

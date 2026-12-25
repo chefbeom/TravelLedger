@@ -1,4 +1,6 @@
 <script setup>
+import { computed } from 'vue'
+
 const props = defineProps({
   days: { type: Array, default: () => [] },
   selectedDayKey: { type: String, default: '' },
@@ -20,6 +22,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['select-day', 'toggle', 'speed-change', 'route-follow-change'])
+
+// 좁은 화면의 날짜 선택은 긴 여행 이름 때문에 일차와 날짜가 잘린다.
+const selectedDay = computed(() => props.days.find((day) => day.key === props.selectedDayKey) ?? null)
 
 function handleDayChange(event) {
   emit('select-day', event.target.value)
@@ -56,6 +61,7 @@ function handleRouteFollowChange(event) {
         </option>
       </select>
     </label>
+    <small v-if="showDaySelector && selectedDay?.date" class="travel-journey-controls__day-note">{{ selectedDay.dayNumber }}일차 · {{ selectedDay.date }} · 사진 {{ selectedDay.photoCount }}장</small>
 
     <div class="travel-journey-controls__actions">
       <button class="button button--primary" type="button" :disabled="!photoCount || (isBusy && !isPlaying)" @click="emit('toggle')">
@@ -119,3 +125,15 @@ function handleRouteFollowChange(event) {
     </details>
   </section>
 </template>
+
+<style scoped>
+.travel-journey-controls__day-note { display: none; }
+
+/* A short screen keeps its height for the map. */
+@media (max-width: 760px) and (min-height: 501px) {
+  .travel-journey-controls__day-note { display: block; font-weight: 700; }
+  :global(html body .travel-journey-controls .travel-journey-controls__day-field select) { min-height: 44px !important; }
+  :global(html:root body .travel-journey-controls.travel-journey-controls input[type='range'].travel-journey-controls__slider) { height: 44px !important; }
+  :global(html body .travel-journey-controls .travel-journey-controls__actions button) { min-height: 44px; }
+}
+</style>

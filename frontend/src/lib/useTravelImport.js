@@ -15,11 +15,7 @@ import {
 import { todayIso } from './uiFormat'
 import * as core from './travelImport'
 
-// Search through our own server (same as "내 장소"), never straight to a third party.
-export async function searchTravelLocations(q, options = {}) {
-  const rows = normalizeLocationResults(await recordMapApi.searchLocations(q, options))
-  return rows.map((row) => ({ ...row, title: row.name, placeName: row.name }))
-}
+export { searchTravelLocations } from './locationSearch.js'
 
 const liveApi = {
   createPlan: createTravelPlan,

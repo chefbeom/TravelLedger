@@ -38009,6 +38009,7 @@ html body .travel-journey-controls .travel-journey-controls__speed-ticks .is-sel
 .record-share-memo-field textarea { min-height: 88px; resize: vertical; }
 .record-share-memo-count { text-align: right; }
 .record-share-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; padding: 2px 6px; margin-left: 6px; border-radius: 10px; background: #ba343b; color: white; font-size: 12px; }
+html body .app-shell .record-share-badge { color: #fff !important; -webkit-text-fill-color: #fff !important; }
 @media (max-width: 640px) { .record-share-card { align-items: stretch; flex-direction: column; } .record-share-form-grid { grid-template-columns: 1fr; } .record-share-modal { padding: 10px; } }
 
 /* Keep all three transaction actions inside a visible, fixed-width column. */
@@ -38325,3 +38326,28 @@ html body .app-shell .travel-map .travel-map-preview--compact .travel-map-previe
   .travel-map__preview .travel-map-preview__empty { min-height: 140px; padding: 6px; }
   .travel-map.travel-map--has-preview.travel-map--fullscreen > .travel-map__toolbar { top: 8px; right: 8px; bottom: auto; max-height: 24dvh; }
 }
+
+/* Map contrast: the dialog text rules reach the fullscreen map because its root becomes a dialog. */
+html body .app-shell .travel-map .travel-map-photo-cluster__count { color: #fff !important; -webkit-text-fill-color: #fff !important; }
+html body .travel-mini-location-map .leaflet-control-attribution { font-size: 10px; background: rgb(255 255 255 / 85%) !important; color: #222 !important; -webkit-text-fill-color: #222 !important; }
+html body .app-shell .travel-mini-location-map .leaflet-control-attribution :is(a, span) { color: #005a8c !important; -webkit-text-fill-color: #005a8c !important; background: transparent !important; }
+/* Pin text is SVG text on a white centre; the dark theme otherwise paints it near-white. */
+html body .app-shell .travel-map :is(.travel-map-pin-glyph__count, .travel-map-pin-glyph__label) { fill: #075b47 !important; }
+/* White text needs a darker green than the default button fill. */
+:root:not([data-theme='toss']) body .app-shell :is(.route-editor button[type="submit"], .route-editor .travel-map__toolbar-button.is-active, .travel-map .travel-map__toolbar-button.is-active, .travel-map .travel-map__search-button) {
+  background: #4a6f49 !important;
+  border-color: #4a6f49 !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  text-shadow: none !important;
+}
+
+/* The fullscreen map toolbar scrolls, so a floating amount panel would be clipped: open it inside the toolbar. */
+.travel-map__toolbar-group--navigation > .amount-privacy-slot:has(> details[open]) { grid-column: 1 / -1; width: 100%; }
+.travel-map__toolbar-group--navigation > .amount-privacy-slot > details[open] { display: block; width: 100%; }
+html body .app-shell .travel-map .travel-map__toolbar-group--navigation > .amount-privacy-slot > details > .amount-privacy-control__panel { position: static; width: 100%; max-height: none; margin-top: 6px; }
+
+/* Public trip link: an excluded item must look different from one that will be published. */
+html body .app-shell button.travel-map-share-exclusion-item.is-excluded:not(#_) { border: 2px dashed #a3402c !important; opacity: 1; }
+:root[data-theme='toss'] body .app-shell button.travel-map-share-exclusion-item.is-excluded:not(#_) { border-color: #f09a8b !important; }
+html body .app-shell button.travel-map-share-exclusion-item.is-excluded span:not(#_) { text-decoration: line-through; }

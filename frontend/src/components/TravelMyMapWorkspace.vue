@@ -8,17 +8,10 @@ import {
 } from '../lib/api'
 import { formatDate, safeNumber } from '../lib/uiFormat'
 import { normalizeTravelMapPhoto, travelMapRouteSummary } from '../lib/travelMapDetails'
-import {
-  buildTravelJourneyDays,
-  buildTravelJourneyRoutePhotoDistances,
-  buildTravelRoutePlaybackPath,
-  findNextTravelJourneyDay,
-  getTravelJourneyRouteDistanceAtElapsed,
-  getTravelRoutePosition,
-  matchesTravelJourneyDay,
-  sortTravelJourneyPhotos,
-} from '../lib/travelJourney'
+import { matchesTravelJourneyDay } from '../lib/travelJourney'
+import { useTravelJourneyPlayback } from '../lib/useTravelJourneyPlayback'
 import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
+import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import TravelJourneyPlaybackControls from './TravelJourneyPlaybackControls.vue'
 
 const TravelMyMapInspectorPanels = defineAsyncComponent(() => import('./TravelMyMapInspectorPanels.vue'))
@@ -64,24 +57,7 @@ const selectedPlanFilterKeys = ref([])
 const selectedCountryKey = ref('all')
 const selectedRegionKey = ref('all')
 const mapFitRequestKey = ref(0)
-const selectedJourneyDayKey = ref('')
-const journeyPhotoIndex = ref(-1)
-const journeySpeedSeconds = ref(4)
-const isJourneyPlaying = ref(false)
-const journeyRouteFollowEnabled = ref(true)
-const journeyTransitionCountdown = ref(0)
-const journeyRouteDistanceMeters = ref(0)
-const journeyPlaybackElapsedMs = ref(0)
-const journeyRouteAutoZoomPending = ref(false)
-const journeyLegPreparing = ref(false)
 const mapPanelRef = ref(null)
-const mapFocusTarget = ref(null)
-let journeyPlaybackTimer = null
-let journeyPlaybackSequence = 0
-let journeyRouteFollowTimer = null
-let journeyRouteFollowSequence = 0
-let journeyPlaybackStartedAt = 0
-let mapFocusSequence = 0
 let clusterDetailRequestSequence = 0
 let overviewSequence = 0
 const shareDialog = reactive({
@@ -319,13 +295,7 @@ async function handleSelectPhotoPin(pin, options = {}) {
     pauseJourneyPlayback()
     pauseJourneyRoutePlayback()
   }
-  const journeyIndex = journeyPhotoPins.value.findIndex((item) => String(item.mediaId) === String(pin.mediaId))
-  if (journeyIndex >= 0) {
-    journeyPhotoIndex.value = journeyIndex
-    if (!isJourneyPlaying.value) {
-      journeyPlaybackElapsedMs.value = journeyIndex * journeySpeedSeconds.value * 1000
-    }
-  }
+  selectJourneyPhoto(pin.mediaId)
   focusMapAtJourneyPhoto(pin)
 
   const clusterChanged = String(selectedClusterSummary.value?.id ?? '') !== String(pin.clusterId)
@@ -417,11 +387,7 @@ function handleSelectLightboxPhoto(photo) {
   if (photo?.id) {
     selectedPhotoId.value = photo.id
     const pin = visiblePhotoPins.value.find((item) => String(item.mediaId) === String(photo.id))
-    const journeyIndex = journeyPhotoPins.value.findIndex((item) => String(item.mediaId) === String(photo.id))
-    if (journeyIndex >= 0) {
-      journeyPhotoIndex.value = journeyIndex
-      journeyPlaybackElapsedMs.value = journeyIndex * journeySpeedSeconds.value * 1000
-    }
+    selectJourneyPhoto(photo.id)
     focusMapAtJourneyPhoto(pin ?? photo)
   }
 }
@@ -539,255 +505,6 @@ function closeJourneyPhoto() {
   lightboxPhoto.value = null
 }
 
-function pauseJourneyPlayback() {
-  if (journeyPlaybackTimer !== null) {
-    clearTimeout(journeyPlaybackTimer)
-    journeyPlaybackTimer = null
-  }
-  if (isJourneyPlaying.value && journeyPlaybackStartedAt) {
-    journeyPlaybackElapsedMs.value += Math.max(0, performance.now() - journeyPlaybackStartedAt)
-  }
-  journeyPlaybackStartedAt = 0
-  journeyLegPreparing.value = false
-  mapPanelRef.value?.cancelJourneyLeg()
-  journeyPlaybackSequence += 1
-  isJourneyPlaying.value = false
-  journeyTransitionCountdown.value = 0
-  pauseJourneyRoutePlayback()
-}
-
-function focusMapAtCoordinate(latitudeValue, longitudeValue, {
-  keepZoom = false,
-  autoZoom = false,
-  zoom,
-  duration = 0.8,
-} = {}) {
-  const latitude = Number(latitudeValue)
-  const longitude = Number(longitudeValue)
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return
-  }
-
-  mapFocusSequence += 1
-  const focusTarget = { requestId: mapFocusSequence, latitude, longitude, keepZoom, autoZoom, duration }
-  if (zoom != null) {
-    focusTarget.zoom = zoom
-  }
-  mapFocusTarget.value = focusTarget
-}
-
-function focusMapAtJourneyPhoto(photo, options = {}) {
-  const rawLatitude = photo?.latitude ?? photo?.gpsLatitude
-  const rawLongitude = photo?.longitude ?? photo?.gpsLongitude
-  if (rawLatitude == null || rawLongitude == null) {
-    return
-  }
-
-  focusMapAtCoordinate(rawLatitude, rawLongitude, { autoZoom: true, ...options })
-}
-
-async function prepareJourneyPhotoLeg(sequence, { focusCurrent = true } = {}) {
-  if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) return
-
-  pauseJourneyRoutePlayback()
-  journeyLegPreparing.value = true
-  journeyPlaybackStartedAt = 0
-  const currentPin = journeyPhotoPins.value[journeyPhotoIndex.value]
-  const nextPin = journeyPhotoPins.value[journeyPhotoIndex.value + 1]
-  let currentPoint = currentPin
-  if (!focusCurrent && journeyRouteFollowEnabled.value && journeyRoutePath.value.isPlayable) {
-    const distance = getTravelJourneyRouteDistanceAtElapsed(
-      journeyRoutePath.value,
-      journeyRoutePhotoDistances.value,
-      journeyPlaybackElapsedMs.value,
-      journeySpeedSeconds.value * 1000,
-    )
-    currentPoint = getTravelRoutePosition(journeyRoutePath.value, distance) ?? currentPin
-  }
-
-  let result
-  try {
-    result = await mapPanelRef.value?.prepareJourneyLeg(currentPoint, nextPin, { focusCurrent })
-  } catch {
-    if (sequence === journeyPlaybackSequence) focusMapAtJourneyPhoto(currentPin)
-  }
-  if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence || result?.cancelled) return
-
-  journeyLegPreparing.value = false
-  journeyRouteAutoZoomPending.value = false
-  journeyPlaybackStartedAt = performance.now()
-  scheduleJourneyRouteFollow(sequence)
-  scheduleNextJourneyPhoto(sequence)
-}
-
-function scheduleNextJourneyPhoto(sequence) {
-  if (!isJourneyPlaying.value || journeyLegPreparing.value || !journeyPlaybackStartedAt
-    || sequence !== journeyPlaybackSequence) {
-    return
-  }
-
-  if (journeyPlaybackTimer !== null) {
-    clearTimeout(journeyPlaybackTimer)
-  }
-  const targetElapsedMs = (journeyPhotoIndex.value + 1) * journeySpeedSeconds.value * 1000
-  const elapsedMs = journeyPlaybackElapsedMs.value + Math.max(0, performance.now() - journeyPlaybackStartedAt)
-  const delayMs = Math.max(0, targetElapsedMs - elapsedMs)
-  journeyPlaybackTimer = setTimeout(async () => {
-    journeyPlaybackTimer = null
-    if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) {
-      return
-    }
-
-    journeyPlaybackElapsedMs.value = Math.max(
-      targetElapsedMs,
-      journeyPlaybackElapsedMs.value + Math.max(0, performance.now() - journeyPlaybackStartedAt),
-    )
-    journeyPlaybackStartedAt = 0
-
-    const nextIndex = journeyPhotoIndex.value + 1
-    if (nextIndex >= journeyPhotoPins.value.length) {
-      if (journeyTransitionDay.value) {
-        scheduleJourneyDayTransition(sequence)
-      } else {
-        isJourneyPlaying.value = false
-        journeyPlaybackStartedAt = 0
-        journeyPlaybackSequence += 1
-        pauseJourneyRoutePlayback()
-      }
-      return
-    }
-
-    journeyPhotoIndex.value = nextIndex
-    await prepareJourneyPhotoLeg(sequence)
-  }, delayMs)
-}
-
-function scheduleJourneyDayTransition(sequence) {
-  const nextDay = journeyTransitionDay.value
-  if (!nextDay) {
-    isJourneyPlaying.value = false
-    journeyPlaybackStartedAt = 0
-    journeyPlaybackSequence += 1
-    pauseJourneyRoutePlayback()
-    return
-  }
-
-  journeyTransitionCountdown.value = 3
-  const tick = async () => {
-    journeyPlaybackTimer = null
-    if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) {
-      return
-    }
-    if (journeyTransitionCountdown.value > 1) {
-      journeyTransitionCountdown.value -= 1
-      journeyPlaybackTimer = setTimeout(tick, 1000)
-      return
-    }
-
-    journeyTransitionCountdown.value = 0
-    selectedJourneyDayKey.value = nextDay.key
-    journeyPhotoIndex.value = -1
-    journeyPlaybackElapsedMs.value = 0
-    journeyRouteDistanceMeters.value = 0
-    journeyRouteAutoZoomPending.value = false
-    viewMode.value = 'pin'
-    clearJourneyPlaybackDetails()
-    journeyPlaybackStartedAt = 0
-    await nextTick()
-    if (!isJourneyPlaying.value || sequence !== journeyPlaybackSequence) {
-      return
-    }
-
-    if (!journeyPhotoPins.value[0]) {
-      scheduleJourneyDayTransition(sequence)
-      return
-    }
-    journeyPhotoIndex.value = 0
-    await prepareJourneyPhotoLeg(sequence)
-  }
-  journeyPlaybackTimer = setTimeout(tick, 1000)
-}
-
-async function toggleJourneyPlayback() {
-  if (isJourneyPlaying.value) {
-    pauseJourneyPlayback()
-    return
-  }
-
-  if (!selectedJourneyDay.value || !journeyPhotoPins.value.length) {
-    return
-  }
-
-  const canResume = journeyPhotoIndex.value >= 0
-    && journeyPhotoIndex.value < journeyPhotoPins.value.length - 1
-  pauseJourneyRoutePlayback()
-  clearJourneyPlaybackDetails()
-  if (!canResume) {
-    journeyPhotoIndex.value = 0
-    journeyPlaybackElapsedMs.value = 0
-  }
-
-  isJourneyPlaying.value = true
-  journeyPlaybackStartedAt = 0
-  journeyPlaybackSequence += 1
-  const sequence = journeyPlaybackSequence
-  await prepareJourneyPhotoLeg(sequence, { focusCurrent: !canResume })
-}
-
-function setJourneyPlaybackSpeed(value) {
-  const nextSpeed = Number(value)
-  if (![1, 2, 3, 4, 5].includes(nextSpeed)) {
-    return
-  }
-  const oldInterval = Math.max(1, journeySpeedSeconds.value * 1000)
-  const nextInterval = nextSpeed * 1000
-  const elapsed = journeyPlaybackElapsedMs.value + (isJourneyPlaying.value && journeyPlaybackStartedAt
-    ? Math.max(0, performance.now() - journeyPlaybackStartedAt)
-    : 0)
-  if (journeyPhotoPins.value.length) {
-    const completedIntervals = Math.floor(elapsed / oldInterval)
-    const intervalProgress = (elapsed - (completedIntervals * oldInterval)) / oldInterval
-    journeyPlaybackElapsedMs.value = (completedIntervals + intervalProgress) * nextInterval
-  }
-  if (isJourneyPlaying.value && journeyPlaybackStartedAt) {
-    journeyPlaybackStartedAt = performance.now()
-  }
-  journeySpeedSeconds.value = nextSpeed
-  if (isJourneyPlaying.value && !journeyTransitionCountdown.value && !journeyLegPreparing.value) {
-    if (journeyPlaybackTimer !== null) clearTimeout(journeyPlaybackTimer)
-    scheduleNextJourneyPhoto(journeyPlaybackSequence)
-    pauseJourneyRoutePlayback()
-    scheduleJourneyRouteFollow(journeyPlaybackSequence)
-  }
-}
-
-function handleJourneyDayChange(dayKey) {
-  const nextKey = String(dayKey ?? '')
-  if (nextKey === selectedJourneyDayKey.value) {
-    return
-  }
-  pauseJourneyPlayback()
-  selectedJourneyDayKey.value = nextKey
-  journeyPhotoIndex.value = -1
-  journeyPlaybackElapsedMs.value = 0
-  journeyRouteDistanceMeters.value = 0
-  journeyRouteAutoZoomPending.value = false
-  lightboxPhoto.value = null
-  clearSelection()
-  if (nextKey) {
-    viewMode.value = 'pin'
-  }
-  mapFitRequestKey.value += 1
-}
-
-function pauseJourneyRoutePlayback() {
-  if (journeyRouteFollowTimer !== null) {
-    clearTimeout(journeyRouteFollowTimer)
-    journeyRouteFollowTimer = null
-  }
-  journeyRouteFollowSequence += 1
-}
-
 function clearJourneyPlaybackDetails() {
   clusterDetailRequestSequence += 1
   isDetailLoading.value = false
@@ -799,77 +516,6 @@ function clearJourneyPlaybackDetails() {
   detailRecoveryClusterId.value = null
   setDetailError('')
   lightboxPhoto.value = null
-}
-
-function scheduleJourneyRouteFollow(sequence, routeSequence = journeyRouteFollowSequence) {
-  const path = journeyRoutePath.value
-  if (!isJourneyPlaying.value || journeyLegPreparing.value || !journeyPlaybackStartedAt
-    || !journeyRouteFollowEnabled.value
-    || sequence !== journeyPlaybackSequence || routeSequence !== journeyRouteFollowSequence || !path.isPlayable) {
-    return
-  }
-
-  const intervalMs = journeySpeedSeconds.value * 1000
-  const elapsedMs = journeyPlaybackElapsedMs.value + Math.max(0, performance.now() - journeyPlaybackStartedAt)
-  const totalDurationMs = Math.max(intervalMs, journeyPhotoPins.value.length * intervalMs)
-  const nextDistance = getTravelJourneyRouteDistanceAtElapsed(
-    path,
-    journeyRoutePhotoDistances.value,
-    elapsedMs,
-    intervalMs,
-  )
-  journeyRouteDistanceMeters.value = nextDistance
-  const position = getTravelRoutePosition(path, nextDistance)
-  if (position) {
-    const shouldResolveZoom = journeyRouteAutoZoomPending.value
-    focusMapAtCoordinate(position.latitude, position.longitude, {
-      keepZoom: !shouldResolveZoom,
-      autoZoom: shouldResolveZoom,
-      duration: shouldResolveZoom ? 0.45 : 0.14,
-    })
-    journeyRouteAutoZoomPending.value = false
-  }
-
-  if (elapsedMs >= totalDurationMs || !isJourneyPlaying.value) {
-    journeyRouteFollowTimer = null
-    return
-  }
-
-  journeyRouteFollowTimer = setTimeout(() => {
-    journeyRouteFollowTimer = null
-    scheduleJourneyRouteFollow(sequence, routeSequence)
-  }, 140)
-}
-
-function setJourneyRouteFollowEnabled(value) {
-  const shouldFollow = Boolean(value)
-  if (shouldFollow === journeyRouteFollowEnabled.value) {
-    return
-  }
-  pauseJourneyRoutePlayback()
-  journeyRouteFollowEnabled.value = shouldFollow
-  if (journeyLegPreparing.value) return
-  if (isJourneyPlaying.value && shouldFollow) {
-    const elapsed = journeyPlaybackElapsedMs.value + (journeyPlaybackStartedAt
-      ? Math.max(0, performance.now() - journeyPlaybackStartedAt) : 0)
-    const distance = getTravelJourneyRouteDistanceAtElapsed(
-      journeyRoutePath.value,
-      journeyRoutePhotoDistances.value,
-      elapsed,
-      journeySpeedSeconds.value * 1000,
-    )
-    const position = getTravelRoutePosition(journeyRoutePath.value, distance)
-    if (position) {
-      focusMapAtCoordinate(position.latitude, position.longitude, { keepZoom: true, duration: 0.5 })
-    }
-    scheduleJourneyRouteFollow(journeyPlaybackSequence)
-  } else if (!shouldFollow) {
-    journeyRouteAutoZoomPending.value = false
-    const activePin = journeyPhotoPins.value[journeyPhotoIndex.value]
-    if (activePin) {
-      focusMapAtJourneyPhoto(activePin, { autoZoom: true, duration: 0.5 })
-    }
-  }
 }
 
 function setMapViewMode(mode) {
@@ -1083,30 +729,47 @@ const visiblePhotoClusters = computed(() => photoClusters.value.filter(itemMatch
 const visiblePhotoPins = computed(() => photoPins.value.filter(itemMatchesMapFilters))
 const visibleMarkers = computed(() => markers.value.filter(itemMatchesMapFilters))
 const visibleRoutes = computed(() => routes.value.filter(itemMatchesMapFilters))
-const journeyDays = computed(() => buildTravelJourneyDays(
-  visiblePhotoPins.value,
-  [...visibleMarkers.value, ...visibleRoutes.value],
-))
-const selectedJourneyDay = computed(() => journeyDays.value.find((day) => day.key === selectedJourneyDayKey.value) ?? null)
-const journeyPhotoPins = computed(() => selectedJourneyDay.value
-  ? sortTravelJourneyPhotos(visiblePhotoPins.value.filter((pin) => matchesTravelJourneyDay(pin, selectedJourneyDay.value)))
-  : [])
-const journeyRoutes = computed(() => selectedJourneyDay.value
-  ? visibleRoutes.value.filter((route) => matchesTravelJourneyDay(route, selectedJourneyDay.value))
-  : [])
-const journeyRoutePath = computed(() => buildTravelRoutePlaybackPath(
-  journeyRoutes.value,
-  journeyPhotoPins.value[0] ?? null,
-))
-const journeyRoutePhotoDistances = computed(() => buildTravelJourneyRoutePhotoDistances(
-  journeyRoutePath.value,
-  journeyPhotoPins.value,
-))
-const journeyRouteCount = computed(() => journeyRoutes.value
-  .filter((route) => buildTravelRoutePlaybackPath(route).isPlayable).length)
-const journeyTransitionDay = computed(() => findNextTravelJourneyDay(journeyDays.value, selectedJourneyDayKey.value))
-const activeJourneyPhotoId = computed(() => journeyPhotoPins.value[journeyPhotoIndex.value]?.mediaId ?? null)
-const journeyRouteDistanceKm = computed(() => journeyRoutePath.value.totalDistanceKm ?? 0)
+const {
+  selectedJourneyDayKey,
+  journeyPhotoIndex,
+  journeySpeedSeconds,
+  isJourneyPlaying,
+  journeyRouteFollowEnabled,
+  journeyTransitionCountdown,
+  mapFocusTarget,
+  journeyDays,
+  selectedJourneyDay,
+  journeyPhotoPins,
+  journeyRouteCount,
+  journeyTransitionDay,
+  activeJourneyPhotoId,
+  journeyRouteDistanceKm,
+  journeyPlaybackState,
+  toggleJourneyPlayback,
+  pauseJourneyPlayback,
+  pauseJourneyRoutePlayback,
+  setJourneyPlaybackSpeed,
+  setJourneyRouteFollowEnabled,
+  handleJourneyDayChange,
+  selectJourneyPhoto,
+  focusMapAtJourneyPhoto,
+} = useTravelJourneyPlayback({
+  photos: visiblePhotoPins,
+  markers: visibleMarkers,
+  routes: visibleRoutes,
+  active: () => props.active,
+  displayMode: viewMode,
+  isFullscreen: isMapFullscreen,
+  isBusy: isDetailLoading,
+  resolvePhotoLeg: (...args) => mapPanelRef.value?.prepareJourneyLeg(...args),
+  cancelPhotoLeg: () => mapPanelRef.value?.cancelJourneyLeg(),
+  resetSelection: () => {
+    lightboxPhoto.value = null
+    clearSelection()
+  },
+  clearPlaybackDetails: clearJourneyPlaybackDetails,
+  requestFit: () => { mapFitRequestKey.value += 1 },
+})
 const mapPhotoClusters = computed(() => selectedJourneyDay.value ? [] : visiblePhotoClusters.value)
 const mapPhotoPins = computed(() => selectedJourneyDay.value ? journeyPhotoPins.value : visiblePhotoPins.value)
 const selectedMarkerRecord = computed(() => markers.value.find((marker) => String(marker.id) === String(selectedMarkerId.value ?? '')) || null)
@@ -1117,18 +780,6 @@ const mapRoutes = computed(() => selectedJourneyDay.value
   ? visibleRoutes.value.filter((route) => matchesTravelJourneyDay(route, selectedJourneyDay.value))
   : visibleRoutes.value)
 const mapDisplayMode = computed(() => selectedJourneyDay.value ? 'pin' : viewMode.value)
-const journeyPlaybackState = computed(() => (
-  selectedJourneyDay.value && isMapFullscreen.value
-    ? {
-        isPlaying: isJourneyPlaying.value,
-        photoIndex: journeyPhotoIndex.value,
-        photoCount: journeyPhotoPins.value.length,
-        speedSeconds: journeySpeedSeconds.value,
-        isBusy: isDetailLoading.value,
-        hasCompleted: !isJourneyPlaying.value && journeyPhotoIndex.value === journeyPhotoPins.value.length - 1,
-      }
-    : null
-))
 const visiblePlanCount = computed(() => {
   const keys = new Set()
   ;[...visiblePhotoPins.value, ...visibleMarkers.value, ...visibleRoutes.value, ...visiblePhotoClusters.value].forEach((item) => {
@@ -1518,19 +1169,6 @@ watch(planFilterOptions, (options) => {
     selectedPlanFilterKeys.value = nextKeys
   }
 })
-
-watch(journeyDays, (days) => {
-  if (selectedJourneyDayKey.value && !days.some((day) => day.key === selectedJourneyDayKey.value)) {
-    handleJourneyDayChange('')
-  }
-})
-
-watch(journeyRoutePath, (path) => {
-  if (!path.isPlayable) {
-    pauseJourneyRoutePlayback()
-    journeyRouteDistanceMeters.value = 0
-  }
-}, { immediate: true })
 </script>
 
 <template>
@@ -1569,6 +1207,7 @@ watch(journeyRoutePath, (path) => {
             <button class="button button--primary" type="button" @click="openShareDialog">지도 공유</button>
           </div>
         </div>
+        <AmountPrivacySlot page />
       </div>
       <label class="field travel-map-trip-select"><span class="field__label">여행 선택</span><select :value="selectedSinglePlanId" @change="choosePlan"><option value="">전체 여행</option><option v-for="plan in plans" :key="plan.id" :value="String(plan.id)">{{ plan.name }}{{ !plan.startDate && !plan.endDate ? ' · 기간 없음' : '' }}</option></select></label>
       <p v-if="notice" class="feedback feedback--success travel-map-import-notice" role="status">{{ notice }} <button class="button button--ghost" type="button" @click="emit('dismiss-notice')">알림 닫기</button></p>
@@ -1850,6 +1489,7 @@ watch(journeyRoutePath, (path) => {
             <h2 id="travel-map-share-title">여행 지도 공유</h2>
             <p>공개 URL을 가진 사람은 로그인 없이 선택한 여행 지도를 읽기 전용으로 볼 수 있습니다.</p>
           </div>
+          <AmountPrivacySlot />
           <button class="button button--ghost" type="button" @click="closeShareDialog">닫기</button>
         </div>
 

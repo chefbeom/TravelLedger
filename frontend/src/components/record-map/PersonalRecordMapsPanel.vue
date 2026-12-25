@@ -11,13 +11,15 @@ const props = defineProps({
   busy: Boolean, error: { type: String, default: '' }, notice: { type: String, default: '' },
 })
 const emit = defineEmits(['select', 'create', 'rename', 'remove-map', 'add-layer', 'remove-layer', 'set-visible', 'move-layer'])
-const names = { PLACE: '장소', COLLECTION: '장소 모음', TRAVEL_PLAN: '여행', INDEPENDENT_ROUTE: '독립 경로' }
+const names = { PLACE: '장소', COLLECTION: '모음', TRAVEL_PLAN: '여행', INDEPENDENT_ROUTE: '내 경로' }
 const selected = computed(() => props.maps.find(map => String(map.id) === String(props.selectedMapId)) || null)
 const newName = ref(''), editName = ref(''), type = ref('PLACE'), sourceId = ref(''), confirming = ref(false)
 const choices = computed(() => Array.isArray(props.catalog[type.value]) ? props.catalog[type.value] : [])
 const quickAllowed = computed(() => PERSONAL_MAP_TYPES.includes(props.quickAdd?.type) && (props.catalog[props.quickAdd.type] || []).some(item => String(item.id) === String(props.quickAdd.sourceId)))
 watch(selected, map => { editName.value = map?.name || ''; confirming.value = false }, { immediate: true })
 watch(type, () => { sourceId.value = '' })
+const newNameInput = ref(null)
+defineExpose({ focusCreate: () => newNameInput.value?.focus() })
 function create() { if (newName.value.trim()) emit('create', newName.value.trim()) }
 function add() { if (selected.value && sourceId.value) emit('add-layer', selected.value.id, type.value, sourceId.value) }
 function label(layer) {
@@ -32,12 +34,12 @@ function label(layer) {
     <p>기존 기록을 모아 비공개 지도로 관리합니다.</p>
     <label>지도 선택
       <select :value="selectedMapId ?? ''" :disabled="busy" @change="emit('select', $event.target.value || null)">
-        <option value="">전체 보기</option>
+        <option value="">전체 기록</option>
         <option v-for="map in maps" :key="map.id" :value="map.id">{{ map.name }}</option>
       </select>
     </label>
     <form class="row" @submit.prevent="create">
-      <label class="grow">새 지도 이름<input v-model="newName" maxlength="100" :disabled="busy" required></label>
+      <label class="grow">새 지도 이름<input ref="newNameInput" v-model="newName" maxlength="100" :disabled="busy" required></label>
       <button :disabled="busy || !newName.trim()">만들기</button>
     </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>

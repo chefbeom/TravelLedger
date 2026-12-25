@@ -179,8 +179,8 @@ test('a click while a draft is open moves the draft and keeps the typed name', a
   const before = await dialog.locator('.diary-map__marker[data-ghost="draft"]').boundingBox()
   await clickMap(dialog, 80, 20)
   await expect(draftBar(region).getByLabel('새 핀 이름')).toHaveValue('옮길 핀')
-  const after = await dialog.locator('.diary-map__marker[data-ghost="draft"]').boundingBox()
-  expect(after.x - before.x).toBeGreaterThan(60)
+  // A single click waits to see whether it is a double click before it moves the pin.
+  await expect.poll(async () => (await dialog.locator('.diary-map__marker[data-ghost="draft"]').boundingBox()).x - before.x).toBeGreaterThan(60)
   await expect(pinRows(dialog)).toHaveCount(0)
   expect(state.diaryWrites).toHaveLength(0)
   expect(state.errors).toEqual([])

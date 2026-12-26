@@ -3,7 +3,6 @@ package com.playdata.calen.recordmap.domain.model;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
-import com.playdata.calen.recordmap.viewport.ViewportBounds;
 
 public final class RecordMapReadData {
     private RecordMapReadData() {}

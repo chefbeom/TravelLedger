@@ -5,6 +5,7 @@ import com.playdata.calen.common.exception.BadRequestException;
 import com.playdata.calen.recordmap.adapter.support.RecordMapReadMapper;
 import com.playdata.calen.recordmap.application.port.in.ReadRecordMapUseCase;
 import com.playdata.calen.recordmap.domain.model.RecordMapReadData.Filter;
+import com.playdata.calen.recordmap.domain.model.ViewportBounds;
 import com.playdata.calen.recordmap.dto.RecordMapDtos.Overview;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;

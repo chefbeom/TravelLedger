@@ -1,4 +1,4 @@
-package com.playdata.calen.recordmap.viewport;
+package com.playdata.calen.recordmap.domain.model;
 
 import com.playdata.calen.common.exception.BadRequestException;
 

@@ -63,3 +63,64 @@ test('session change discards stale responses and queued mutations do not run', 
   resolve({ id: 'm', revision: 1, name: 'old', layers: [] })
   assert.equal(await pending, false); assert.equal(updates, 0); assert.deepEqual(store.maps.value, [])
 })
+
+function fakeServer(layers = [], { catalogRows = catalog } = {}) {
+  const server = { map: { id: 'm', name: '지도', revision: 1, layers }, calls: [] }
+  const api = {
+    list: async () => [structuredClone(server.map)],
+    get: async () => { server.calls.push('get'); return structuredClone(server.map) },
+    update: async (id, body) => { server.calls.push(body); server.map = { id, name: body.name, layers: body.layers, revision: server.map.revision + 1 } },
+  }
+  server.store = usePersonalRecordMaps({ api, getCatalog: () => catalogRows })
+  return server
+}
+const item = (type, sourceId) => ({ type, sourceId: String(sourceId) })
+
+test('addLayers saves several records with one GET and one PUT, after the existing order', async () => {
+  const server = fakeServer([layer('TRAVEL_PLAN', 1)])
+  const result = await server.store.addLayers('m', [item('PLACE', 2), item('PLACE', 1), item('PLACE', 2), item('COLLECTION', 8), item('TRAVEL_PLAN', 1), { type: 'INDEPENDENT_ROUTE', sourceId: 3 }])
+  assert.deepEqual(result, { added: 4, skipped: 1 })
+  assert.deepEqual(server.calls.map(call => typeof call === 'string' ? call : 'put'), ['get', 'put'])
+  assert.deepEqual(server.calls[1].layers, [layer('TRAVEL_PLAN', 1), layer('PLACE', 2), layer('PLACE', 1), layer('COLLECTION', 8), layer('INDEPENDENT_ROUTE', 3)])
+  assert.equal(server.calls[1].expectedRevision, 1)
+  assert.equal(server.store.notice.value, '4개를 담았습니다. 이미 있던 1개는 건너뛰었습니다.')
+  assert.deepEqual(await server.store.addLayers('m', [item('PLACE', 1)]), { added: 0, skipped: 1 })
+})
+
+test('addLayers sends nothing when every record is already in the map', async () => {
+  const server = fakeServer([layer('PLACE', 1), layer('PLACE', 2, false)])
+  // The local list does not know yet: the server is asked, nothing is written, the fresh copy is kept.
+  server.store.maps.value = [{ id: 'm', name: '지도', revision: 0, layers: [] }]
+  assert.deepEqual(await server.store.addLayers('m', [item('PLACE', 1), item('PLACE', 2)]), { added: 0, skipped: 2 })
+  assert.deepEqual(server.calls, ['get'])
+  assert.equal(server.store.maps.value[0].layers.length, 2)
+  assert.equal(server.store.notice.value, '모두 이미 담긴 기록입니다.')
+  // Now it is known locally: no request at all.
+  assert.deepEqual(await server.store.addLayers('m', [item('PLACE', 1)]), { added: 0, skipped: 1 })
+  assert.deepEqual(server.calls, ['get'])
+  assert.equal(server.store.notice.value, '모두 이미 담긴 기록입니다.')
+})
+
+test('addLayers refuses the whole batch for a foreign record or past 500 layers', async () => {
+  const server = fakeServer()
+  assert.equal(await server.store.addLayers('m', [item('PLACE', 1), item('PLACE', 99)]), false)
+  assert.match(server.store.error.value, /내 목록/)
+  assert.equal(await server.store.addLayers('m', [item('SHARED_TRIP', 1)]), false)
+  assert.equal(server.calls.filter(call => typeof call !== 'string').length, 0)
+
+  const many = { PLACE: Array.from({ length: 502 }, (_, index) => ({ id: index + 1 })) }
+  const full = fakeServer(Array.from({ length: 499 }, (_, index) => layer('PLACE', index + 1)), { catalogRows: many })
+  assert.equal(await full.store.addLayers('m', [item('PLACE', 500), item('PLACE', 501)]), false)
+  assert.equal(full.store.error.value, '한 지도에는 500개까지 담을 수 있습니다.')
+  assert.deepEqual(full.calls, ['get'])
+  assert.deepEqual(await full.store.addLayers('m', [item('PLACE', 500)]), { added: 1, skipped: 0 })
+  assert.equal(full.map.layers.length, 500)
+})
+
+test('addLayers reports a conflict as false without retrying', async () => {
+  let saves = 0
+  const api = { get: async () => ({ id: 'm', revision: 1, name: '지도', layers: [] }), update: async () => { saves++; throw Object.assign(new Error('conflict'), { status: 409 }) }, list: async () => [{ id: 'm', revision: 2, name: '지도', layers: [] }] }
+  const store = usePersonalRecordMaps({ api, getCatalog: () => catalog })
+  assert.equal(await store.addLayers('m', [item('PLACE', 1), item('PLACE', 2)]), false)
+  assert.equal(saves, 1); assert.match(store.error.value, /다른 곳/)
+})

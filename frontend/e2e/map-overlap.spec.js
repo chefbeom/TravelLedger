@@ -65,6 +65,15 @@ async function expectPanelUsable(page, name) {
   await expect(panel).toBeHidden()
 }
 
+// 관리 → 장소 전체 관리 in the list; a phone has the list closed at first.
+async function openPlaces(page) {
+  const list = page.getByRole('region', { name: '목록', exact: true })
+  const toggle = page.getByRole('button', { name: '목록', exact: true })
+  await expect(list.or(toggle).first()).toBeVisible()
+  if (!await list.isVisible()) await toggle.click()
+  await list.getByRole('button', { name: '관리', exact: true }).click()
+  await list.getByRole('button', { name: '장소 전체 관리', exact: true }).click()
+}
 const listToggle = page => page.locator('.record-map-sidebar__header').getByRole('button', { name: /^목록 (열기|접기)$/ })
 
 test('the amount panel stays usable in record map dialogs', async ({ page }) => {
@@ -78,7 +87,7 @@ test('the amount panel stays usable in record map dialogs', async ({ page }) => 
   await expectPanelUsable(page, 'map share dialog')
   await page.goto('/#travel')
   await page.reload()
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await expect(page.locator('.record-map-sidebar__header')).toBeVisible()
   const add = page.getByRole('button', { name: '＋ 장소 추가', exact: true })
   if (!await add.isVisible()) await page.locator('.record-map-add > summary').click()
@@ -180,7 +189,9 @@ for (const theme of ['default', 'toss']) {
       await expectUncovered(page.getByRole('combobox', { name: '장소·주소 검색' }), '검색')
     })
 
-    test('the new place card keeps save, attribution, its pin and the navigation free', async ({ page }) => {
+    for (const narrow of [false, true]) test(`the new place card keeps save, attribution, its pin and the navigation free${narrow ? ' at 1024x768' : ''}`, async ({ page }, info) => {
+      test.skip(narrow && info.project.name.includes('mobile'), 'desktop width')
+      if (narrow) await page.setViewportSize({ width: 1024, height: 768 })
       await signedIn(page, theme)
       await page.goto('/#travel')
       await expect(page.locator('.unified-map')).toHaveAttribute('aria-busy', 'false')
@@ -191,6 +202,12 @@ for (const theme of ['default', 'toss']) {
       for (const fullscreen of [false, true]) {
         if (fullscreen) await page.getByRole('button', { name: '전체 화면', exact: true }).click()
         await expectUncovered(card.getByRole('button', { name: '저장', exact: true }), '저장')
+        await expect.poll(() => page.evaluate(() => {
+          const pet = document.querySelector('.pet-companion__dock')
+          if (!pet?.getClientRects().length) return false
+          const a = pet.getBoundingClientRect(), b = document.querySelector('.map-sheet--card').getBoundingClientRect()
+          return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        }), { message: 'pet on the new place card' }).toBe(false)
         await expectUncovered(page.locator('.leaflet-control-attribution').first(), '출처')
         await expectUncovered(page.locator('.leaflet-marker-icon[title^="검색 후보 새"]'), '새 핀')
         for (const name of ['지도 축소', '지도 확대', '전체 보기']) await expectUncovered(page.getByRole('button', { name, exact: true }), name)
@@ -198,10 +215,66 @@ for (const theme of ['default', 'toss']) {
       }
     })
 
+    test('the record list and the place card keep attribution and navigation free', async ({ page }, info) => {
+      // The narrowest desktop width in the plan: there the card reaches under the pet's corner.
+      if (!info.project.name.includes('mobile')) await page.setViewportSize({ width: 1024, height: 768 })
+      await signedIn(page, theme)
+      await page.route('**/api/record-map/overview**', route => route.fulfill({ json: publicOverview }))
+      await page.route('**/api/record-map/map**', route => route.fulfill({ json: publicOverview }))
+      await page.route('**/api/record-map/viewport**', route => route.fulfill({ json: publicOverview }))
+      await page.goto('/#travel')
+      await expect(page.locator('.unified-map')).toHaveAttribute('aria-busy', 'false')
+      await expect(page.locator('.pet-companion__dock')).toHaveCount(1)
+      const list = page.getByRole('region', { name: '목록', exact: true })
+      const toggle = page.getByRole('button', { name: '목록', exact: true })
+      const card = page.getByRole('region', { name: '선택한 지도 항목' })
+      const free = async stage => {
+        await expectUncovered(page.locator('.leaflet-control-attribution').first(), `${stage} 출처`)
+        for (const name of ['지도 축소', '지도 확대', '전체 보기']) await expectUncovered(page.getByRole('button', { name, exact: true }), `${stage} ${name}`)
+        await expectUncovered(page.locator('.unified-map__navigation .amount-privacy-control > summary'), `${stage} 금액 컨트롤`)
+      }
+      for (const fullscreen of [false, true]) {
+        if (fullscreen) await page.getByRole('button', { name: '전체 화면', exact: true }).click()
+        if (!await list.count()) {
+          await expectUncovered(toggle, '목록 단추')
+          await toggle.click()
+        }
+        await free('목록')
+        // A fullscreen map is a dialog, whose section rule must not let pins show through the sheet.
+        await expect(list, '목록 바탕').not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expectUncovered(list.getByRole('button', { name: '관리', exact: true }), '관리')
+        await list.getByRole('button', { name: /서울 카페/ }).click()
+        await free('카드')
+        await expect(card, '카드 바탕').not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        for (const name of ['닫기', '자세히', '지도에 담기']) await expectUncovered(card.getByRole('button', { name, exact: true }), `카드 ${name}`)
+        // The pet steps up out of the card's corner; fullscreen and a phone's card hide it.
+        await expect.poll(() => page.evaluate(() => {
+          const pet = document.querySelector('.pet-companion__dock')
+          if (!pet?.getClientRects().length) return false
+          const a = pet.getBoundingClientRect(), b = document.querySelector('.map-item-card').getBoundingClientRect()
+          return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        }), { message: 'pet on the card' }).toBe(false)
+        await card.getByRole('button', { name: '닫기', exact: true }).click()
+        await expect(card).toHaveCount(0)
+      }
+    })
+
+    test('a short phone keeps the navigation, the amount control and 목록 clear of the pet', async ({ page }, info) => {
+      test.skip(!info.project.name.includes('mobile'), 'phone only')
+      await page.setViewportSize({ width: 320, height: 640 })
+      await signedIn(page, theme)
+      await page.goto('/#travel')
+      await expect(page.locator('.pet-companion__dock')).toBeVisible()
+      for (const name of ['지도 축소', '지도 확대', '전체 보기', '전체 화면', '추가']) await expectUncovered(page.getByRole('button', { name, exact: true }), name)
+      await expectUncovered(page.getByRole('button', { name: '목록', exact: true }), '목록')
+      await expectUncovered(page.locator('.unified-map__navigation .amount-privacy-control > summary'), '금액 컨트롤')
+      await expectUncovered(page.locator('.leaflet-control-attribution').first(), '출처')
+    })
+
     test('the place dialog save button is free', async ({ page }) => {
       await signedIn(page, theme)
       await page.goto('/#travel')
-      await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+      await openPlaces(page)
       const add = page.getByRole('button', { name: '＋ 장소 추가', exact: true })
       await expect(page.locator('.record-map-sidebar__header')).toBeVisible()
       if (!await add.isVisible()) await page.locator('.record-map-add > summary').click()

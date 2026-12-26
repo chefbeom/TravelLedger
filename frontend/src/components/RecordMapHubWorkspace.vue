@@ -175,5 +175,10 @@ const legacyRoute = computed(() => props.route === 'travel' ? 'my-map' : props.r
   :global(html body:has(.record-map-hub) .app-shell .topbar > .topbar__actions .button) { width: auto !important; flex: 0 0 auto !important; }
   :global(body:has(.record-map-hub) .topbar__nav) { width: 100% !important; gap: 3px !important; padding: 0 !important; }
   :global(body:has(.record-map-hub) .topbar__nav-button) { min-height: 34px !important; padding: 5px 8px !important; font-size: 12px !important; }
+  /* The map starts within 128px: the brand shares its row with the account buttons. */
+  :global(html body:has(.record-map-home) .app-shell .topbar) { flex-direction: row !important; align-items: center !important; row-gap: 2px !important; padding: 4px 8px !important; }
+  :global(html body:has(.record-map-home) .app-shell .topbar > .topbar__copy) { flex: 1 1 0 !important; width: auto !important; margin: 0 !important; padding: 0 !important; }
+  :global(html body:has(.record-map-home) .app-shell .topbar > .topbar__actions) { order: 1; }
+  :global(html body:has(.record-map-home) .app-shell .topbar > .topbar__nav) { order: 2; flex: 1 0 100% !important; min-height: 0 !important; }
 }
 </style>

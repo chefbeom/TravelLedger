@@ -16,13 +16,18 @@ import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
 import TravelMapPanel from './TravelMapPanel.vue'
 import RecordMapDialog from './RecordMapDialog.vue'
 import RecordMapSidebar from './RecordMapSidebar.vue'
+import PlaceCard from './record-map/PlaceCard.vue'
 import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import { notifyOverlayLayout } from '../lib/overlayLayout'
+import { pushEscape } from '../lib/integratedCalendarEscape'
 
 const props = defineProps({ token: { type: String, default: '' }, publicView: Boolean, placeFocusRequest: Object, calendarGrantId: [String, Number], embedded: Boolean, initialAction: { type: String, default: '' }, initialPhotos: { type: Array, default: () => [] }, initialPoint: Object, initialPlace: Object, initialCollectionId: [String, Number] })
 const emit = defineEmits(['open-travel', 'place-focus-consumed', 'initial-action-consumed', 'records-changed'])
 function recordsChanged(payload) { if (props.embedded) payload ? emit('records-changed', payload) : emit('records-changed') }
 const readOnly = computed(() => props.publicView || Boolean(props.token))
+// The `#record-map-share/<token>` page only. The calendar overlay also passes public-view
+// (with a calendar grant), and the owner's screen passes neither.
+const publicPage = computed(() => props.publicView && !props.calendarGrantId && !props.embedded)
 const snapshot = ref({ places: [], collections: [], visits: [], totalPlaces: 0, totalPages: 0 })
 const listSnapshot = ref({ places: [], collections: [], visits: [], totalPlaces: 0, totalPages: 0 })
 const filters = reactive({ collectionId: '', state: 'ALL', from: '', to: '', q: '', page: 0 })
@@ -39,7 +44,7 @@ const actionsTarget = computed(() => sidebarOpen.value ? sidebarActionsAnchor.va
 const rootClass = computed(() => ({
   'record-map-workspace--readonly': readOnly.value,
   'record-map-workspace--embedded': Boolean(props.calendarGrantId),
-  'record-map-workspace--shared': Boolean(props.token) && !props.calendarGrantId,
+  'record-map-workspace--public': publicPage.value,
 }))
 const selectedPlaceId = ref(null), selectedPhotoId = ref(null), selectedMarkerId = ref(null)
 const mapRef = ref(null), focusTarget = ref(null), fitKey = ref(0)
@@ -93,6 +98,7 @@ const dialogTitle = computed(() => ({ place: placeForm.id ? '장소 수정' : '�
 async function load() {
   const sequence = ++requestSequence
   ++listSequence
+  const reload = snapshot.value.places.length > 0 || Object.values(filters).some(value => value && value !== 'ALL')
   loading.value = true
   error.value = ''
   try {
@@ -106,6 +112,8 @@ async function load() {
     listSnapshot.value = list
     if (!allPlaces.value.some(p => p.id === selectedPlaceId.value)) selectedPlaceId.value = null
     fitKey.value++
+    // The public map keeps the visitor's view on late data, so a filter or refresh fits here.
+    if (publicPage.value && reload) nextTick(() => { if (sequence === requestSequence) mapRef.value?.fitToAll() })
   } catch (e) {
     if (sequence !== requestSequence) return
     error.value = e.message
@@ -204,7 +212,8 @@ function refreshFrame() {
     // The document position is stable while scrolling; viewport-relative top is not.
     // Using the latter grows the map on each scroll and creates more scroll space.
     const documentTop = Math.max(0, frameRef.value.getBoundingClientRect().top + window.scrollY)
-    frameHeight.value = Math.max(280, Math.floor(window.innerHeight - documentTop - 12))
+    // The public map runs to the bottom of the screen; 6px keeps its border visible.
+    frameHeight.value = Math.max(280, Math.floor(window.innerHeight - documentTop - (publicPage.value ? 6 : 12)))
   }
 }
 // The collapsed list sits at the bottom of the map; the pet has to move when it changes.
@@ -427,6 +436,71 @@ function deletePhoto(photo) {
   if (!window.confirm('이 첨부 사진을 삭제할까요?')) return
   act(async () => { await api.deletePhoto(Number(photo.id.split(':')[1])); recordsChanged(); await load(); await loadDetail(detailPage.value); modal.value = 'detail' })
 }
+// --- public page: the list sheet and the card of the chosen place --------------------
+const cardOpen = ref(false)
+const sidebarRef = ref(null), cardRef = ref(null)
+let cardFromList = false, listScroll = 0
+const cardVisible = computed(() => publicPage.value && cardOpen.value && Boolean(selectedPlace.value))
+// PlaceCard shows only `자세히` for a shared item, which is all a read-only page may offer.
+const cardItem = computed(() => {
+  const place = selectedPlace.value
+  if (!place) return null
+  return { sourceLayer: 'sharedTrips', id: place.id, title: place.name,
+    planName: [place.country, place.region].filter(Boolean).join(' · '),
+    region: place.visited ? '방문한 곳' : '가고 싶은 곳',
+    thumbnail: firstPhotoIndex.value.get(place.id) || '' }
+})
+async function choosePlace(place) {
+  if (!publicPage.value) { focusPlace(place); return }
+  listScroll = sidebarRef.value?.scrollPosition() ?? 0
+  cardFromList = true
+  cardOpen.value = true
+  focusPlace(place)
+  await nextTick()
+  cardRef.value?.focus()
+}
+// The amount panel is above the list and the card, so Escape closes it first.
+function closePrivacyPanel() {
+  const panel = document.activeElement?.closest('.amount-privacy-control[open]')
+  if (!panel) return false
+  panel.open = false
+  panel.querySelector('summary')?.focus()
+  return true
+}
+async function closeCard() {
+  if (!cardOpen.value || closePrivacyPanel()) return
+  const fromList = cardFromList, id = selectedPlaceId.value
+  cardOpen.value = false
+  selectedPlaceId.value = null; selectedPhotoId.value = null; selectedMarkerId.value = null
+  if (fromList && compact.value) sidebarOpen.value = true
+  await nextTick()
+  if (fromList) sidebarRef.value?.restoreList(listScroll, id)
+  else frameRef.value?.querySelector('.record-map-tools__fit')?.focus({ preventScroll: true })
+}
+// A tap on the empty map (or the preview's ×) drops the selection without moving focus,
+// unless the focus was on the card that goes away.
+function clearSelection() {
+  if (cardVisible.value && document.activeElement?.closest('.map-item-card')) { closeCard(); return }
+  cardOpen.value = false
+  selectedPlaceId.value = null; selectedPhotoId.value = null; selectedMarkerId.value = null
+}
+watch(selectedPlaceId, id => { if (id == null) cardOpen.value = false })
+
+function closeList() {
+  if (closePrivacyPanel()) return
+  sidebarOpen.value = false
+  nextTick(() => sidebarRef.value?.focusToggle())
+}
+// Newest layer closes first: the list, then the card, then the detail dialog above it.
+let popListEscape = null, popDialogEscape = null
+watch(() => publicPage.value && compact.value && sidebarOpen.value, open => {
+  popListEscape?.(); popListEscape = open ? pushEscape(closeList) : null
+})
+watch(() => publicPage.value && Boolean(modal.value), open => {
+  popDialogEscape?.(); popDialogEscape = open ? pushEscape(() => { if (!closePrivacyPanel()) closeDialog() }) : null
+}, { flush: 'post' })
+onBeforeUnmount(() => { popListEscape?.(); popDialogEscape?.() })
+
 function selectPlace(item) {
   if (item?.recordMapLocation) { focusLocation(item); return }
   const id = placeIdFromMapItem(item)
@@ -435,6 +509,8 @@ function selectPlace(item) {
   selectedPlaceId.value = Number(id)
   selectedPhotoId.value = item.mediaId || item.representativeMediaId || null
   selectedMarkerId.value = selectedPhotoId.value ? null : 'place:' + id
+  if (publicPage.value && !cardOpen.value) { cardFromList = false; cardOpen.value = true }
+  else if (publicPage.value) cardFromList = false
   if (compact.value) sidebarOpen.value = false
   nextTick(() => {
     const card = frameRef.value?.querySelector(`[data-place-id="${Number(id)}"]`)
@@ -576,7 +652,7 @@ onBeforeUnmount(() => {
         <input ref="photoInput" type="file" accept="image/*" multiple hidden @change="photoPicked" />
       </div></details></div></Teleport>
     <header v-if="readOnly" class="panel record-map-header">
-      <div><h2>{{ snapshot.title || '공유 지도' }}</h2><span class="record-map-note">공유된 자료 · 읽기 전용</span></div>
+      <div><h2 :title="publicPage ? snapshot.title || '공유 지도' : null">{{ snapshot.title || '공유 지도' }}</h2><span class="record-map-note">공유된 자료 · 읽기 전용</span></div>
       <AmountPrivacySlot v-if="publicView && !calendarGrantId" page />
     </header>
     <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
@@ -589,23 +665,26 @@ onBeforeUnmount(() => {
     </div>
     <div v-else ref="frameRef" class="record-map-frame" :style="{ '--record-map-height': frameHeight + 'px' }">
     <TravelMyMapClusterPanel ref="mapRef" active workspace-layout include-record-markers :workspace-sidebar-open="sidebarOpen" :overlay-revision="String(sidebarOpen) + view + String(compact)" :markers="data.markers" :photo-pins="data.photoPins" :photo-clusters="data.photoClusters"
-      :display-mode="displayMode" :fit-request-key="fitKey" :focus-target="focusTarget" :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId"
+      :preserve-user-view="publicPage" :display-mode="displayMode" :fit-request-key="fitKey" :focus-target="focusTarget" :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId"
       :selected-cluster-id="selectedPlaceId ? 'place:' + selectedPlaceId : null"
-      :enable-pick-location="pickMode && !readOnly" @pick-location="pickPoint" @select-marker="selectPlace" @select-cluster="selectPlace" @select-photo-pin="selectPlace" @preview-cluster="mapPreviewOpen" @clear-selection="selectedPlaceId = null; selectedPhotoId = null; selectedMarkerId = null">
+      :enable-pick-location="pickMode && !readOnly" @pick-location="pickPoint" @select-marker="selectPlace" @select-cluster="selectPlace" @select-photo-pin="selectPlace" @preview-cluster="mapPreviewOpen" @clear-selection="clearSelection">
       <template #navigation="controls">
         <nav class="record-map-tools" aria-label="지도 도구 모음">
           <div v-if="!readOnly" ref="mapActionsAnchor"></div>
           <div class="record-map-tools__zoom"><button class="button" type="button" aria-label="지도 축소" @click="controls.zoomOut">−</button><strong class="travel-cluster-map__zoom">{{ controls.zoom }}</strong><button class="button" type="button" aria-label="지도 확대" @click="controls.zoomIn">＋</button></div>
-          <button class="button" type="button" @click="controls.fitAll">전체 보기</button><button class="button" type="button" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
+          <button class="button record-map-tools__fit" type="button" @click="controls.fitAll">전체 보기</button><button class="button" type="button" @click="controls.toggleFullscreen">{{ controls.isFullscreen ? '전체 화면 종료' : '전체 화면' }}</button>
           <details><summary>표시 설정</summary><div class="record-map-tools__settings"><button class="button" @click="displayMode = displayMode === 'cluster' ? 'pin' : 'cluster'">{{ displayMode === 'cluster' ? '핀' : '사진 묶음' }}</button><button v-if="!readOnly" class="button" :aria-pressed="pickMode" @click="pickMode = !pickMode">{{ pickMode ? '핀 위치를 눌러 주세요' : '지도에 핀 찍기' }}</button><button class="button" @click="load" :disabled="loading">새로고침</button></div></details>
           <AmountPrivacySlot v-if="!publicView && !calendarGrantId" class="record-map-tools__privacy" :page="!controls.isFullscreen" />
+          <!-- Fullscreen hides the page header, so the public map docks the amount control here. -->
+          <AmountPrivacySlot v-if="publicPage && controls.isFullscreen" class="record-map-tools__privacy" />
         </nav>
       </template>
-      <template #workspace-overlays>
-        <RecordMapSidebar :open="sidebarOpen" :tab="view" :read-only="readOnly" :busy="busy" :loading="loading || listLoading" :filters="filters" :snapshot="listSnapshot" :places="listPlaces" :visits="diaryVisits" :selected="selectedPlace"
+      <template #workspace-overlays="{ isFullscreen }">
+        <RecordMapSidebar ref="sidebarRef" v-show="!(cardVisible && compact)" :public-page="publicPage" :open="sidebarOpen" :tab="view" :read-only="readOnly" :busy="busy" :loading="loading || listLoading" :filters="filters" :snapshot="listSnapshot" :places="listPlaces" :visits="diaryVisits" :selected="selectedPlace"
           :search-mode="searchMode" :search-text="searchText" :locations="locationResults" :location-loading="locationLoading" :location-message="locationMessage" :location-provider="locationProvider"
           :selected-location-id="foundLocation?.id" :suggestions="suggestions" :related-queries="relatedQueries" :map-limits="snapshot"
-          @toggle="sidebarOpen = !sidebarOpen" @tab="switchTab" @search-text="updateSearch" @search-mode="changeSearchMode" @search="submitSearch" @filter="setFilter" @collection="selectCollection" @select="focusPlace" @detail="openDetail" @photo="openPhoto" @location="focusLocation" @save-location="saveLocation" @related="searchRelated" @page="filters.page = $event" @collections="beginCollections" @share="beginShare"><template #actions><div v-if="!readOnly" ref="sidebarActionsAnchor"></div><!-- On phones the open list hides the map toolbar, so the amount control moves here. --><AmountPrivacySlot v-if="compact && sidebarOpen && !publicView && !calendarGrantId" page /></template></RecordMapSidebar>
+          @toggle="sidebarOpen = !sidebarOpen" @tab="switchTab" @search-text="updateSearch" @search-mode="changeSearchMode" @search="submitSearch" @filter="setFilter" @collection="selectCollection" @select="choosePlace" @detail="openDetail" @photo="openPhoto" @location="focusLocation" @save-location="saveLocation" @related="searchRelated" @page="filters.page = $event" @collections="beginCollections" @share="beginShare"><template #actions><div v-if="!readOnly" ref="sidebarActionsAnchor"></div><!-- On phones the open list hides the map toolbar, so the amount control moves here. --><AmountPrivacySlot v-if="compact && sidebarOpen && !publicView && !calendarGrantId" page /><AmountPrivacySlot v-if="compact && sidebarOpen && publicPage && isFullscreen" /></template></RecordMapSidebar>
+        <PlaceCard v-if="cardVisible" ref="cardRef" :item="cardItem" kind="place" data-pet-keepout @details="openDetail(selectedPlace)" @close="closeCard" />
       </template>
     </TravelMyMapClusterPanel>
     </div>
@@ -697,6 +776,8 @@ onBeforeUnmount(() => {
             <div v-if="selectedPlaceCollections.length" class="record-map-chip-row" role="list" aria-label="속한 모음"><span v-for="c in selectedPlaceCollections" :key="c.id" class="record-map-chip" role="listitem"><i :style="{ background: c.colorHex }"></i>{{ c.name }}</span></div>
             <p v-if="selectedPlace.memo" class="record-map-memo">{{ selectedPlace.memo }}</p>
             <div v-if="!readOnly" class="record-map-actions"><button class="button" @click="editPlace(selectedPlace)">장소·모음 수정</button><button class="button button--primary" @click="beginVisit()">방문 기록 남기기</button><button class="button button--danger" @click="deletePlace(selectedPlace)" :disabled="busy">장소 삭제</button></div>
+            <!-- A link without visits says nothing about them on the public page. -->
+            <template v-if="!publicPage || snapshot.visitsIncluded">
             <h3>사진과 방문 기록</h3><p v-if="detailLoading" role="status">방문 기록을 불러오는 중입니다.</p>
             <article v-for="visit in detailVisits" :key="visit.id" class="record-map-visit">
               <header><div><strong>{{ visit.title }}</strong><p>{{ visit.date || '날짜 미지정' }} {{ visit.time?.slice(0, 5) }}<span v-if="visit.travelPlanName"> · {{ visit.travelPlanName }}</span></p></div><div v-if="!readOnly && visit.id.startsWith('visit:')" class="record-map-actions"><button class="button" @click="beginVisit(visit)">수정</button><button class="button button--danger" @click="deleteVisit(visit)" :disabled="busy">삭제</button></div></header>
@@ -704,8 +785,9 @@ onBeforeUnmount(() => {
               <div class="record-map-photo-grid"><button v-for="photo in visit.photos" :key="photo.id" type="button" @click="openPhoto(photo, visit)"><img :src="buildThumbnailUrl(photo.photoUrl, 'mini')" :alt="photo.name" width="100" height="110" decoding="async" loading="lazy" /></button></div>
               <small v-if="visit.id.startsWith('travel:')">연결된 여행 원본 기록입니다. 여행 화면에서 수정할 수 있습니다.</small>
             </article>
-            <p v-if="!detailVisits.length && !detailLoading">아직 방문 기록이 없습니다. 가고 싶은 장소로 보관하거나 첫 방문을 남겨보세요.</p>
+            <p v-if="!detailVisits.length && !detailLoading">{{ publicPage ? '아직 방문 기록이 없습니다.' : '아직 방문 기록이 없습니다. 가고 싶은 장소로 보관하거나 첫 방문을 남겨보세요.' }}</p>
             <div v-if="!readOnly && (detailPage > 0 || detailHasMore)" class="record-map-pagination"><button class="button" :disabled="!detailPage || detailLoading" @click="loadDetail(detailPage - 1)">이전 기록</button><span>{{ detailPage + 1 }}페이지</span><button class="button" :disabled="!detailHasMore || detailLoading" @click="loadDetail(detailPage + 1)">다음 기록</button></div>
+            </template>
           </div>
 
           <div v-else-if="modal === 'photo' && selectedPhoto" class="record-map-form">
@@ -758,10 +840,30 @@ onBeforeUnmount(() => {
 .record-map-tools summary { cursor:pointer; text-align:center; padding:8px 0; font-size:.74rem; white-space:nowrap; }
 .record-map-tools__settings { display:grid; gap:5px; }
 .record-map-tools__privacy { justify-self:center; }
+/* Public share page: one header line, then the map down to the bottom of the screen. */
+:global(body:has(.record-map-workspace--public) .app-shell) { padding-bottom:0 !important; }
+:global(html body .app-shell .record-map-workspace--public) { gap:4px !important; }
+.record-map-workspace--public .record-map-header { flex-wrap:nowrap; box-sizing:border-box; height:52px; margin:0; padding:3px 6px 3px 12px !important; }
+.record-map-workspace--public .record-map-header > div { flex:1 1 auto; flex-wrap:nowrap; }
+.record-map-workspace--public .record-map-header h2 { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.3; }
+.record-map-workspace--public .record-map-header .record-map-note { flex:0 0 auto; white-space:nowrap; }
+.record-map-workspace--public .record-map-frame :deep(.map-item-card.map-sheet--bottom-right) { bottom:28px; }
+/* The card replaces the map's own preview bubble. The empty box stays at the pin, so the map
+   does not pan to make room for a bubble (a pin choice must not move the map). */
+.record-map-workspace--public .record-map-frame :deep(.travel-map-pin-popup) { visibility:hidden; pointer-events:none; }
+.record-map-workspace--public .record-map-frame :deep(.travel-map-pin-popup > *) { display:none; }
 @media(max-width:760px) {
-  :global(body:has(.record-map-workspace--shared) .app-shell) { padding-top:0 !important; }
-  :global(body:has(.record-map-workspace--shared) .theme-switcher) { position:static !important; padding:4px 8px !important; margin:0 !important; min-height:0 !important; justify-content:flex-end; }
-  :global(body:has(.record-map-workspace--shared) .theme-switcher button) { min-height:30px !important; padding:4px 7px !important; font-size:11px !important; }
+  :global(body:has(.record-map-workspace--public) .app-shell) { padding-top:0 !important; }
+  :global(body:has(.record-map-workspace--public) .theme-switcher) { position:static !important; box-sizing:border-box; min-height:0 !important; margin:0 !important; padding:0 8px !important; justify-content:flex-end; }
+  :global(body:has(.record-map-workspace--public) .theme-switcher__actions) { flex-wrap:nowrap !important; }
+  :global(body:has(.record-map-workspace--public) .layout-mode-toggle) { padding:0 !important; border:0 !important; }
+  :global(html body:has(.record-map-workspace--public) .app-shell .theme-switcher button) { box-sizing:border-box; height:44px; min-height:44px !important; min-width:44px; }
+  :global(html body .app-shell .record-map-workspace--public) { gap:2px !important; }
+  .record-map-workspace--public .record-map-header { height:50px; padding:2px 4px 2px 10px !important; }
+  .record-map-workspace--public .record-map-header h2 { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; white-space:normal; font-size:.92rem; line-height:1.2; }
+  .record-map-workspace--public .record-map-header .record-map-note { font-size:.72rem; }
+  /* The sheets stop above the attribution line. */
+  .record-map-workspace--public .record-map-frame :deep(.map-item-card.map-sheet--bottom-right) { left:8px; right:8px; bottom:26px; width:auto; max-height:min(45dvh, calc(100% - 34px)); padding-bottom:0; }
   .record-map-frame :deep(.travel-map--record-workspace > .travel-map__toolbar) { top:8px !important; right:8px !important; left:8px !important; }
   .record-map-frame :deep(.travel-map--record-workspace.travel-map--sidebar-expanded > .travel-map__toolbar) { display:none !important; }
   .record-map-tools { width:100%; padding:5px; grid-template-columns:repeat(4,minmax(0,1fr)); }
@@ -774,6 +876,9 @@ onBeforeUnmount(() => {
   .record-map-tools .button { min-height:44px !important; }
   .record-map-tools summary { min-height:44px; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:0 !important; }
   .record-map-header { padding:6px 10px !important; min-height:0 !important; }
+  .record-map-workspace--public .record-map-tools { grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr)); }
+  .record-map-workspace--public .record-map-tools > * { grid-column:auto; }
+  .record-map-workspace--public .record-map-tools > .record-map-tools__privacy { grid-column:1 / -1; justify-self:end; }
 }
 .record-map-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .record-map-actions > * { flex-shrink: 0; }

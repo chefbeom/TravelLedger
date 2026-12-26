@@ -8,6 +8,9 @@ import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import MapSearchBox from './record-map/MapSearchBox.vue'
 import MapAddMenu from './record-map/MapAddMenu.vue'
 import PlaceQuickCard from './record-map/PlaceQuickCard.vue'
+import PlaceCard from './record-map/PlaceCard.vue'
+import RecordListPanel from './record-map/RecordListPanel.vue'
+import { placeRows, routeRows, selectionKey, tripBounds, tripRows } from '../lib/recordMapList.js'
 import { createDraft, draftMarkers, draftToMemoryPayload, draftToPlacePayload, DRAFT_MARKER_ID } from '../lib/placeDraft.js'
 import { SEARCH_COPY, searchNear } from '../lib/diaryPlaceSearch.js'
 import { pushEscape, runTopEscape } from '../lib/integratedCalendarEscape.js'
@@ -15,8 +18,7 @@ import { buildLocationMarkers } from '../lib/recordMapView.js'
 import { usePersonalRecordMaps, filterPersonalMap } from '../lib/personalRecordMaps.js'
 import { recordMapApi } from '../lib/recordMapApi.js'
 import { fetchLayoutSetting, saveLayoutSetting, fetchTravelMyMapOverview, fetchTravelMyMapPhotoCluster, fetchTravelPortfolio, fetchCalendarPlaceSource, createTravelMemory, requestRecordMap } from '../lib/api.js'
-import { normalizeTravelMapPhoto, travelMapRouteSummary } from '../lib/travelMapDetails.js'
-import { formatDate } from '../lib/uiFormat.js'
+import { normalizeTravelMapPhoto } from '../lib/travelMapDetails.js'
 import { HOME_DEFAULTS, HOME_SCOPE, normalizeHomePreferences, toCanvasLayers, fromCanvasLayers, resolveSavedView, HOME_VIEW_PRESETS, buildHomeMapLayers, normalizeHomeViewport, runHomeRequest } from '../lib/recordMapHomeLayers.js'
 
 const props = defineProps({ currentUser: { type: Object, default: null }, pendingShares: { type: Number, default: 0 }, dockOpen: Boolean })
@@ -30,7 +32,9 @@ const personalOpen = ref(false), hydrated = ref({ places: [], visits: [] })
 // Places saved or chosen from the search just now; they may lie outside the current viewport answer.
 const PINNED_MAX = 20
 const pinnedPlaces = ref([]), revealedPlace = ref(null)
-const catalog = computed(() => ({ PLACE: [...new Map([...(overviewPlaces?.places || []), ...(places.value?.places || []), ...hydrated.value.places, ...pinnedPlaces.value].map(row => [String(row.id), row])).values()], COLLECTION: overviewPlaces?.collections || places.value?.collections || [], TRAVEL_PLAN: travelPlans.value, INDEPENDENT_ROUTE: independentRoutes.value }))
+// Places found by the search of the personal map panel; they may be on no page loaded here.
+const searchedPlaces = ref([])
+const catalog = computed(() => ({ PLACE: [...new Map([...(overviewPlaces?.places || []), ...(places.value?.places || []), ...searchedPlaces.value, ...hydrated.value.places, ...pinnedPlaces.value].map(row => [String(row.id), row])).values()], COLLECTION: overviewPlaces?.collections || places.value?.collections || [], TRAVEL_PLAN: travelPlans.value, INDEPENDENT_ROUTE: independentRoutes.value }))
 const personal = usePersonalRecordMaps({ getCatalog: () => catalog.value })
 const { maps: personalMaps, selectedMapId: personalMapId, busy: personalBusy, error: personalError, notice: personalNotice } = personal
 const selectedPersonalMap = computed(() => personalMaps.value.find(row => String(row.id) === String(personalMapId.value)) || null)
@@ -154,12 +158,16 @@ const tripOptions = computed(() => {
   const list = [...(trips.value?.markers || []), ...(trips.value?.photoPins || []), ...(trips.value?.photoClusters || []), ...(trips.value?.routes || [])]
   return [...new Map([...list.filter(row => row.planId != null).map(row => [String(row.planId), { id: String(row.planId), name: row.planName || `여행 ${row.planId}` }]), ...travelPlans.value.map(row => [String(row.id), { id: String(row.id), name: row.name || `여행 ${row.id}` }])]).values()]
 })
+// The saved-place pages of the list. Never search results or drafts.
+const emptyPlaceList = () => ({ places: [], visits: [], total: null, pages: 0, totalPages: 0 })
+const placeList = ref(emptyPlaceList())
 const placeMap = computed(() => {
   if (!showPlaces.value) return buildHomeMapLayers(null, null, {})
   const filter = personalFilter.value
   const configuredPlaces = filter && new Set(filter.PLACE)
   const placeRows = [...new Map([...(places.value?.places || []), ...(filter ? hydrated.value.places : []), ...pinnedPlaces.value].map(row => [String(row.id), row])).values()]
-  const visits = [...new Map([...(places.value?.visits || []), ...(filter ? hydrated.value.visits : [])].map(row => [String(row.id), row])).values()]
+  const pinnedIds = new Set(pinnedPlaces.value.map(row => String(row.id)))
+  const visits = [...new Map([...placeList.value.visits.filter(row => pinnedIds.has(String(row.placeId))), ...(places.value?.visits || []), ...(filter ? hydrated.value.visits : [])].map(row => [String(row.id), row])).values()]
   const filteredPlaces = { ...places.value, places: placeRows.filter(row => (!selectedCollection.value || (row.collectionIds || []).some(id => String(id) === selectedCollection.value)) && (!configuredPlaces || configuredPlaces.has(String(row.id)))), visits }
   return buildHomeMapLayers(filteredPlaces, null, { myPlaces: true })
 })
@@ -192,7 +200,8 @@ const data = computed(() => {
 // A place chosen from the search is shown even when a filter or the personal map would hide it.
 const revealedMarkers = computed(() => {
   const place = revealedPlace.value
-  if (!place || recordData.value.markers.some(row => row.sourceLayer === 'myPlaces' && String(row.recordMapPlaceId) === String(place.id))) return []
+  const shown = row => row.sourceLayer === 'myPlaces' && String(row.recordMapPlaceId) === String(place?.id)
+  if (!place || ['markers', 'photoPins', 'photoClusters'].some(key => recordData.value[key].some(shown))) return []
   return buildHomeMapLayers({ places: [place], visits: [] }, null, { myPlaces: true }).markers
 })
 const searchMarkers = computed(() => buildLocationMarkers(searchRows.value.map(row => ({ ...row, id: searchMarkerId(row), searchRow: row })), focusedSearchId.value))
@@ -362,6 +371,7 @@ async function initialize(user) {
   viewPreset.value = 'all'
   personal.resetSession(); personalFitPending = false; savedViewActive.value = false; mapNotice.value = ''; sharedRequest = null; hydrationSequence++; hydrated.value = { places: [], visits: [] }; personalOpen.value = false
   resetPlaceFlow()
+  resetList()
   closeViewer(); uploadTarget = null; setOverview(null)
   const session = ++epoch; refreshSequence++; travelPlans.value = []
   preferenceRevision++
@@ -420,7 +430,7 @@ watch(selectedPersonalMap, async map => {
   // Layer edits can turn an empty map into a filled one.
   if (!personalFitPending) mapNotice.value = ''
   const layers = (map.layers || []).filter(layer => layer.visible !== false)
-  const existing = new Map([...(overviewPlaces?.places || []), ...(places.value?.places || []), ...pinnedPlaces.value].map(row => [String(row.id), row]))
+  const existing = new Map([...(overviewPlaces?.places || []), ...(places.value?.places || []), ...searchedPlaces.value, ...pinnedPlaces.value].map(row => [String(row.id), row]))
   const reused = layers.filter(layer => layer.type === 'PLACE' && existing.has(String(layer.sourceId))).map(layer => existing.get(String(layer.sourceId)))
   const requests = layers.filter(layer => layer.type === 'PLACE' && !existing.has(String(layer.sourceId))).map(layer => () => fetchCalendarPlaceSource(layer.sourceId).then(source => ({ places: source?.place ? [source.place] : [], visits: [] })))
   requests.push(...layers.filter(layer => layer.type === 'COLLECTION').map(layer => () => recordMapApi.map({ state: 'ALL', collectionId: layer.sourceId })))
@@ -443,6 +453,7 @@ watch(selectedPersonalMap, async map => {
 async function refresh() {
   if (!validUser(props.currentUser)) return
   const session = epoch, sequence = ++refreshSequence
+  listRevision.value++
   const valid = () => session === epoch && sequence === refreshSequence
   const pinnedBefore = new Set(pinnedPlaces.value.map(row => String(row.id)))
   await Promise.all([
@@ -653,7 +664,10 @@ function onMapPointerDown(event) {
     menu: addOpen.value || personalOpen.value || Boolean(mapCanvas.value?.hasOpenMenu()) || Boolean(homeRoot.value?.querySelector('.map-search__popup')?.getClientRects().length),
     selection: Boolean(selection.value) || Boolean(mapElement.value?.querySelector('.travel-map-pin-popup')),
     draft: Boolean(draft.value),
+    // On a phone the list is a sheet over the map; on a desktop it is a panel beside it.
+    list: phone.value && listShown.value,
   }
+  if (homeRoot.value?.querySelector('.record-list-manage [aria-expanded="true"]')) tapState.menu = true
 }
 function onMapDoubleClick(event) {
   if (!event.target.closest?.('.travel-map__canvas') || event.target.closest('.leaflet-popup')) return
@@ -679,7 +693,8 @@ function onMapTap(point) {
   lastTap = { at: now, x: state.x ?? 0, y: state.y ?? 0 }
   if (tapTimer || again) { cancelTap(); return }
   if (draftSaving.value) return
-  if (state.menu || state.selection) {
+  if (state.menu || state.selection || state.list) {
+    if (state.list) hideList()
     addOpen.value = false; personalOpen.value = false; mapCanvas.value?.closeMenus()
     clearSelection()
     return
@@ -726,6 +741,11 @@ async function chooseMine(place) {
     if (session !== epoch) return
   }
   row ||= { id: place.id, name: place.name, latitude: place.latitude, longitude: place.longitude, collectionIds: [] }
+  await showPlace(row)
+}
+// Chosen from the search or the list: pinned and revealed, so no viewport answer or filter hides it.
+async function showPlace(row) {
+  const session = epoch
   searchRows.value = []; picking.value = false; autoFitHold.value = true; mapNotice.value = ''
   clearSelection()
   pinPlace(row)
@@ -741,18 +761,26 @@ function pinPlace(place) {
 function selectPlacePin(id) {
   return selectSavedPin(row => row.sourceLayer === 'myPlaces' && String(row.recordMapPlaceId) === String(id))
 }
+// A place with photos is drawn as a thumbnail instead of a plain pin.
 function selectSavedPin(match) {
-  const item = data.value.markers.find(match)
-  if (!item) return false
-  selection.value = { kind: 'marker', item }
-  selectedMarkerId.value = item.markerId ?? item.id
-  return true
+  const photos = effectiveDisplayMode.value === 'pin' ? ['photo', data.value.photoPins] : ['cluster', data.value.photoClusters]
+  for (const [kind, rows] of [['marker', data.value.markers], photos]) {
+    const item = rows.find(match)
+    if (!item) continue
+    selection.value = { kind, item }
+    if (kind === 'marker') selectedMarkerId.value = item.markerId ?? item.id
+    if (kind === 'photo') selectedPhotoId.value = item.mediaId
+    if (kind === 'cluster') selectedClusterId.value = item.id
+    return true
+  }
+  return false
 }
 
 function onFocusResult(row) { focusedSearchId.value = searchMarkerId(row) }
 function onSearchResults(rows) {
   searchRows.value = rows; focusedSearchId.value = null
   if (rows.length) autoFitHold.value = true
+  if (rows.length && phone.value) hideList()
 }
 
 function toggleAdd() { addOpen.value = !addOpen.value }
@@ -875,6 +903,176 @@ function closePersonal() {
 function chooseMap(id) { personal.select(id) }
 function onMapChoiceClick(event) { if (event.detail > 0) setTimeout(() => mapCanvas.value?.closeMenus(), 0) }
 
+// ---- the list beside the map and the one card for whatever is chosen ----
+const phoneQuery = window.matchMedia('(max-width: 760px)')
+const phone = ref(phoneQuery.matches)
+function onPhoneChange(event) { phone.value = event.matches }
+phoneQuery.addEventListener('change', onPhoneChange)
+const PAGE_SIZE = 30
+const listOpen = ref(!phoneQuery.matches), listTab = ref('places'), listQuery = ref('')
+const listLoading = ref(false), listError = ref(''), listRevision = ref(0)
+const listPanel = ref(null), placeCard = ref(null), listButton = ref(null)
+let listSequence = 0, listTimer = 0, listLoadedKey = '', listScroll = 0, reopenList = false, pickedFromList = false
+
+// The host dock, the route editor and the personal map panel take the list's place.
+const listShown = computed(() => listOpen.value && !props.dockOpen && !routeEditing.value && !personalOpen.value)
+const cardShown = computed(() => Boolean(selection.value) && !draft.value && !props.dockOpen && !routeEditing.value && !(phone.value && personalOpen.value))
+
+function resetList() {
+  clearTimeout(listTimer); listSequence++; listLoadedKey = ''; listScroll = 0; reopenList = false
+  placeList.value = emptyPlaceList(); searchedPlaces.value = []; listRevision.value++
+  listOpen.value = !phoneQuery.matches; listTab.value = 'places'; listQuery.value = ''; listLoading.value = false; listError.value = ''
+}
+async function loadPlaces(from, to) {
+  const sequence = ++listSequence, session = epoch, q = listQuery.value.trim()
+  const valid = () => sequence === listSequence && session === epoch
+  listLoading.value = true; listError.value = ''
+  const next = from ? { ...placeList.value } : emptyPlaceList()
+  try {
+    for (let page = from; page < to; page++) {
+      const result = await recordMapApi.overview({ q, page, size: PAGE_SIZE, state: 'ALL' })
+      if (!valid()) return
+      next.places = [...new Map([...next.places, ...(result?.places || [])].map(row => [String(row.id), row])).values()]
+      next.visits = [...new Map([...next.visits, ...(result?.visits || [])].map(row => [String(row.id), row])).values()]
+      next.totalPages = Number(result?.totalPages) || 0
+      next.total = result?.totalPlaces ?? next.places.length
+      next.pages = page + 1
+      if (next.pages >= next.totalPages) break
+    }
+    placeList.value = next
+  } catch {
+    if (valid()) { listError.value = '장소 목록을 불러오지 못했습니다.'; listLoadedKey = '' }
+  } finally { if (valid()) listLoading.value = false }
+}
+// Loaded while the list is on screen; a new word or a refresh of the records loads again.
+watch(() => [listShown.value, listQuery.value.trim(), listRevision.value, props.currentUser?.id], () => {
+  if (!listShown.value || !validUser(props.currentUser)) return
+  const key = `${epoch}:${listRevision.value}:${listQuery.value.trim()}`
+  if (key === listLoadedKey) return
+  const sameQuery = listLoadedKey.split(':').slice(2).join(':') === listQuery.value.trim()
+  const pages = sameQuery && listLoadedKey ? Math.max(1, placeList.value.pages) : 1
+  listLoadedKey = key
+  clearTimeout(listTimer); listSequence++; listLoading.value = true
+  listTimer = setTimeout(() => loadPlaces(0, pages), 250)
+})
+function morePlaces() { if (!listLoading.value) loadPlaces(placeList.value.pages, placeList.value.pages + 1) }
+function retryPlaces() { loadPlaces(0, Math.max(1, placeList.value.pages)) }
+
+// With a personal map chosen the list shows only what is on that map.
+const listRows = computed(() => {
+  const filter = personalFilter.value, query = listQuery.value
+  let placeItems
+  if (filter) {
+    const ids = new Set(filter.PLACE)
+    placeItems = placeRows({ places: catalog.value.PLACE.filter(row => ids.has(String(row.id))), visits: hydrated.value.visits }, { query })
+  } else placeItems = placeRows(placeList.value)
+  const planIds = filter && new Set(filter.TRAVEL_PLAN)
+  const tripItems = tripRows(travelPlans.value, trips.value, { query }).filter(row => !planIds || planIds.has(row.id))
+  return { places: placeItems, trips: tripItems, routes: routeRows(visibleRoutes.value, { query }) }
+})
+const listCounts = computed(() => ({
+  places: personalFilter.value ? listRows.value.places.length : placeList.value.total,
+  trips: listRows.value.trips.length, routes: listRows.value.routes.length,
+}))
+
+// The panel searched the server: keep what it found so that adding it passes the ownership check.
+function addCatalogPlaces(found) {
+  searchedPlaces.value = [...new Map([...searchedPlaces.value, ...found].map(row => [String(row.id), row])).values()]
+}
+
+function setListTab(tab) { listTab.value = tab; listScroll = 0 }
+function setListQuery(query) { listQuery.value = query; listScroll = 0 }
+function openList() {
+  reopenList = false; listOpen.value = true
+  nextTick(() => listPanel.value?.focus())
+}
+function hideList() { reopenList = false; listOpen.value = false }
+function closeList() {
+  hideList()
+  nextTick(() => listButton.value?.focus({ preventScroll: true }))
+}
+// Saved before the list leaves the screen and put back when it returns.
+watch(listShown, async shown => {
+  if (!shown) { listScroll = listPanel.value?.getScrollTop() ?? listScroll; return }
+  await nextTick()
+  listPanel.value?.setScrollTop(listScroll)
+})
+// On a phone the list and a card are never open together.
+watch(() => phone.value && Boolean(selection.value || draft.value || picking.value), async busy => {
+  if (busy) {
+    if (!listOpen.value) return
+    listScroll = listPanel.value?.getScrollTop() ?? listScroll
+    reopenList = pickedFromList
+    listOpen.value = false
+    return
+  }
+  if (!reopenList) return
+  reopenList = false; listOpen.value = true
+  const key = pickedFromList
+  await nextTick(); await nextTick()
+  if (key) listPanel.value?.focusRow(key)
+})
+
+async function selectRow(row) {
+  if (!closeDraft()) return
+  picking.value = false
+  pickedFromList = `${row.kind}:${row.id}`
+  const session = epoch
+  if (row.kind === 'place') await showPlace(row.raw)
+  else if (row.kind === 'route') {
+    clearSelection(); closeViewer()
+    selectItem('route', row.raw)
+    autoFitHold.value = true; mapNotice.value = ''
+    await nextTick()
+    if (session === epoch) mapCanvas.value?.focusRoute(row.raw)
+  } else {
+    clearSelection(); closeViewer(); searchRows.value = []
+    selection.value = { kind: 'trip', item: { id: `trip:${row.id}`, sourceLayer: 'myTrips', planId: row.id, title: row.title, secondary: row.secondary } }
+    autoFitHold.value = true; mapNotice.value = ''
+    await nextTick()
+    if (session === epoch) fitTrip(row.id)
+  }
+  if (session !== epoch || !phone.value) return
+  await nextTick()
+  placeCard.value?.focus()
+}
+// A pin chosen on the map is not a list choice: closing its card must not bring the list back.
+function selectPin(kind, item) { pickedFromList = false; selectItem(kind, item) }
+
+function fitTrip(planId) {
+  const bounds = tripBounds(trips.value, planId)
+  if (!bounds.length) return
+  autoFitHold.value = true
+  mapCanvas.value?.fitBounds(bounds)
+}
+function focusSelection() {
+  const { kind, item } = selection.value || {}
+  if (kind === 'route') mapCanvas.value?.focusRoute(item)
+  else if (item) fitTrip(item.planId)
+}
+function closeCard() {
+  const hadFocus = Boolean(placeCard.value?.$el?.contains?.(document.activeElement))
+  clearSelection()
+  if (hadFocus) restoreLostFocus()
+}
+async function addSelectionToMap(mapId) {
+  const source = quickAdd.value, map = personalMaps.value.find(row => String(row.id) === String(mapId))
+  if (!source || !map) return
+  const session = epoch
+  setError('link', ''); mapNotice.value = ''
+  const ok = await personal.addLayer(map.id, source.type, source.sourceId)
+  await nextTick()
+  if (session !== epoch) return
+  if (ok) mapNotice.value = `‘${map.name}’ 지도에 담았습니다.`
+  else setError('link', personalError.value || `‘${map.name}’ 지도에 담지 못했습니다.`)
+}
+// Escape closes the photo viewer before the card or the list under it.
+let popViewer = null
+watch(() => Boolean(viewerPhoto.value), open => {
+  popViewer?.(); popViewer = null
+  if (open) popViewer = pushEscape(closeViewer)
+})
+
 // In fullscreen the map's own Escape handler runs first and would leave fullscreen
 // with a card or a menu still open. This listener is registered before the map's.
 function onEscapeEarly(event) {
@@ -906,27 +1104,23 @@ async function saveDefaults() {
 watch([() => props.currentUser, () => props.currentUser?.id], ([user]) => { initialize(user); nextTick(() => { resizeMap(); if (mapElement.value?.parentElement) resizeObserver?.observe(mapElement.value.parentElement) }) }, { immediate: true, flush: 'sync' })
 watch([selection, () => places.value?.placesLimited, () => places.value?.visitsLimited, () => preferences.value.sharedTrips], async () => { await nextTick(); resizeMap() })
 onMounted(() => { resizeMap(); window.addEventListener('resize', resizeMap); window.addEventListener('focus', revalidateShared); window.addEventListener('record-shares-changed', revalidateShared); if (typeof ResizeObserver !== 'undefined') { resizeObserver = new ResizeObserver(resizeMap); if (mapElement.value?.parentElement) resizeObserver.observe(mapElement.value.parentElement) } })
-onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPicking?.(); window.removeEventListener('keydown', onEscapeEarly, true); viewerRequest++; sharedSequence++; viewportSequence++; clearTimeout(viewportTimer); window.removeEventListener('resize', resizeMap); window.removeEventListener('focus', revalidateShared); window.removeEventListener('record-shares-changed', revalidateShared); resizeObserver?.disconnect(); window.dispatchEvent(new CustomEvent('calen-route-leave-guard', { detail: { active: false } })) })
+onBeforeUnmount(() => { epoch++; clearTimeout(listTimer); popViewer?.(); phoneQuery.removeEventListener('change', onPhoneChange); cancelTap(); cardObserver?.disconnect(); popPicking?.(); window.removeEventListener('keydown', onEscapeEarly, true); viewerRequest++; sharedSequence++; viewportSequence++; clearTimeout(viewportTimer); window.removeEventListener('resize', resizeMap); window.removeEventListener('focus', revalidateShared); window.removeEventListener('record-shares-changed', revalidateShared); resizeObserver?.disconnect(); window.dispatchEvent(new CustomEvent('calen-route-leave-guard', { detail: { active: false } })) })
 </script>
 
 <template>
   <section ref="homeRoot" class="record-map-home" aria-label="통합 기록 지도">
-    <nav v-show="!mapFullscreen" class="record-map-home__nav" aria-label="기록 관리">
-      <button type="button" @click="leaveTo('open-places')">장소 관리</button>
-      <button type="button" @click="leaveTo('open-travel')">여행 관리</button>
-      <button type="button" @click="leaveTo('open-shares')">공유받은 여행<span v-if="pendingShares" class="record-share-badge" :aria-label="`승인 대기 ${pendingShares}건`">{{ pendingShares }}</span></button>
-    </nav>
     <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-controls">
     <div v-if="picking" class="record-map-home__add record-map-home__picking" role="group" aria-label="새 장소 위치 고르기" data-map-overlay data-pet-keepout>
       <p role="status">지도를 누르거나 위에서 검색하세요.</p>
       <button ref="centerButton" type="button" @click="placeAtCenter">지도 가운데에 놓기</button>
       <button type="button" @click="cancelPicking">취소</button>
     </div>
+    <button v-if="!listOpen && !picking" ref="listButton" type="button" class="record-map-home__list-button" data-map-overlay data-pet-keepout @click="openList"><span aria-hidden="true">☰ </span>목록</button>
     </Teleport>
     <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-dialog">
       <aside v-if="personalOpen" class="record-map-home__personal" data-map-overlay data-map-sheet>
         <header><strong>내 지도 관리</strong><button type="button" @click="closePersonal">닫기</button></header>
-        <PersonalRecordMapsPanel ref="personalPanel" :maps="personalMaps" :selected-map-id="personalMapId" :catalog="catalog" :quick-add="quickAdd" :busy="personalBusy" :error="personalError" :notice="personalNotice" @select="personal.select" @create="personal.create" @rename="personal.rename" @remove-map="personal.remove" @add-layer="personal.addLayer" @remove-layer="personal.removeLayer" @set-visible="personal.setVisible" @move-layer="personal.moveLayer" />
+        <PersonalRecordMapsPanel ref="personalPanel" :maps="personalMaps" :selected-map-id="personalMapId" :catalog="catalog" :quick-add="quickAdd" :busy="personalBusy" :error="personalError" :notice="personalNotice" @select="personal.select" @create="personal.create" @rename="personal.rename" @remove-map="personal.remove" @add-layer="personal.addLayer" @add-layers="personal.addLayers" @catalog-places="addCatalogPlaces" @remove-layer="personal.removeLayer" @set-visible="personal.setVisible" @move-layer="personal.moveLayer" />
       </aside>
     </Teleport>
     <p v-if="preferences.sharedTrips && sharedLimited" role="status">공유 여행이 많거나 경로가 길어 일부만 표시됩니다. 전체 내용은 공유받은 여행에서 확인하세요.</p>
@@ -934,19 +1128,6 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
     <div v-if="preferences.myPlaces && (places?.placesLimited || places?.visitsLimited)" role="status">
       <p v-if="places.placesLimited || viewportLimited">현재 지도 범위에 표시할 장소 또는 방문 기록이 많아 일부만 표시됩니다. 확대하거나 장소 상세에서 확인하세요.</p>
     </div>
-    <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-controls">
-    <div v-if="selection" class="record-map-home__selection" data-map-selection-controls role="region" aria-label="선택한 지도 항목">
-      <div class="record-map-home__selection-copy">
-        <strong>{{ selection.item.title || selection.item.placeName || '선택한 기록' }}</strong>
-        <small v-if="selection.kind === 'route'">{{ [selection.item.planName, selection.item.routeDate && formatDate(selection.item.routeDate), travelMapRouteSummary(selection.item)].filter(Boolean).join(' · ') }}</small>
-      </div>
-      <button v-if="selection.kind === 'route' && selection.item.points?.length >= 2" type="button" @click="mapCanvas?.focusRoute(selection.item)">지도에서 보기</button>
-      <button v-if="selection.kind === 'route' && selection.item.sourceLayer === 'myTrips' && selection.item.planId" type="button" @click="emit('advanced-playback', { planId: selection.item.planId })">여정 재생</button>
-      <button type="button" @click="openSelection">자세히</button>
-      <button v-if="selection.item.sourceLayer === 'independent'" type="button" :disabled="routeSaving" @click="deleteRoute">경로 삭제</button>
-      <button type="button" @click="clearSelection">닫기</button>
-    </div>
-    </Teleport>
     <Teleport v-if="currentUser && validUser(currentUser)" defer to="#unified-map-home-dialog" :disabled="!mapFullscreen">
       <TravelPhotoLightbox v-if="viewerPhoto" :photo="viewerPhoto" :photos="viewerPhotos"
         :show-edit-action="canEditViewerPhoto" :show-add-photo-action="canEditViewerPhoto"
@@ -972,8 +1153,8 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
         :focus-target="focusTarget" :auto-fit-hold="autoFitHold" :add-open="addOpen" :map-name="selectedPersonalMap?.name || '전체 기록'"
         @update:layers="setLayers" @save-defaults="saveDefaults" @add="toggleAdd" @menu-open="addOpen = false" @fit-all="fitCurrentView"
         @update:display-mode="setDisplayMode" @clear-selection="clearSelection"
-        @select-marker="selectItem('marker', $event)" @select-photo-pin="selectItem('photo', $event)"
-        @select-cluster="selectItem('cluster', $event)" @select-route="selectItem('route', $event)"
+        @select-marker="selectPin('marker', $event)" @select-photo-pin="selectPin('photo', $event)"
+        @select-cluster="selectPin('cluster', $event)" @select-route="selectPin('route', $event)"
         @preview-cluster="openPhotoPreview"
         @fullscreen-change="mapFullscreen = $event"
         @viewport-change="viewport = normalizeHomeViewport($event)">
@@ -988,6 +1169,9 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
           </fieldset>
           <button type="button" @click="openPersonal({ create: true })">새 지도 만들기</button>
           <button type="button" @click="openPersonal()">내 지도 관리</button>
+        </template>
+        <template #shares>
+          <button type="button" class="record-map-home__shares" @click="leaveTo('open-shares')"><span class="record-map-home__shares-text">공유받은 여행</span><span v-if="pendingShares" class="record-share-badge" :aria-label="`승인 대기 ${pendingShares}건`">{{ pendingShares }}</span></button>
         </template>
         <template #add-menu>
           <MapAddMenu v-if="currentUser && validUser(currentUser)" :open="addOpen" :plans="travelPlans" :default-plan-id="selectedTrip || null"
@@ -1010,7 +1194,7 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
           <div v-if="emptyState" class="record-map-home__empty" role="status">
             <template v-if="emptyState === 'none'">
               <p>아직 지도에 기록이 없습니다.</p>
-              <button type="button" @click="leaveTo('add-place')">장소 추가</button>
+              <button type="button" @click="startPicking">장소 추가</button>
             </template>
             <template v-else>
               <p>지금 보기에 표시할 기록이 없습니다.</p>
@@ -1028,6 +1212,15 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
           <label v-if="preferences.sharedTrips">공유 여행 선택<select v-model="selectedSharedTrip" @change="changeFilter"><option value="">모든 공유 여행</option><option v-for="item in sharedTrips" :key="item.shareId" :value="String(item.shareId)">{{ item.name }}</option></select></label>
         </template>
         <template #sheet>
+          <RecordListPanel v-if="listShown && currentUser && validUser(currentUser)" ref="listPanel" :tab="listTab" :rows="listRows[listTab]" :counts="listCounts" :query="listQuery"
+            :selected-key="selectionKey(selection)" :loading="listTab === 'places' ? listLoading && !personalFilter : loading"
+            :has-more="listTab === 'places' && !personalFilter && placeList.pages < placeList.totalPages" :error="listTab === 'places' ? listError : ''"
+            @update:tab="setListTab" @update:query="setListQuery" @select="selectRow" @more="morePlaces" @retry="retryPlaces"
+            @manage="leaveTo($event === 'places' ? 'open-places' : 'open-travel')" @create-trip="createTrip" @close="closeList" />
+          <PlaceCard v-if="cardShown" ref="placeCard" data-pet-keepout :item="selection.item" :kind="selection.kind" :active-maps="personalMaps" :busy="personalBusy || routeSaving"
+            @details="openSelection" @photos="openPhotoPreview(selection.item)" @record-visit="openSelection" @focus="focusSelection"
+            @play="emit('advanced-playback', { planId: selection.item.planId })" @delete-route="deleteRoute"
+            @add-to-map="addSelectionToMap" @create-map="openPersonal({ create: true })" @close="closeCard" />
           <PlaceQuickCard v-if="draft && !dockOpen && !routeEditing" :key="draftKey" ref="quickCard" :draft="draft" :initial-name="draftName" :plans="travelPlans"
             :active-map="selectedPersonalMap" :default-plan-id="draftPlanId ?? (selectedTrip || null)" :saving="draftSaving" :error="draftError"
             @update:name="draftName = $event" @save="saveDraft" @details="openDetails" @create-trip="createTripForDraft" @close="discardDraft" />
@@ -1039,9 +1232,12 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
 
 <style scoped>
 .record-map-home { width: 100%; min-width: 0; }
-.record-map-home__nav, .record-map-home__add, .record-map-home__selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.record-map-home__nav, .record-map-home__add, .record-map-home__selection { position: relative; z-index: 1101; }
-.record-map-home__add, .record-map-home__selection { pointer-events: auto; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; padding: 8px; }
+.record-map-home__add { position: relative; z-index: 1101; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; pointer-events: auto; background: var(--panel-bg, #fff); color: var(--text, #17202a); border-radius: 6px; padding: 8px; }
+.record-map-home__list-button { min-height: 44px !important; min-width: 72px; padding: 8px 12px; pointer-events: auto; background: var(--panel-bg, #fff); color: var(--text, #17202a); border: 1px solid var(--line, #cbd5e1); border-radius: 9px; box-shadow: 0 4px 18px #0002; cursor: pointer; }
+.record-map-home__shares { position: relative; }
+.record-map-home__shares .record-share-badge { position: absolute; top: -10px; right: -8px; margin: 0; }
+/* In fullscreen the map is a dialog, whose span colour would make the count unreadable. */
+:global(html body .app-shell .record-map-home .record-map-home__shares .record-share-badge) { color: #fff !important; -webkit-text-fill-color: #fff !important; }
 .record-map-home__picking { margin: 0; }
 .record-map-home__picking p { flex: 1 0 100%; margin: 0; }
 .record-map-home__picking button { min-height: 44px; padding: 8px 12px; }
@@ -1062,17 +1258,7 @@ onBeforeUnmount(() => { epoch++; cancelTap(); cardObserver?.disconnect(); popPic
 .record-map-home__personal header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 8px; background: var(--panel-bg, #fff); }
 /* Short enough to leave room for the fitted records above it and the map credit below it. */
 @media (max-width: 760px) { .record-map-home__personal { top: auto; bottom: 1.25rem; width: 100%; max-height: 40dvh; border-radius: 16px 16px 0 0; } }
-.record-map-home__nav button, .record-map-home__add button, .record-map-home__selection button { min-height: 44px; padding: 8px 12px; }
-.record-map-home__nav { justify-content: center; }
-.record-map-home__nav > button {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel-bg);
-  color: var(--text);
-}
-.record-map-home__nav > :first-child { background: var(--brand-soft); font-weight: 750; }
-.record-map-home__nav > button:hover { background: var(--surface-soft-strong); }
-.record-map-home__selection-copy { flex: 1 0 100%; display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.record-map-home__add button { min-height: 44px; padding: 8px 12px; }
 .record-map-home__map { width: 100%; min-width: 0; }
 .record-map-home__editor { width: min(96vw, 75rem); max-height: 94dvh; overflow: auto; }
 </style>

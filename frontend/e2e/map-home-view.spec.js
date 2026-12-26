@@ -42,6 +42,15 @@ const openPanel = async page => {
 const panel = page => page.getByRole('region', { name: '내 지도 관리', exact: true })
 const closePanel = page => page.locator('.record-map-home__personal > header').getByRole('button', { name: '닫기', exact: true }).click()
 const ready = page => expect(homeMap(page).locator('.unified-map')).toHaveAttribute('aria-busy', 'false')
+// 관리 → 장소 전체 관리 in the list; a phone has the list closed at first.
+async function openPlaces(page) {
+  const list = page.getByRole('region', { name: '목록', exact: true })
+  const toggle = page.getByRole('button', { name: '목록', exact: true })
+  await expect(list.or(toggle).first()).toBeVisible()
+  if (!await list.isVisible()) await toggle.click()
+  await list.getByRole('button', { name: '관리', exact: true }).click()
+  await list.getByRole('button', { name: '장소 전체 관리', exact: true }).click()
+}
 const openMenu = page => homeMap(page).getByText('보기', { exact: true }).click()
 
 // True when the pin named after the place is on screen and nothing covers it.
@@ -153,7 +162,12 @@ test('기록이 없으면 빈 상태에서 장소를 추가할 수 있다', asyn
   const empty = page.getByRole('status').filter({ hasText: '아직 지도에 기록이 없습니다.' })
   await expect(empty).toBeVisible()
   await empty.getByRole('button', { name: '장소 추가', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: '장소 저장', exact: true })).toBeVisible()
+  // The same picking as ＋ 추가 → 장소: no dialog, a card on the map.
+  await expect(page.getByText('지도를 누르거나 위에서 검색하세요.')).toBeVisible()
+  await expect(empty).toHaveCount(0)
+  await page.getByRole('button', { name: '지도 가운데에 놓기' }).click()
+  await expect(page.getByRole('region', { name: '새 장소', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('기록이 있으면 보기에 걸러졌을 때와 빈 지역을 볼 때 없다고 안내하지 않는다', async ({ page }) => {
@@ -200,7 +214,7 @@ test('금액 컨트롤은 지도 컨트롤과 도크 머리글의 자리에 놓�
   await ready(page)
   const navigation = page.getByRole('navigation', { name: '지도 컨트롤' })
   await expect(navigation.locator('.amount-privacy-control')).toBeVisible()
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   const header = page.locator('.record-map-hub__dock-header')
   await expect(header.locator('.amount-privacy-control')).toBeVisible()
   await header.getByRole('button', { name: '닫기', exact: true }).click()

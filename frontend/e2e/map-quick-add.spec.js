@@ -211,7 +211,13 @@ test('이름이 없으면 핀이 옮겨 가고 적은 이름은 확인 없이 �
   await expect(nameInput(page)).toHaveValue('적어 둔 이름')
   // Every way off the map asks too.
   await pin(page, '동네 빵집').click()
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  // The list and its 관리 menu are beside the card on a desktop only; on a phone 공유받은 여행 is the way off.
+  if (isPhone(info)) await page.getByRole('button', { name: '공유받은 여행', exact: true }).click()
+  else {
+    const list = page.getByRole('region', { name: '목록', exact: true })
+    await list.getByRole('button', { name: '관리', exact: true }).click()
+    await list.getByRole('button', { name: '장소 전체 관리', exact: true }).click()
+  }
   await expect.poll(() => messages.length).toBe(3)
   await expect(page.getByRole('dialog', { name: '지도 관리 패널' })).toHaveCount(0)
   await expect(nameInput(page)).toHaveValue('적어 둔 이름')
@@ -221,6 +227,13 @@ test('이름이 없으면 핀이 옮겨 가고 적은 이름은 확인 없이 �
   expect(new Set(messages)).toEqual(new Set(['작성 중인 장소를 지울까요?']))
 
   accept = true
+  // The pin that was pressed shows its preview: the first tap only closes that and keeps the card.
+  const preview = page.locator('.travel-map-pin-popup')
+  await expect(preview).toHaveCount(1)
+  await settle(page)
+  await tap(page, info, .3, .45)
+  await expect(preview).toHaveCount(0)
+  await expect(nameInput(page)).toHaveValue('적어 둔 이름')
   await settle(page)
   await tap(page, info, .3, .45)
   await expect(card(page)).toHaveCount(0)
@@ -319,6 +332,14 @@ test('Esc는 검색, 메뉴, 카드 순서로 맨 위 하나만 닫고 전체 �
   await page.keyboard.press('Escape')
   await expect(card(page)).toHaveCount(0)
   await expect(fullscreen).toBeVisible()
+  // The list is open beside a desktop map: it is the last thing before fullscreen.
+  const list = page.getByRole('region', { name: '목록', exact: true })
+  await expect(list).toHaveCount(isPhone(info) ? 0 : 1)
+  if (!isPhone(info)) {
+    await page.keyboard.press('Escape')
+    await expect(list).toHaveCount(0)
+    await expect(fullscreen).toBeVisible()
+  }
   await page.keyboard.press('Escape')
   await expect(fullscreen).toHaveCount(0)
 })

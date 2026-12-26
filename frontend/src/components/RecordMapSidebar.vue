@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { notifyOverlayLayout } from '../lib/overlayLayout'
 import { buildThumbnailUrl } from '../lib/mediaPreview'
 import { countActiveFilters } from '../lib/recordMapView'
@@ -7,7 +7,9 @@ import { SEARCH_COPY } from '../lib/diaryPlaceSearch'
 const props = defineProps({ open: Boolean, tab: String, readOnly: Boolean, busy: Boolean, loading: Boolean,
   filters: Object, snapshot: Object, places: Array, visits: Array, selected: Object,
   searchMode: String, searchText: String, locations: Array, locationLoading: Boolean, locationMessage: String,
-  selectedLocationId: String, locationProvider: String, suggestions: Array, relatedQueries: Array, mapLimits: Object })
+  selectedLocationId: String, locationProvider: String, suggestions: Array, relatedQueries: Array, mapLimits: Object,
+  // The public share page: 56px rows without per-row actions; the chosen place opens a card instead.
+  publicPage: Boolean })
 const emit = defineEmits(['toggle', 'tab', 'search-text', 'search-mode', 'search', 'filter', 'collection', 'select', 'detail', 'photo', 'location', 'save-location', 'related', 'page', 'collections', 'share'])
 const hasVisits = computed(() => !props.readOnly || props.snapshot?.visitsIncluded)
 const page = computed(() => Number(props.filters?.page || 0))
@@ -16,9 +18,24 @@ onMounted(() => nextTick(notifyOverlayLayout))
 onBeforeUnmount(() => nextTick(notifyOverlayLayout))
 const credit = computed(() => SEARCH_COPY.credit[props.locationProvider] || SEARCH_COPY.credit.NOMINATIM)
 function filter(key, event) { emit('filter', key, event.target.value) }
+
+// The panel body scrolls on desktop and the whole panel scrolls on phones.
+const root = ref(null)
+const scrollers = () => [...(root.value?.querySelectorAll('.record-map-sidebar__body, .record-map-sidebar__panel') || [])]
+defineExpose({
+  scrollPosition: () => Math.max(0, ...scrollers().map(element => element.scrollTop)),
+  focusToggle: () => root.value?.querySelector('.record-map-sidebar__actions [aria-expanded]')?.focus({ preventScroll: true }),
+  // Puts the list back where it was and focuses the row that opened the card.
+  restoreList(top, placeId) {
+    for (const element of scrollers()) element.scrollTop = top
+    const row = root.value?.querySelector(`[data-place-id="${Number(placeId)}"] button`)
+    if (row) row.focus({ preventScroll: true })
+    else root.value?.querySelector('.record-map-sidebar__actions [aria-expanded]')?.focus({ preventScroll: true })
+  },
+})
 </script>
 <template>
-  <aside class="record-map-sidebar" :class="{ 'is-open': open }" aria-label="장소와 기록 목록" data-map-overlay :data-pet-keepout="open ? null : ''" :data-map-sheet="open ? '' : null" @click.stop @pointerdown.stop @wheel.stop>
+  <aside ref="root" class="record-map-sidebar" :class="{ 'is-open': open, 'record-map-sidebar--public': publicPage }" aria-label="장소와 기록 목록" data-map-overlay :data-pet-keepout="open ? null : ''" :data-map-sheet="open ? '' : null" @click.stop @pointerdown.stop @wheel.stop>
     <header class="record-map-sidebar__header"><strong class="record-map-sidebar__title">{{ readOnly ? '공유 장소와 기록' : '내 장소' }}<small> · {{ snapshot.totalPlaces || 0 }}곳</small></strong><div class="record-map-sidebar__actions"><slot name="actions" /><button class="button" type="button" :aria-expanded="open" :aria-label="open ? '목록 접기' : '목록 열기'" @click="emit('toggle')">{{ open ? '접기' : searchMode === 'location' && locations?.length ? '후보 ' + locations.length : '목록' }}</button></div></header>
     <div class="record-map-search-modes" v-if="!readOnly"><button type="button" :aria-pressed="searchMode === 'saved'" @click="emit('search-mode', 'saved')">내 장소 검색</button><button type="button" :aria-pressed="searchMode === 'location'" @click="emit('search-mode', 'location')">새 위치 찾기</button></div>
     <form class="record-map-search" @submit.stop.prevent="emit('search')">
@@ -73,10 +90,10 @@ function filter(key, event) { emit('filter', key, event.target.value) }
           <p v-if="!visits.length" class="record-map-empty">날짜가 있는 기록이 없습니다.</p>
         </section>
         <section v-else class="record-map-sidebar__places">
-          <article v-if="selected && !places.some(p => p.id === selected.id)" class="record-map-list-card is-selected"><span class="record-map-list-card__copy"><span>지도에서 선택한 장소</span><strong>{{ selected.name }}</strong></span><button class="record-map-list-card__detail" type="button" @click="emit('detail', selected)">방문 기록 보기</button></article>
+          <article v-if="!publicPage && selected && !places.some(p => p.id === selected.id)" class="record-map-list-card is-selected"><span class="record-map-list-card__copy"><span>지도에서 선택한 장소</span><strong>{{ selected.name }}</strong></span><button class="record-map-list-card__detail" type="button" @click="emit('detail', selected)">방문 기록 보기</button></article>
           <article v-for="place in places" :key="place.id" class="record-map-list-card" :class="{ 'is-selected': selected?.id === place.id }" :data-place-id="place.id">
-            <button type="button" class="record-map-list-card__main" :aria-label="place.name + ' 지도에서 보기'" @click="emit('select', place)"><img v-if="place.thumbnail" :src="place.thumbnail" :alt="place.name" width="48" height="48" decoding="async" loading="lazy" /><span v-else class="record-map-list-card__placeholder" aria-hidden="true">⌖</span><span class="record-map-list-card__copy"><strong>{{ place.name }}</strong><span>{{ [place.country, place.region].filter(Boolean).join(' · ') || '저장 장소' }}</span><span>{{ place.visited ? '방문한 곳' : '가고 싶은 곳' }}<template v-if="hasVisits"> · {{ place.visitCount || 0 }}번 기록</template></span></span></button>
-            <button type="button" class="record-map-list-card__detail" @click="emit('detail', place)">방문 기록 보기</button>
+            <button type="button" class="record-map-list-card__main" :aria-label="place.name + ' 지도에서 보기'" :aria-pressed="publicPage ? selected?.id === place.id : null" @click="emit('select', place)"><img v-if="place.thumbnail" :src="place.thumbnail" :alt="place.name" width="48" height="48" decoding="async" loading="lazy" /><span v-else class="record-map-list-card__placeholder" aria-hidden="true">⌖</span><span class="record-map-list-card__copy"><strong>{{ place.name }}</strong><span>{{ [place.country, place.region].filter(Boolean).join(' · ') || '저장 장소' }}</span><span>{{ place.visited ? '방문한 곳' : '가고 싶은 곳' }}<template v-if="hasVisits"> · {{ place.visitCount || 0 }}번 기록</template></span></span></button>
+            <button v-if="!publicPage" type="button" class="record-map-list-card__detail" @click="emit('detail', place)">방문 기록 보기</button>
           </article>
           <p v-if="!places.length && !loading" class="record-map-empty">{{ readOnly ? '공유 범위에서 일치하는 장소가 없습니다.' : '일치하는 장소가 없습니다. 검색·필터를 바꾸거나 새 장소를 저장하세요.' }}</p>
         </section>
@@ -171,5 +188,25 @@ function filter(key, event) { emit('filter', key, event.target.value) }
   .record-map-categories { min-height:48px; }
   .record-map-list-filter summary { line-height:44px; }
   .record-map-sidebar__hint a { display:inline-flex; align-items:center; min-height:44px; }
+}
+/* Public share page: the same rows as the home list (56px, 40px thumbnail, 3px mark on the chosen one). */
+.record-map-sidebar--public { top:8px; left:8px; max-height:calc(100% - 16px); }
+.record-map-sidebar--public.is-open { bottom:8px; }
+.record-map-sidebar--public .record-map-sidebar__places { display:block; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card { display:block; box-sizing:border-box; height:56px; padding:0; border:0; border-bottom:1px solid var(--rm-line); box-shadow:none; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card.is-selected { box-shadow:inset 3px 0 0 var(--rm-accent); }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__main { box-sizing:border-box; height:55px; min-height:55px; padding:0 8px 0 9px; }
+.record-map-sidebar--public .record-map-sidebar__places :is(img, .record-map-list-card__placeholder) { width:40px; height:40px; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__copy { display:flex; flex-wrap:wrap; align-content:center; column-gap:0; row-gap:2px; flex:1 1 auto; height:100%; overflow:hidden; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__copy > * { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__copy strong { flex:0 0 100%; font-weight:500; }
+.record-map-sidebar--public .record-map-sidebar__places .is-selected .record-map-list-card__copy strong { font-weight:800; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__copy > span { flex:0 1 auto; max-width:60%; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__copy > span + span::before { content:'·'; margin:0 .35em; }
+.record-map-sidebar--public .record-map-sidebar__places .record-map-list-card__main:focus-visible { outline-offset:-3px; }
+@media(max-width:760px) {
+  .record-map-sidebar--public { top:auto; left:8px; max-height:55%; }
+  /* 26px keeps the attribution under the sheet readable. */
+  .record-map-sidebar--public.is-open { top:auto; bottom:26px; height:min(55dvh, calc(100% - 34px)); max-height:none; }
 }
 </style>

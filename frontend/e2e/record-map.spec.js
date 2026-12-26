@@ -130,10 +130,15 @@ async function mock(page, state, authenticated = true) {
   })
 }
 
-// '장소 관리' docks the place list without a map.
+// 관리 → 장소 전체 관리 in the home list docks the place list without a map; a phone has the list closed at first.
 async function openPlaces(page) {
   await page.goto('/#travel')
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  const list = page.getByRole('region', { name: '목록', exact: true })
+  const toggle = page.getByRole('button', { name: '목록', exact: true })
+  await expect(list.or(toggle).first()).toBeVisible()
+  if (!await list.isVisible()) await toggle.click()
+  await list.getByRole('button', { name: '관리', exact: true }).click()
+  await list.getByRole('button', { name: '장소 전체 관리', exact: true }).click()
 }
 // '내 장소' from the record map hub is the full width workspace with its map.
 async function openPlaceWorkspace(page) {

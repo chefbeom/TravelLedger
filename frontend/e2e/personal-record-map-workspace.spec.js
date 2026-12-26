@@ -1,5 +1,15 @@
 import { expect, test } from '@playwright/test'
 
+// 관리 → 장소 전체 관리 in the list; a phone has the list closed at first.
+async function openPlaces(page) {
+  const list = page.getByRole('region', { name: '목록', exact: true })
+  const toggle = page.getByRole('button', { name: '목록', exact: true })
+  await expect(list.or(toggle).first()).toBeVisible()
+  if (!await list.isVisible()) await toggle.click()
+  await list.getByRole('button', { name: '관리', exact: true }).click()
+  await list.getByRole('button', { name: '장소 전체 관리', exact: true }).click()
+}
+
 test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도를 유지한다', async ({ page, isMobile }) => {
   const maps = []
   const deletedPaths = []
@@ -71,13 +81,18 @@ test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도
     await page.locator('.unified-map').getByRole('button', { name: '내 지도 관리', exact: true }).click()
   }
   const closeMaps = () => page.locator('.record-map-home__personal').getByRole('button', { name: /닫기$/ }).click()
+  const addRecord = async name => {
+    const panel = page.getByRole('region', { name: '내 지도 관리', exact: true })
+    await expect(panel.getByRole('tab', { name: '장소', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await panel.getByRole('checkbox', { name, exact: true }).check()
+    await panel.getByRole('button', { name: '선택한 1개 담기', exact: true }).click()
+  }
   await openMaps()
   const panel = page.getByRole('region', { name: '내 지도 관리', exact: true })
   await panel.getByLabel('새 지도 이름').fill('주말 산책 지도')
   await panel.getByRole('button', { name: '만들기', exact: true }).click()
   await expect(panel.getByLabel('지도 선택')).toHaveValue('44')
-  await panel.getByRole('combobox', { name: '내 기록', exact: true }).selectOption('11')
-  await panel.getByRole('button', { name: '추가', exact: true }).click()
+  await addRecord('북쪽 장소')
   await expect(panel.getByRole('checkbox', { name: '장소: 북쪽 장소' })).toBeChecked()
   await expect(pins).toHaveCount(1)
   await expect(canvas).toHaveAttribute('data-personal-map-identity', 'initial')
@@ -114,8 +129,7 @@ test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도
 
   await page.waitForTimeout(700) // the fit animation passes through half zoom levels
   const fittedZoom = await zoomLevel.textContent()
-  await panel.getByRole('combobox', { name: '내 기록', exact: true }).selectOption('12')
-  await panel.getByRole('button', { name: '추가', exact: true }).click()
+  await addRecord('남쪽 장소')
   await expect(panel.getByRole('checkbox', { name: '장소: 남쪽 장소' })).toBeChecked()
   await expect(zoomLevel).toHaveText(fittedZoom)
   await panel.getByRole('button', { name: '남쪽 장소 지도에서 제거', exact: true }).click()
@@ -125,11 +139,14 @@ test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도
   await closeMaps()
   await canvas.evaluate(element => { element.dataset.personalMapIdentity = 'before-place-create' })
   const card = page.getByRole('region', { name: '새 장소', exact: true })
+  // On a desktop the list covers the left 368px of the map; taps go beside it.
+  const beside = isMobile ? 0 : 376
   const layerPuts = []
   page.on('request', request => { if (request.method() === 'PUT' && new URL(request.url()).pathname === `${mapsPath}/44`) layerPuts.push(request.postDataJSON()) })
   const pinCount = () => pins.evaluateAll(nodes => nodes.reduce((count, pin) => count + Number(pin.querySelector('.travel-map-pin-glyph__count')?.textContent || 1), 0))
   // A tap on the empty map opens the card; the chosen personal map is offered by default.
-  await canvas.click({ position: { x: 145, y: 205 } })
+  // Well below the fitted pin, which a phone shows near the top of this shorter strip.
+  await canvas.click({ position: { x: 145 + beside, y: isMobile ? 420 : 205 } })
   await card.getByLabel('이름', { exact: true }).fill('지도에서 새로 찍은 장소')
   await expect(card.getByRole('checkbox', { name: '‘주말 산책 지도’ 지도에도 담기' })).toBeChecked()
   await card.getByRole('button', { name: '저장', exact: true }).click()
@@ -148,7 +165,7 @@ test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도
   await expect(selection).toContainText('지도에서 새로 찍은 장소')
   await selection.getByRole('button', { name: '닫기', exact: true }).click()
   await expect(page.locator('.travel-map-pin-popup')).toHaveCount(0)
-  await canvas.click({ position: { x: 240, y: 300 } })
+  await canvas.click({ position: { x: 240 + beside, y: 300 } })
   await card.getByLabel('이름', { exact: true }).fill('담지 않은 장소')
   await card.getByRole('checkbox', { name: '‘주말 산책 지도’ 지도에도 담기' }).uncheck()
   await card.getByRole('button', { name: '저장', exact: true }).click()
@@ -160,7 +177,7 @@ test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도
   places.splice(places.findIndex(place => place.name === '담지 않은 장소'), 1)
 
   // 자세히 opens the full form; saving there still asks before linking.
-  await canvas.click({ position: { x: 240, y: 330 } })
+  await canvas.click({ position: { x: 240 + beside, y: 330 } })
   await card.getByLabel('이름', { exact: true }).fill('자세히로 만든 장소')
   await card.getByRole('button', { name: '자세히', exact: true }).click()
   await expect(card).toHaveCount(0)
@@ -190,7 +207,7 @@ test('개인 지도에서 기존 장소와 새 핀을 연결하고 같은 지도
   await expect.poll(pinCount).toBe(places.length)
   expect(places).toHaveLength(4)
   await canvas.evaluate(element => { element.dataset.personalMapIdentity = 'after-delete' })
-  await page.getByRole('button', { name: '장소 관리', exact: true }).click()
+  await openPlaces(page)
   await expect(dock).toBeVisible()
   await expect(canvas).toHaveAttribute('data-personal-map-identity', 'after-delete')
   if (isMobile) {

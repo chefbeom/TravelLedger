@@ -107,7 +107,8 @@ test('휠 확대와 창 크기 변경 후에도 배율이 유지된다', async (
   await expect.poll(() => page.locator('.leaflet-marker-pane .leaflet-marker-icon').count()).toBeGreaterThan(0)
   const before = await zoom(page)
   const canvas = page.locator('.record-map-home__map .travel-map__canvas')
-  await canvas.hover({ position: { x: 300, y: 260 } })
+  // Right of the record list, which covers the left 376px of the map on a desktop.
+  await canvas.hover({ position: { x: 690, y: 260 } })
   await page.mouse.wheel(0, -240)
   await expect.poll(() => zoom(page)).toBeGreaterThan(before)
   const enlarged = await zoom(page)

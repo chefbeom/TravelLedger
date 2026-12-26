@@ -99,6 +99,8 @@ export function usePersonalRecordMaps({ api = personalMapApi(), getCatalog = () 
     const map = await api.get(id); if (!current()) return
     if (!map || idString(map.id) !== idString(id) || map.revision == null) throw new Error('최신 지도 정보를 확인할 수 없습니다.')
     const changed = transform(map)
+    // A null transform means there is nothing to write; keep the fresh copy we just read.
+    if (!changed) { maps.value = maps.value.map(row => idString(row.id) === idString(map.id) ? map : row); return }
     const body = { name: validName(changed.name), expectedRevision: map.revision, layers: payloadLayers(changed.layers) }
     await api.update(id, body); if (!current()) return
     const list = await api.list(); if (!current()) return
@@ -111,6 +113,38 @@ export function usePersonalRecordMaps({ api = personalMapApi(), getCatalog = () 
     if (rows(map.layers).some(layer => key(layer.type, layer.sourceId) === key(type, source))) throw new Error('이미 추가된 항목입니다.')
     return { ...map, layers: [...rows(map.layers), { type, sourceId: source, visible: true }] }
   })
+  // Several records in one GET and one PUT; records already in the map are skipped.
+  const addLayers = async (id, items) => {
+    const wanted = [...new Map(rows(items).map(item => [key(item?.type, item?.sourceId), { type: item?.type, sourceId: idString(item?.sourceId) }])).values()]
+    if (!wanted.length) return false
+    // Checked now, before any await: the catalog may change while the request is in flight.
+    const owned = getCatalog() || {}
+    const allOwned = wanted.every(({ type, sourceId }) => PERSONAL_MAP_TYPES.includes(type) && sourceId && rows(owned[type]).some(item => idString(item?.id) === sourceId))
+    const missing = map => {
+      const have = new Set(rows(map?.layers).map(layer => key(layer.type, layer.sourceId)))
+      return wanted.filter(item => !have.has(key(item.type, item.sourceId)))
+    }
+    const nothingNew = '모두 이미 담긴 기록입니다.'
+    const local = maps.value.find(map => idString(map.id) === idString(id))
+    let result = { added: 0, skipped: wanted.length }
+    const check = () => { if (!allOwned) throw new Error('내 목록에 있는 항목만 추가할 수 있습니다.') }
+    let ok
+    if (allOwned && local && !missing(local).length) {
+      ok = await run(async () => { notice.value = nothingNew })
+    } else {
+      ok = await mutate(id, map => {
+        check()
+        const added = missing(map)
+        result = { added: added.length, skipped: wanted.length - added.length }
+        if (!added.length) return null
+        const layers = [...rows(map.layers), ...added.map(item => ({ ...item, visible: true }))]
+        if (layers.length > PERSONAL_MAP_MAX_LAYERS) throw new Error(`한 지도에는 ${PERSONAL_MAP_MAX_LAYERS}개까지 담을 수 있습니다.`)
+        return { ...map, layers }
+      })
+      if (ok) notice.value = !result.added ? nothingNew : `${result.added}개를 담았습니다.${result.skipped ? ` 이미 있던 ${result.skipped}개는 건너뛰었습니다.` : ''}`
+    }
+    return ok ? result : false
+  }
   const removeLayer = (id, type, sourceId) => mutate(id, map => ({ ...map, layers: rows(map.layers).filter(layer => key(layer.type, layer.sourceId) !== key(type, sourceId)) }))
   const setVisible = (id, type, sourceId, visible) => mutate(id, map => ({ ...map, layers: rows(map.layers).map(layer => key(layer.type, layer.sourceId) === key(type, sourceId) ? { ...layer, visible: Boolean(visible) } : layer) }))
   const moveLayer = (id, type, sourceId, direction) => mutate(id, map => {
@@ -128,5 +162,5 @@ export function usePersonalRecordMaps({ api = personalMapApi(), getCatalog = () 
     const list = await api.list(); if (!current()) return
     install(list); notice.value = '지도만 삭제했습니다. 원본 기록은 남아 있습니다.'
   })
-  return { maps, selectedMapId, busy, error, notice, resetSession, select, refresh, create, rename, addLayer, removeLayer, setVisible, moveLayer, remove }
+  return { maps, selectedMapId, busy, error, notice, resetSession, select, refresh, create, rename, addLayer, addLayers, removeLayer, setVisible, moveLayer, remove }
 }

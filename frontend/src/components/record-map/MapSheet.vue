@@ -97,6 +97,8 @@ defineExpose({ focus: () => root.value?.focus({ preventScroll: true }) })
 .map-sheet { position: absolute; z-index: 1100; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; pointer-events: auto; text-align: left;
   background: var(--rm-surface, var(--surface-elevated)); border: 1px solid var(--rm-line, var(--line)); box-shadow: var(--rm-shadow, 0 6px 22px #0003); }
 html body .app-shell .map-sheet { color: var(--rm-text, var(--text)); -webkit-text-fill-color: currentColor; }
+/* A fullscreen map is a dialog, and the theme makes every section in a dialog transparent. */
+html body .app-shell .map-sheet:not(#_) { background: var(--rm-surface, var(--surface-elevated)) !important; }
 .map-sheet--bottom-right { right: 8px; bottom: 28px; width: min(360px, calc(100% - 16px)); max-height: calc(100% - 36px); }
 .map-sheet--left { left: 8px; top: var(--map-sheet-top, 72px); bottom: 8px; width: min(360px, calc(100% - 16px)); }
 .map-sheet__head { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-bottom: 1px solid var(--rm-line, var(--line)); }

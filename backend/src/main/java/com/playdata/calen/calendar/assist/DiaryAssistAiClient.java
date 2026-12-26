@@ -9,6 +9,7 @@ import com.playdata.calen.calendar.assist.DiaryAssistPromptBuilder.Prompt;
 import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
 import com.playdata.calen.ledger.ai.LedgerAiFeature;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureConfig;
+import com.playdata.calen.ledger.ai.LedgerAiProvider;
 import com.playdata.calen.ledger.ai.LedgerAiRequestQueue;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -35,8 +36,8 @@ public class DiaryAssistAiClient {
     private static final String WORKFLOW = "diary-assist";
     static final String PLACE_WORKFLOW = "diary-places";
 
-    /** Per-call request shape: JSON schema, sampling temperature and token window. */
-    public record ChatSpec(String workflow, String schemaName, ObjectNode schema, double temperature, int minMaxTokens, int maxMaxTokens) {}
+    /** Per-call request shape: JSON schema, sampling temperature, optional top_p (null = not sent) and token window. */
+    public record ChatSpec(String workflow, String schemaName, ObjectNode schema, double temperature, Double topP, int minMaxTokens, int maxMaxTokens) {}
 
     private final LedgerAiAnalysisProperties properties;
     private final DiaryAssistProperties diaryProperties;
@@ -86,7 +87,7 @@ public class DiaryAssistAiClient {
         ObjectNode schemaProperties = definition.putObject("properties");
         schemaProperties.putObject("ok").put("type", "boolean");
         schemaProperties.putObject("diary").put("type", "string");
-        return new ChatSpec(WORKFLOW, "diary_assist", definition, diaryProperties.getTemperature(),
+        return new ChatSpec(WORKFLOW, "diary_draft", definition, diaryProperties.getTemperature(), diaryProperties.getTopP(),
                 diaryProperties.getMinMaxTokens(), diaryProperties.getMaxMaxTokens());
     }
 
@@ -218,7 +219,16 @@ public class DiaryAssistAiClient {
         root.put("stream", false);
         addMessages(root, prompt);
         root.put("temperature", spec.temperature());
+        if (spec.topP() != null) {
+            root.put("top_p", spec.topP());
+        }
         root.put("max_tokens", maxTokens(config, spec));
+        // Reasoning models (e.g. Gemma 4) otherwise spend all of max_tokens on reasoning and return empty content.
+        // LMSTUDIO covers every self-hosted OpenAI-compatible server; the official OpenAI API rejects these fields.
+        if (config.provider() == LedgerAiProvider.LMSTUDIO) {
+            root.putObject("chat_template_kwargs").put("enable_thinking", false);
+            root.put("reasoning_budget", 0);
+        }
         ObjectNode format = root.putObject("response_format");
         if (schema) {
             format.put("type", "json_schema");
@@ -238,8 +248,12 @@ public class DiaryAssistAiClient {
         root.put("stream", false);
         addMessages(root, prompt);
         root.put("format", "json");
+        root.put("think", false);
         ObjectNode options = root.putObject("options");
         options.put("temperature", spec.temperature());
+        if (spec.topP() != null) {
+            options.put("top_p", spec.topP());
+        }
         options.put("num_predict", maxTokens(config, spec));
         return root;
     }

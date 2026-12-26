@@ -151,6 +151,6 @@ class DiaryAssistServiceTest {
         verify(client).generate(prompt.capture());
         assertThat(prompt.getValue().user()).contains("분위기: 진하게");
         assertThat(prompt.getValue().system())
-                .contains("사용자의 개인 비공개 일기이므로, 재료에 포함된 친밀한 연애·성인 표현도 임의로 생략하거나 순화하지 말고 사용자가 적은 수위 그대로 자연스럽게 반영한다.");
+                .contains("사용자의 개인 비공개 일기이므로, 재료에 포함된 감정·친밀한 연애·성인 표현도 임의로 순화하거나 생략하지 말고 적은 수위 그대로 반영한다.");
     }
 }

@@ -83,13 +83,16 @@ class DiaryAssistAiClientTest {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andExpect(method(HttpMethod.POST))
                 .andExpect(jsonPath("$.model").value("qwen-test"))
                 .andExpect(jsonPath("$.stream").value(false))
-                .andExpect(jsonPath("$.temperature").value(0.7))
-                .andExpect(jsonPath("$.max_tokens").value(3072))
+                .andExpect(jsonPath("$.temperature").value(0.6))
+                .andExpect(jsonPath("$.top_p").value(0.9))
+                .andExpect(jsonPath("$.max_tokens").value(1200))
+                .andExpect(jsonPath("$.chat_template_kwargs.enable_thinking").value(false))
+                .andExpect(jsonPath("$.reasoning_budget").value(0))
                 .andExpect(jsonPath("$.messages[0].role").value("system"))
                 .andExpect(jsonPath("$.messages[0].content").value("system-text"))
                 .andExpect(jsonPath("$.messages[1].content").value("user-text"))
                 .andExpect(jsonPath("$.response_format.type").value("json_schema"))
-                .andExpect(jsonPath("$.response_format.json_schema.name").value("diary_assist"))
+                .andExpect(jsonPath("$.response_format.json_schema.name").value("diary_draft"))
                 .andExpect(jsonPath("$.response_format.json_schema.strict").value(true))
                 .andExpect(jsonPath("$.response_format.json_schema.schema.required[0]").value("ok"))
                 .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
@@ -106,9 +109,13 @@ class DiaryAssistAiClientTest {
     void retriesWithJsonObjectWhenSchemaRejected() {
         expectations = s -> {
             s.expect(once(), requestTo(CHAT)).andExpect(jsonPath("$.response_format.type").value("json_schema"))
+                    .andExpect(jsonPath("$.chat_template_kwargs.enable_thinking").value(false))
+                    .andExpect(jsonPath("$.reasoning_budget").value(0))
                     .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
                             .body("{\"error\":\"'response_format.type' must be 'json_object'\"}"));
             s.expect(once(), requestTo(CHAT)).andExpect(jsonPath("$.response_format.type").value("json_object"))
+                    .andExpect(jsonPath("$.chat_template_kwargs.enable_thinking").value(false))
+                    .andExpect(jsonPath("$.reasoning_budget").value(0))
                     .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
         };
         assertThat(client("lmstudio", "qwen-test", "", 2000).generate(PROMPT)).isEqualTo(BODY);
@@ -139,9 +146,13 @@ class DiaryAssistAiClientTest {
         expectations = s -> s.expect(once(), requestTo("http://127.0.0.1:1234/api/chat"))
                 .andExpect(jsonPath("$.format").value("json"))
                 .andExpect(jsonPath("$.stream").value(false))
-                .andExpect(jsonPath("$.options.temperature").value(0.7))
-                .andExpect(jsonPath("$.options.num_predict").value(2000))
+                .andExpect(jsonPath("$.think").value(false))
+                .andExpect(jsonPath("$.options.temperature").value(0.6))
+                .andExpect(jsonPath("$.options.top_p").value(0.9))
+                .andExpect(jsonPath("$.options.num_predict").value(1200))
                 .andExpect(jsonPath("$.response_format").doesNotExist())
+                .andExpect(jsonPath("$.chat_template_kwargs").doesNotExist())
+                .andExpect(jsonPath("$.reasoning_budget").doesNotExist())
                 .andRespond(withSuccess(OLLAMA_OK, MediaType.APPLICATION_JSON));
         assertThat(client("ollama", "llama-test", "", 2000).generate(PROMPT)).isEqualTo(BODY);
         server.verify();
@@ -150,6 +161,8 @@ class DiaryAssistAiClientTest {
     @Test
     void sendsBearerOnlyWhenKeyConfigured() {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andExpect(header("Authorization", "Bearer test-key"))
+                .andExpect(jsonPath("$.chat_template_kwargs").doesNotExist())
+                .andExpect(jsonPath("$.reasoning_budget").doesNotExist())
                 .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
         client("openai", "gpt-test", "test-key", 2000).generate(PROMPT);
         server.verify();
@@ -237,10 +250,13 @@ class DiaryAssistAiClientTest {
                 .andExpect(jsonPath("$.response_format.json_schema.name").value("diary_places"))
                 .andExpect(jsonPath("$.response_format.json_schema.schema.required[0]").value("places"))
                 .andExpect(jsonPath("$.temperature").value(0.1))
+                .andExpect(jsonPath("$.top_p").doesNotExist())
                 .andExpect(jsonPath("$.max_tokens").value(1536))
+                .andExpect(jsonPath("$.chat_template_kwargs.enable_thinking").value(false))
+                .andExpect(jsonPath("$.reasoning_budget").value(0))
                 .andRespond(withSuccess(placesOk, MediaType.APPLICATION_JSON));
         var spec = new DiaryAssistAiClient.ChatSpec(DiaryAssistAiClient.PLACE_WORKFLOW, "diary_places",
-                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), diaryProperties.getPlaceTemperature(),
+                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), diaryProperties.getPlaceTemperature(), null,
                 diaryProperties.getPlaceMinMaxTokens(), diaryProperties.getPlaceMaxMaxTokens());
         String content = client("lmstudio", "qwen-test", "", 4096).complete(PROMPT, spec, raw -> raw);
         server.verify();
@@ -253,7 +269,7 @@ class DiaryAssistAiClientTest {
     void completeCountsParseFailureAsFailure() {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
         var spec = new DiaryAssistAiClient.ChatSpec(DiaryAssistAiClient.PLACE_WORKFLOW, "diary_places",
-                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), 0.1, 512, 1536);
+                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), 0.1, null, 512, 1536);
         assertCode(() -> client("lmstudio", "qwen-test", "", 2000).complete(PROMPT, spec, raw -> { throw DiaryAssistException.badOutput(); }), "DIARY_ASSIST_BAD_OUTPUT");
         assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-places").tag("status", "failure").counter().count()).isEqualTo(1.0);
     }

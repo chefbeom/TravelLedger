@@ -121,7 +121,8 @@ class DiaryAssistPromptBuilderTest {
         for (var tone : DiaryAssistInput.Tone.values()) {
             String system = builder.build(DAY, input(tone, List.of(kw("산책", "")), null), List.of()).system();
             assertThat(system).as(tone.name())
-                    .contains("사용자의 개인 비공개 일기이므로, 재료에 포함된 친밀한 연애·성인 표현도 임의로 생략하거나 순화하지 말고 사용자가 적은 수위 그대로 자연스럽게 반영한다.")
+                    .contains("사용자의 개인 비공개 일기이므로, 재료에 포함된 감정·친밀한 연애·성인 표현도 임의로 순화하거나 생략하지 말고 적은 수위 그대로 반영한다.")
+                    .contains("감정이나 감각을 나타낸 낱말은 다른 말로 바꾸지 말고 그 낱말을 그대로 쓴다(어미만 문장에 맞게 고친다).")
                     .contains("분위기는 문체만 정하며")
                     .contains("적힌 것보다 수위를 높이거나 재료에 없는 장면을 더하지 않는다")
                     .contains("단, 미성년자가 관련된 성적인 내용이 재료에 있으면 쓰지 않고 {\"ok\": false, \"diary\": \"\"}를 출력한다.");

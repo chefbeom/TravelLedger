@@ -14,9 +14,10 @@ import org.springframework.stereotype.Component;
 public class DiaryAssistProperties {
     /** Effective read timeout is min(app.ledger.ai.read-timeout, this value). */
     private Duration readTimeout = Duration.ofSeconds(75);
-    private double temperature = 0.7;
+    private double temperature = 0.6;
+    private double topP = 0.9;
     private int minMaxTokens = 1024;
-    private int maxMaxTokens = 3072;
+    private int maxMaxTokens = 1200;
     private int shortWindowLimit = 5;
     private Duration shortWindow = Duration.ofMinutes(5);
     private int dailyLimit = 50;

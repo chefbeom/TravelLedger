@@ -140,6 +140,6 @@ public class DiaryPlaceSuggestService {
 
     ChatSpec placeSpec() {
         return new ChatSpec(DiaryAssistAiClient.PLACE_WORKFLOW, "diary_places", DiaryPlaceOutputPolicy.schema(objectMapper),
-                properties.getPlaceTemperature(), properties.getPlaceMinMaxTokens(), properties.getPlaceMaxMaxTokens());
+                properties.getPlaceTemperature(), null, properties.getPlaceMinMaxTokens(), properties.getPlaceMaxMaxTokens());
     }
 }

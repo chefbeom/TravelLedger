@@ -281,6 +281,7 @@ class DiaryPlaceSuggestServiceTest {
         assertThat(spec.workflow()).isEqualTo("diary-places");
         assertThat(spec.schemaName()).isEqualTo("diary_places");
         assertThat(spec.temperature()).isEqualTo(0.1);
+        assertThat(spec.topP()).isNull();
         assertThat(spec.minMaxTokens()).isEqualTo(512);
         assertThat(spec.maxMaxTokens()).isEqualTo(1536);
     }

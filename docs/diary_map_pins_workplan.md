@@ -751,7 +751,7 @@
 
 - 시간이 없으면 시간 칸을 뺀다. 분류가 없으면 괄호를 뺀다.
 
-**요청 본문**: `DiaryAssistAiClient.complete`가 만든다(4.3절). `temperature = placeTemperature(0.1)`, `max_tokens = clamp(config.maxTokens, 512, 1536)`, 스키마 이름 `diary_places`:
+**요청 본문**: `DiaryAssistAiClient.complete`가 만든다(4.3절). `temperature = placeTemperature(0.1)`, `max_tokens = clamp(config.maxTokens, 512, 1536)`, 스키마 이름 `diary_places`. 사고(reasoning) 과정은 일기 초안과 같은 방식으로 끈다(`top_p`는 보내지 않는다):
 
 ```json
 { "type": "object", "additionalProperties": false, "required": ["places"],
@@ -950,7 +950,7 @@
 
 | 파일 | 변경 |
 | --- | --- |
-| `DiaryAssistAiClient.java` | `public record ChatSpec(String workflow, String schemaName, ObjectNode schema, double temperature, int minMaxTokens, int maxMaxTokens) {}` 추가. `public <T> T complete(Prompt prompt, ChatSpec spec, Function<String, T> parse)` 추가: 기존 `call`을 일반화해 `parse.apply(extractContent(body))`를 **try 안에서** 부른다(파싱 실패가 지표에 failure로 남도록). `openAiBody`는 `spec.schemaName()`과 `spec.schema().deepCopy()`, `spec.temperature()`, `maxTokens(config, spec)`를 쓴다. 지표 태그는 `spec.workflow()`. `generate(prompt)`는 `complete(prompt, diarySpec(), DiaryAssistOutputPolicy::requireUsable)` 한 줄로. `diarySpec()`은 기존 스키마(`diary_assist`, `ok/diary`)·`diaryProperties.getTemperature()`·`getMinMaxTokens/getMaxMaxTokens`·`WORKFLOW("diary-assist")`로 만든다. 상수 `PLACE_WORKFLOW = "diary-places"`. **기존 테스트(`DiaryAssistAiClientTest`)가 수정 없이 통과해야 한다.** |
+| `DiaryAssistAiClient.java` | `public record ChatSpec(String workflow, String schemaName, ObjectNode schema, double temperature, Double topP, int minMaxTokens, int maxMaxTokens) {}` 추가. `public <T> T complete(Prompt prompt, ChatSpec spec, Function<String, T> parse)` 추가: 기존 `call`을 일반화해 `parse.apply(extractContent(body))`를 **try 안에서** 부른다(파싱 실패가 지표에 failure로 남도록). `openAiBody`는 `spec.schemaName()`과 `spec.schema().deepCopy()`, `spec.temperature()`, `spec.topP()`(null이면 생략), `maxTokens(config, spec)`를 쓴다. 지표 태그는 `spec.workflow()`. `generate(prompt)`는 `complete(prompt, diarySpec(), DiaryAssistOutputPolicy::requireUsable)` 한 줄로. `diarySpec()`은 기존 스키마(`diary_draft`, `ok/diary`)·`diaryProperties.getTemperature()`·`getTopP()`·`getMinMaxTokens/getMaxMaxTokens`·`WORKFLOW("diary-assist")`로 만든다. 상수 `PLACE_WORKFLOW = "diary-places"`. **기존 테스트(`DiaryAssistAiClientTest`)가 수정 없이 통과해야 한다.** |
 | `DiaryAssistRateLimiter.java` | 필드 `keyPrefix`, `IntSupplier shortLimit`, `IntSupplier dailyLimit` 추가. 패키지 생성자 `DiaryAssistRateLimiter(String keyPrefix, IntSupplier shortLimit, IntSupplier dailyLimit, DiaryAssistProperties properties, Clock clock)`. 기존 두 생성자는 `("calen:diary-assist:rl", properties::getShortWindowLimit, properties::getDailyLimit, …)`로 위임. 키는 `keyPrefix + ":5m:" + …`, `keyPrefix + ":day:" + …`(기존 문자열과 **완전히 같음**). `setRedisStateService`는 패키지 공개 그대로. |
 | `DiaryAssistProperties.java` | 3.10절 필드 6개. |
 | `docs/ai_provider_safety_contract.md`, `scripts/verify-ai-provider-safety-contract.ps1` | 3.11절. |
@@ -1252,7 +1252,7 @@ E2E_BASE_URL=http://127.0.0.1:5193 E2E_START_LOCAL_SERVER=0 npx playwright test 
 - `DiaryDialog.vue`의 저장·초안·충돌·닫기 로직(4.4절 한 줄 추가 외).
 - `adjustDiaryLinks`, `diarySegments`, `diaryDraftPrefix`, `diaryLinkOptions`, `validateDiaryLink`의 동작.
 - `CalendarDiaryService.validate`, 기존 `Kind` 값과 JSON 이름, `links_json` 형식.
-- `DiaryAssistAiClient.generate`의 요청 본문(스키마 이름 `diary_assist`, 온도, 토큰 범위)과 지표 태그 `diary-assist`, `DiaryAssistRateLimiter`의 기존 키 문자열.
+- `DiaryAssistAiClient.generate`의 요청 본문(스키마 이름 `diary_draft`, 온도, 토큰 범위)과 지표 태그 `diary-assist`, `DiaryAssistRateLimiter`의 기존 키 문자열.
 - 관리자 AI 연결 화면과 API(새 기능 행 없음).
 - `integrated-calendar.spec.js`의 기존 테스트, `style.css`, `App.vue`, `mobileModalHistory.js`, `requestCoordinator.js`, `application.yml`, 의존성 파일.
 - 기록 지도(`recordmap`)의 엔티티·API·화면.

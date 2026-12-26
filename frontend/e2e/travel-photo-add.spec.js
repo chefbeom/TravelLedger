@@ -5,7 +5,10 @@ import {
 
 // "사진 추가" flows: every photo is chosen through the real file chooser that opens from the button click.
 
-async function pick(page, buttonName, files, { scope = page } = {}) {
+// On the map the button is the toolbar's; a trip without records offers a second one in the middle of the map.
+const toolbar = (page) => page.locator('.trip-bar')
+
+async function pick(page, buttonName, files, { scope = buttonName === '사진 추가' ? toolbar(page) : page } = {}) {
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     scope.getByRole('button', { name: buttonName, exact: true }).click(),
@@ -307,7 +310,7 @@ test('P10 dropping a photo on the map opens the photo dialog', async ({ page }, 
     data.items.add(new File([blob], 'dropped.jpg', { type: 'image/jpeg' }))
     return data
   })
-  const panel = page.locator('.travel-overview-map-panel')
+  const panel = page.locator('.record-map-home__map')
   await panel.dispatchEvent('dragover', { dataTransfer: transfer })
   await expect(page.locator('.travel-map-drop-hint')).toBeVisible()
   await expect(page.locator('.travel-map-drop-hint')).toContainText('가을 교토 여행')
@@ -346,8 +349,11 @@ test('P12 the phone layout keeps the button, the list and the save action on scr
   await mock(page, state)
   await openMap(page, { plan: 90 })
   const viewport = page.viewportSize()
-  const button = await page.getByRole('button', { name: '사진 추가', exact: true }).boundingBox()
+  const button = await toolbar(page).getByRole('button', { name: '사진 추가', exact: true }).boundingBox()
+  expect(button.y).toBeGreaterThanOrEqual(0)
   expect(button.y + button.height).toBeLessThanOrEqual(viewport.height)
+  expect(button.x + button.width).toBeLessThanOrEqual(viewport.width)
+  expect(button.height).toBeGreaterThanOrEqual(43.9)
   const photos = await photoSet(page)
   await pick(page, '사진 추가', [photos.a, photos.b, photos.c])
   const dialog = photoDialog(page)

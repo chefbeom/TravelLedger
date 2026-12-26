@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { TRIP_ROUTES, tripDays, tripFilterOptions, tripStats, tripViewFilter } from '../../src/lib/recordMapTripView.js'
+import { TRIP_ROUTES, findPhotoGroup, keepPhotoOrder, onlyPlanId, tagClusterPhoto, tripRecordType, pruneTripFilter, tripDays, tripFilterChoices, tripFilterOptions, tripFilterSummary, tripStats, tripViewFilter } from '../../src/lib/recordMapTripView.js'
 import { buildHomeMapLayers } from '../../src/lib/recordMapHomeLayers.js'
 import { buildTravelJourneyDays, matchesTravelJourneyDay, sortTravelJourneyPhotos } from '../../src/lib/travelJourney.js'
 
@@ -221,4 +221,79 @@ test('nothing changes the input and missing collections are empty', () => {
     assert.equal(tripStats(empty).includedPlanCount, 0)
     assert.deepEqual(tripDays(empty), [])
   }
+})
+
+const spot = (id, planId, planName, country, region) => ({ id, planId, planName, country, region, latitude: 1, longitude: 1 })
+const world = {
+  markers: [spot(1, 1, '서울 여행', '대한민국', '서울'), spot(2, 2, '부산 여행', '대한민국', '부산'), spot(3, 3, '교토 여행', '일본', '교토'), spot(4, null, '이름만', '일본', '')],
+  photoPins: [], photoClusters: [], routes: [],
+}
+
+test('only one numbered trip is reported to the travel screen', () => {
+  assert.equal(onlyPlanId(['3']), '3')
+  for (const ids of [[], ['1', '2'], ['name:이름만'], undefined]) assert.equal(onlyPlanId(ids), '')
+})
+
+test('menu choices: a trip without an id keeps its key, and the regions follow the country', () => {
+  const all = tripFilterChoices(world, [{ id: 9, name: '빈 여행' }])
+  assert.deepEqual(all.plans.map(option => option.value).sort(), ['1', '2', '3', '9', 'name:이름만'])
+  assert.equal(all.regions.length, 4)
+  assert.deepEqual(tripFilterChoices(world, [], { country: '대한민국' }).regions.map(option => option.key), ['대한민국::부산', '대한민국::서울'])
+  assert.deepEqual(tripFilterChoices(world, [], { country: '일본' }).countries.map(option => option.key), ['대한민국', '일본'])
+})
+
+test('choices no record has any more are dropped, and an unchanged filter stays equal', () => {
+  const filter = { planIds: ['1', '9', 'name:이름만'], country: '대한민국', region: '대한민국::서울' }
+  assert.deepEqual(pruneTripFilter(filter, world, new Set(['1', '2', '3', '9'])), filter)
+  assert.deepEqual(pruneTripFilter({ planIds: ['1', '7', 'name:없음'], country: '프랑스', region: '대한민국::광주' }, world, new Set(['1'])),
+    { planIds: ['1'], country: '', region: '' })
+  // A region without a country stays; one outside the country does not.
+  assert.equal(pruneTripFilter({ planIds: [], country: '', region: '일본::교토' }, world, new Set()).region, '일본::교토')
+  assert.equal(pruneTripFilter({ planIds: [], country: '대한민국', region: '일본::교토' }, world, new Set()).region, '')
+})
+
+test('the status sentence names what the toolbar does not show', () => {
+  const choices = tripFilterChoices(world)
+  const say = filter => tripFilterSummary({ planIds: [], country: '', region: '', ...filter }, choices)
+  assert.equal(say({}), '')
+  assert.equal(say({ planIds: ['1'] }), '')
+  assert.equal(say({ planIds: ['1', '2'], country: '대한민국', region: '대한민국::부산' }), '여행 2개 · 대한민국 · 부산만 표시 중')
+  assert.equal(say({ planIds: ['1'], country: '대한민국' }), '대한민국만 표시 중')
+  assert.equal(say({ planIds: ['name:이름만'] }), '이름만만 표시 중')
+  assert.equal(say({ region: '일본::교토' }), '일본 / 교토만 표시 중')
+  assert.equal(say({ country: 'unknown-country' }), '국가 미입력만 표시 중')
+})
+
+test('a photo of a group gets the ids of the map and keeps the numbers for requests', () => {
+  const photo = tagClusterPhoto({ id: 60, recordId: 501, contentUrl: '/p/60', recordType: 'MEMORY' }, { id: 'myTrips:7', sourceId: 7, planId: 90, planName: '가을 교토 여행' })
+  assert.equal(photo.planName, '가을 교토 여행')
+  assert.deepEqual([photo.id, photo.mediaId, photo.sourceMediaId, photo.clusterId, photo.sourceClusterId, photo.recordId, photo.sourceRecordId, photo.planId, photo.photoUrl],
+    [60, 'myTrips:60', 60, 'myTrips:7', 7, 'myTrips:501', 501, 90, '/p/60'])
+})
+
+test('a pin without a record type is a memory: the server puts no other photo on the map', () => {
+  assert.equal(tripRecordType({ sourceRecordId: 501 }), 'MEMORY')
+  assert.equal(tripRecordType({ sourceRepresentativeRecordId: 501 }), 'MEMORY')
+  assert.equal(tripRecordType({ sourceRecordId: 501, recordType: 'ledger' }), 'LEDGER')
+  assert.equal(tripRecordType({}), '')
+})
+
+test('a group is found again by its saved photo, then by the group that holds it, then by id', () => {
+  const clusters = [{ id: 'myTrips:1', sourceRepresentativeMediaId: 10 }, { id: 'myTrips:2', sourceRepresentativeMediaId: 20 }]
+  const pins = [{ sourceMediaId: 21, clusterId: 'myTrips:2' }]
+  assert.equal(findPhotoGroup(clusters, pins, { id: 'myTrips:1', mediaId: 20 }).id, 'myTrips:2')
+  assert.equal(findPhotoGroup(clusters, pins, { id: 'myTrips:1', mediaId: 21 }).id, 'myTrips:2')
+  assert.equal(findPhotoGroup(clusters, pins, { id: 'myTrips:1', mediaId: 99 }).id, 'myTrips:1')
+  assert.equal(findPhotoGroup(clusters, pins, { id: 'myTrips:9', mediaId: 99 }), null)
+})
+
+test('photos of the same moment keep the order they were given, and others are untouched', () => {
+  const at = (id, expenseTime) => ({ id, expenseDate: '2026-10-02', expenseTime })
+  const list = [at('a', '09:00'), at('b', '10:00:00'), at('c', '10:00:00'), at('d', '10:00:00')]
+  const kept = keepPhotoOrder(list)
+  assert.equal(kept[0], list[0])
+  assert.deepEqual(kept.slice(1).map(photo => photo.expenseTime), ['10:00:00.000', '10:00:00.001', '10:00:00.002'])
+  const stamps = kept.map(photo => Date.parse(`${photo.expenseDate}T${photo.expenseTime}`))
+  assert.deepEqual([...stamps].sort((a, b) => a - b), stamps)
+  assert.equal(new Set(stamps).size, 4)
 })

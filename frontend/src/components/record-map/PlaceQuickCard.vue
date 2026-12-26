@@ -8,6 +8,8 @@ const props = defineProps({
   draft: { type: Object, required: true },
   // What the user had typed, when the host mounts the card again (after it was put away for another screen).
   initialName: { type: String, default: null },
+  // Likewise the answer of fields() at that time. Read once, when the card is mounted.
+  initialFields: { type: Object, default: null },
   plans: { type: Array, default: () => [] },
   activeMap: { type: Object, default: null },
   defaultPlanId: { type: [String, Number], default: null },
@@ -27,13 +29,17 @@ const baseline = ref(props.draft.name || '')
 const dirty = computed(() => Boolean(name.value.trim()) && name.value.trim() !== baseline.value.trim())
 const nameError = ref('')
 const dateError = ref('')
-const linkToMap = ref(true)
+const kept = props.initialFields
+const linkToMap = ref(kept?.linkToMap ?? true)
 
 const findPlan = value => props.plans.find(plan => String(plan.id) === String(value)) || null
-const planChoice = ref(findPlan(props.defaultPlanId) ? String(props.defaultPlanId) : '')
+const startPlan = kept ? kept.planId : props.defaultPlanId
+const planChoice = ref(findPlan(startPlan) ? String(startPlan) : '')
+// '' is also an answer: once the target was chosen, a list that arrives later must not change it.
+let planChosen = Boolean(kept)
 const plan = computed(() => findPlan(planChoice.value))
 const today = () => toIsoDate(new Date())
-const date = ref(plan.value ? defaultTripDate(plan.value, today()) : '')
+const date = ref(!plan.value ? '' : kept ? kept.date : defaultTripDate(plan.value, today()))
 
 watch(() => props.draft, draft => {
   // 호출한 쪽이 입력한 이름을 초안에 다시 담아 보낸 경우는 그대로 둔다.
@@ -48,7 +54,7 @@ watch(() => props.defaultPlanId, value => { if (findPlan(value)) planChoice.valu
 // 여행 목록이 늦게 오거나 선택한 여행이 사라진 경우.
 watch(() => props.plans, () => {
   if (planChoice.value && !plan.value) planChoice.value = ''
-  else if (!planChoice.value && findPlan(props.defaultPlanId)) planChoice.value = String(props.defaultPlanId)
+  else if (!planChosen && !planChoice.value && findPlan(props.defaultPlanId)) planChoice.value = String(props.defaultPlanId)
 })
 watch(() => plan.value?.id, () => {
   date.value = plan.value ? defaultTripDate(plan.value, today()) : ''
@@ -67,6 +73,7 @@ function onPlan(event) {
     emit('create-trip')
     return
   }
+  planChosen = true
   planChoice.value = event.target.value
 }
 function validate() {
@@ -124,7 +131,9 @@ onMounted(() => {
   nextTick(focus)
 })
 
-defineExpose({ focus, requestClose, name, dirty })
+// What only the card holds, apart from the name.
+const fields = () => ({ planId: planChoice.value, date: date.value, linkToMap: linkToMap.value })
+defineExpose({ focus, requestClose, fields, name, dirty })
 </script>
 
 <template>

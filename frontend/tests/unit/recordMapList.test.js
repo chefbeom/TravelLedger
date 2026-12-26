@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { LIST_TABS, placeRows, tripRows, routeRows, tripBounds, rowKey, selectionKey } from '../../src/lib/recordMapList.js'
+import { LIST_TABS, TRIP_LIST_TABS, placeRows, tripRows, routeRows, tripRecordRows, tripRouteRows, tripBounds, rowKey, selectionKey } from '../../src/lib/recordMapList.js'
+import { buildHomeMapLayers } from '../../src/lib/recordMapHomeLayers.js'
 
 // 입력을 바꾸면 바로 실패하도록 얼린다.
 function freeze(value) {
@@ -111,3 +112,106 @@ test('지도 선택을 목록 행 키로 바꾼다', () => {
   assert.equal(selectionKey({ kind: 'marker', item: { sourceLayer: 'sharedTrips' } }), '')
   assert.equal(selectionKey(null), '')
 })
+
+const tagged = freeze(buildHomeMapLayers(null, {
+  markers: [
+    { id: 9001, planId: 90, planName: '제주', title: '  해변   산책 ', memoryDate: '2026-10-02', latitude: 33.4, longitude: 126.5, photoUrl: '/m.jpg' },
+    { id: 9002, planId: 90, planName: '제주', title: '', placeName: '', latitude: 33.4, longitude: 126.5 },
+    { id: 9003, planId: null, planName: '', placeName: '항구', visitedDate: '2026-10-04', latitude: 33.4, longitude: 126.5 },
+  ],
+  photoPins: [
+    { mediaId: 1, clusterId: 501, recordId: 9001, planId: 90, latitude: 33.4, longitude: 126.5 },
+    { mediaId: 2, clusterId: 502, recordId: 7000, planId: 90, latitude: 33.4, longitude: 126.5 },
+    { mediaId: 3, clusterId: 502, recordId: 9002, planId: 90, latitude: 33.4, longitude: 126.5 },
+    { mediaId: 4, clusterId: 503, recordId: 8000, planId: 90, latitude: 33.4, longitude: 126.5 },
+  ],
+  photoClusters: [
+    { id: 501, planId: 90, planName: '제주', representativeRecordId: 9001, representativeMediaId: 1 },
+    { id: 502, planId: 90, planName: '제주', representativeRecordId: 7000, representativeMediaId: 2 },
+    { id: 503, planId: 90, planName: '제주', title: '영수증 사진', memoryDate: '2026-10-03', representativeRecordId: 8000, representativeMediaId: 4, representativePhotoUrl: '/c.jpg' },
+  ],
+  routes: [
+    { id: 1, planId: 90, planName: '제주', title: '첫째 날', routeDate: '2026-10-02', distanceKm: '4.20', durationMinutes: 65, stepCount: 6000, transportMode: '도보' },
+    { id: 2, planId: 90, planName: '제주', title: '셋째 날', routeDate: '2026-10-04', distanceKm: 8.14, stepCount: 12200 },
+    { id: 3, planId: 90, planName: '제주', title: '날짜 없는 길' },
+    { id: 4, planId: 91, planName: '부산', title: '바닷길', routeDate: '2026-11-01', distanceKm: 1 },
+    { id: 5, planName: '이름뿐인 여행', title: '골목길' },
+    { id: 6, title: '' },
+    { id: 7, planId: 92, planName: '가평', routeDate: '2026-10-04' },
+  ],
+}, { myTrips: true }))
+
+test('여행 보기의 탭', () => {
+  assert.deepEqual(TRIP_LIST_TABS, ['records', 'routes'])
+})
+
+test('기록 행은 마커와 마커가 없는 사진 묶음이고, 마커가 있는 묶음은 다시 나오지 않는다', () => {
+  const rows = tripRecordRows(tagged)
+  assert.deepEqual(rows.map(row => [row.kind, row.id, row.title, row.secondary, row.thumbnail]), [
+    ['marker', 'myTrips:9001', '해변 산책', '제주 · 2026.10.02', '/m.jpg'],
+    ['marker', 'myTrips:9002', '장소', '제주 · 날짜 정보 없음', ''],
+    ['marker', 'myTrips:9003', '항구', '여행 미지정 · 2026.10.04', ''],
+    // 501은 대표 기록이, 502는 묶인 사진의 기록이 이미 마커다.
+    ['cluster', 'myTrips:503', '영수증 사진', '제주 · 2026.10.03', '/c.jpg'],
+  ])
+  assert.equal(rows[0].raw, tagged.markers[0])
+  assert.equal(rows[3].raw.sourceId, 503)
+  assert.deepEqual(tripRecordRows(tagged, { query: '영수증' }).map(row => row.id), ['myTrips:503'])
+  // 검색으로 마커가 빠져도 그 묶음이 대신 나타나지 않는다.
+  assert.deepEqual(tripRecordRows(tagged, { query: '없는 말' }), [])
+  assert.deepEqual(tripRecordRows(null), [])
+})
+
+test('경로 행은 여행마다 머리 줄을 두고, 마지막 날짜가 늦은 여행부터 늘어놓는다', () => {
+  const rows = tripRouteRows(tagged, [{ id: 90, name: '목록의 제주' }])
+  assert.deepEqual(rows.map(row => [row.kind, row.id, row.title, row.secondary]), [
+    ['heading', 'plan:91', '부산', '11.01 · 경로 1개 · 1.00km'],
+    ['route', 'myTrips:4', '바닷길', '11.01 · 1.00km'],
+    // 마지막 날짜가 같으면 이름순이다.
+    ['heading', 'plan:92', '가평', '10.04 · 경로 1개'],
+    ['route', 'myTrips:7', '이름 없는 경로', '10.04'],
+    ['heading', 'plan:90', '제주', '10.02–10.04 · 경로 3개 · 12.34km · 18,200걸음'],
+    ['route', 'myTrips:2', '셋째 날', '10.04 · 8.14km / 12,200걸음'],
+    ['route', 'myTrips:1', '첫째 날', '10.02 · 도보 / 4.20km / 65분 / 6,000걸음'],
+    ['route', 'myTrips:3', '날짜 없는 길', '날짜 정보 없음'],
+    ['heading', 'name:unassigned', '여행 미지정', '날짜 정보 없음 · 경로 1개'],
+    ['route', 'myTrips:6', '이름 없는 경로', '날짜 정보 없음'],
+    ['heading', 'name:이름뿐인 여행', '이름뿐인 여행', '날짜 정보 없음 · 경로 1개'],
+    ['route', 'myTrips:5', '골목길', '날짜 정보 없음'],
+  ])
+  assert.equal(rows[1].raw, tagged.routes[3])
+  assert.equal(new Set(rows.map(rowKey)).size, rows.length)
+})
+
+test('지도 행에 이름이 없으면 여행 목록의 이름을 쓴다', () => {
+  const rows = tripRouteRows({ routes: [{ id: 'myTrips:8', planId: 93 }] }, [{ id: 93, name: '  목록의  여행 ' }])
+  assert.equal(rows[0].title, '목록의 여행')
+})
+
+test('검색으로 경로가 다 빠진 여행은 머리 줄도 없고, 남은 머리 줄의 합계는 그 여행 전체다', () => {
+  const rows = tripRouteRows(tagged, [], { query: '셋째' })
+  assert.deepEqual(rows.map(row => row.id), ['plan:90', 'myTrips:2'])
+  assert.equal(rows[0].secondary, '10.02–10.04 · 경로 3개 · 12.34km · 18,200걸음')
+  assert.deepEqual(tripRouteRows(tagged, [], { query: '제주' }), [])
+  assert.deepEqual(tripRouteRows(null, null), [])
+})
+
+test('여행 보기에서 고른 것은 기록·경로 행을 가리킨다', () => {
+  const options = { tripView: true }
+  const marker = { kind: 'marker', item: tagged.markers[0] }
+  assert.equal(selectionKey(marker, options), 'marker:myTrips:9001')
+  assert.equal(selectionKey({ kind: 'route', item: tagged.routes[0] }, options), 'route:myTrips:1')
+  assert.equal(selectionKey({ kind: 'photo', item: tagged.photoPins[0] }, options), 'marker:myTrips:9001')
+  assert.equal(selectionKey({ kind: 'cluster', item: tagged.photoClusters[2] }, options), 'cluster:myTrips:503')
+  assert.equal(selectionKey(null, options), '')
+  // 행을 주면 실제로 있는 행을 고른다.
+  const rows = tripRecordRows(tagged)
+  const pick = (kind, item) => selectionKey({ kind, item }, { ...options, rows })
+  assert.equal(pick('photo', tagged.photoPins[3]), 'cluster:myTrips:503')
+  assert.equal(pick('cluster', tagged.photoClusters[0]), 'marker:myTrips:9001')
+  assert.equal(pick('cluster', tagged.photoClusters[2]), 'cluster:myTrips:503')
+  assert.equal(pick('route', tagged.routes[0]), '')
+  // 전체 보기의 키는 그대로다.
+  assert.equal(selectionKey(marker), 'trip:90')
+})
+

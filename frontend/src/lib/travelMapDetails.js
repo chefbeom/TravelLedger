@@ -17,12 +17,27 @@ export function normalizeTravelMapPhoto(pin) {
   }
 }
 
+export const TRANSPORT_OPTIONS = [
+  { value: 'WALK', label: '도보' },
+  { value: 'BUS', label: '버스' },
+  { value: 'TAXI', label: '택시' },
+  { value: 'TRAIN', label: '기차' },
+  { value: 'SUBWAY', label: '지하철' },
+  { value: 'CAR', label: '자동차' },
+  { value: 'FLIGHT', label: '항공' },
+  { value: 'ETC', label: '기타' },
+]
+
+export function transportLabel(mode) {
+  return TRANSPORT_OPTIONS.find(option => option.value === mode)?.label || mode || '기타'
+}
+
 export function travelMapRouteSummary(route) {
   const distanceKm = safeNumber(route?.distanceKm)
   const durationMinutes = safeNumber(route?.durationMinutes)
   const stepCount = safeNumber(route?.stepCount)
   return [
-    route?.transportMode || '',
+    route?.transportMode ? transportLabel(route.transportMode) : '',
     distanceKm ? `${distanceKm.toFixed(2)}km` : '',
     durationMinutes ? `${durationMinutes}분` : '',
     stepCount ? `${stepCount.toLocaleString('ko-KR')}걸음` : '',

@@ -57,7 +57,7 @@ function measure() {
 }
 
 onMounted(() => {
-  popEscape = pushEscape(() => { if (!props.closeDisabled) emit('close') })
+  popEscape = pushEscape(() => { if (!props.closeDisabled) emit('close') }, { element: () => root.value })
   measure()
   if (typeof ResizeObserver !== 'undefined') {
     observer = new ResizeObserver(measure)

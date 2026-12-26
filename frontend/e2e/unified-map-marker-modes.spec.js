@@ -83,6 +83,21 @@ test('통합 지도에서 같은 기록은 썸네일과 일반 핀을 겹쳐 표
   await expect(pane.locator('.travel-map-pin-glyph--record')).toHaveCount(1)
 })
 
+for (const theme of ['default', 'toss']) {
+  test(`고른 핀 뒤에 버튼 색 네모가 생기지 않고 사진 없는 기록은 그렇게 적는다 (${theme})`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem('calen-theme-mode', value), theme)
+    const map = await openMap(page)
+    await map.locator('.leaflet-marker-pane [title^="사진 없는 장소"]').click()
+    const glyph = map.locator('.travel-map-pin-glyph.is-active')
+    await expect(glyph).toHaveCount(1)
+    expect(await glyph.evaluate(element => {
+      const style = getComputedStyle(element)
+      return [style.backgroundColor, style.backgroundImage, style.borderTopWidth, style.boxShadow]
+    })).toEqual(['rgba(0, 0, 0, 0)', 'none', '0px', 'none'])
+    await expect(map.locator('.travel-map-pin-popup')).toContainText('사진 없는 기록')
+  })
+}
+
 test('빠른 보기로 경로·핀·사진·내 장소를 전환하고 다크 테마에서도 지도 타일은 원색을 유지한다', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('calen-theme-mode', 'toss'))
   const map = await openMap(page, { includePlacePhoto: true, enableSharedLayer: false, moreTravelData: true })
@@ -170,6 +185,22 @@ test('첫 사진 핀 클릭은 미리보기, 미리보기 사진 클릭은 큰 �
   const lightbox = page.locator('[data-map-photo-detail="true"]')
   await expect(lightbox.getByText('내 썸네일', { exact: true }).first()).toBeVisible({ timeout: 2500 })
   await expect(lightbox.locator('.travel-lightbox__image')).toHaveAttribute('src', /fixture-photo\.png/)
+  await lightbox.getByRole('button', { name: '닫기', exact: true }).click()
+  await expect(lightbox).toHaveCount(0)
+  await expect(openPhoto).toBeFocused()
+})
+
+test('큰 사진을 보는 동안 말풍선이 다시 그려져도 닫으면 같은 사진의 버튼에 초점이 온다', async ({ page, isMobile }) => {
+  const map = await openMap(page)
+  const marker = map.locator('.leaflet-marker-pane [title^="내 썸네일"]')
+  if (isMobile) await marker.tap()
+  else await marker.click()
+  const openPhoto = map.locator('.travel-map-pin-popup').getByRole('button', { name: '핀 사진 크게 보기', exact: true })
+  await openPhoto.click()
+  const lightbox = page.locator('[data-map-photo-detail="true"]')
+  await expect(lightbox).toBeVisible()
+  // The popup is drawn anew: the button that opened the viewer is gone, one for the same photo stands there.
+  await openPhoto.evaluate(element => { element.dataset.old = 'yes'; const next = element.cloneNode(true); delete next.dataset.old; element.replaceWith(next) })
   await lightbox.getByRole('button', { name: '닫기', exact: true }).click()
   await expect(lightbox).toHaveCount(0)
   await expect(openPhoto).toBeFocused()
@@ -288,6 +319,10 @@ test('내 지도는 여행 사진 원본 정보와 다음 사진, 여행별 경�
   await expect(route).toContainText('호숫가 산책')
   await expect(route).toContainText('도보 / 2.50km / 40분 / 3,200걸음')
   await expect.poll(async () => Number(await zoom.textContent())).toBeGreaterThan(before)
+  await map.locator('.travel-map__canvas').evaluate(element => { element.dataset.kept = 'yes' })
   await route.getByRole('button', { name: '여정 재생', exact: true }).click()
+  await expect(page).toHaveURL(/#my-map$/)
   await expect(page.getByRole('combobox', { name: '여행 선택', exact: true })).toHaveValue('1')
+  await expect(map.locator('.leaflet-container')).toHaveAttribute('data-kept', 'yes')
+  await expect(map.getByRole('region', { name: '여정 재생', exact: true })).toBeVisible()
 })

@@ -51,7 +51,7 @@ const saveButton = page => card(page).getByRole('button', { name: '저장', exac
 const canvas = page => page.locator('.travel-map__canvas')
 const zoom = page => page.locator('[aria-label="지도 확대 수준"]')
 const pin = (page, title) => page.locator(`.leaflet-marker-pane [title^="${title}"]`)
-const draftPin = page => pin(page, '검색 후보 새')
+const draftPin = page => pin(page, '새 장소 · ')
 const isPhone = info => info.project.name.includes('mobile')
 
 // A point of the canvas that nothing else covers, as fractions of its size.
@@ -401,7 +401,7 @@ test('휴대폰에서 카드가 열려도 핀과 출처가 가려지지 않고 �
   await expect(card(page)).toBeVisible()
   await expect.poll(() => page.evaluate(() => {
     const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
-    const marker = document.querySelector('.leaflet-marker-icon[title^="검색 후보 새"]')?.getBoundingClientRect()
+    const marker = document.querySelector('.leaflet-marker-icon[title^="새 장소 · "]')?.getBoundingClientRect()
     const credit = document.querySelector('.leaflet-control-attribution').getBoundingClientRect()
     const sheet = document.querySelector('.map-sheet').getBoundingClientRect()
     const navigation = document.querySelector('.unified-map__navigation').getBoundingClientRect()

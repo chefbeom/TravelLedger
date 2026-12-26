@@ -1,4 +1,9 @@
 // Coalesce only simultaneous plain GETs. Completed responses are never cached.
+// An answer still on its way belongs to the user who asked. Call this whenever the signed-in
+// user changes, so the next user's identical request is sent on its own.
+let userEpoch = 0
+export function separateRequestsByUser() { userEpoch += 1 }
+
 export function createRequestCoordinator(performRequest) {
   const pending = new Map()
   let generation = 0
@@ -26,7 +31,7 @@ export function createRequestCoordinator(performRequest) {
       && Object.keys(options).every((key) => key === 'method')
     if (!plainGet) return performRequest(path, options)
 
-    const key = `${generation}:${path}`
+    const key = `${userEpoch}:${generation}:${path}`
     let entry = pending.get(key)
     if (!entry) {
       entry = { promise: Promise.resolve().then(() => performRequest(path, options)), waiters: 0 }

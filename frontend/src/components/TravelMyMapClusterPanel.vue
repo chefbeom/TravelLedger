@@ -11,6 +11,7 @@ import { getTravelMapUsableRect } from '../lib/travelMapViewport'
 import TravelMapPhotoPreview from './TravelMapPhotoPreview.vue'
 import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import { notifyOverlayLayout } from '../lib/overlayLayout'
+import { dialogOver } from '../lib/integratedCalendarEscape'
 
 const DEFAULT_CENTER = [37.5547, 126.9706]
 const DEFAULT_ZOOM = 11
@@ -160,6 +161,8 @@ let pendingPreviewMarkerKey = null
 // A viewport cell key can be reused for different members after a pan or zoom.
 // Keep the clicked marker's identity and geometry, not just its cell key.
 let clickedPreviewAnchor = null
+// Set when records were read again: the popup then follows its record to a moved or new group.
+let previewMayMove = false
 let mapRenderFrame = 0
 let mapRenderTimer = 0
 let mapResizeFrame = 0
@@ -174,6 +177,9 @@ let pinPopup = null
 let fullscreenScrollPosition = null
 let previewResizeSession = null
 let lastUsableMapSize = ''
+// A hidden map has no size: it measures nothing, reports nothing and keeps its camera.
+let wasHidden = false
+let deferredCamera = null
 let observedPreviewElement = null
 let focusZoomInFlight = null
 let focusCenterInFlight = null
@@ -665,6 +671,10 @@ function scheduleRenderClusters(delay = VIEWPORT_RENDER_DEBOUNCE_MS) {
   }, delay)
 }
 
+function hasMapSize() {
+  return Boolean(mapElement.value?.clientWidth && mapElement.value.clientHeight)
+}
+
 function queueMapResize() {
   if (mapResizeFrame) {
     cancelAnimationFrame(mapResizeFrame)
@@ -679,6 +689,9 @@ function queueMapResize() {
     mapResizeFrame = 0
     const map = mapInstance
     if (!map) return
+    if (!hasMapSize()) { wasHidden = true; return }
+    const resumed = wasHidden
+    wasHidden = false
     const center = previewAggregate.value && !props.journeyPlaybackActive
       ? L.latLng(previewAggregate.value.latitude, previewAggregate.value.longitude)
       : map.getCenter()
@@ -697,7 +710,12 @@ function queueMapResize() {
       debounceMoveend: true,
     })
     updatePinPopupLayout()
-    if (previewAggregate.value && !props.journeyPlaybackActive && focusZoomInFlight == null && !(props.preserveUserView && hasUserNavigated)) {
+    if (deferredCamera) {
+      // A fit or a move that was asked for while there was no size to do it in.
+      const run = deferredCamera
+      deferredCamera = null
+      run()
+    } else if (!resumed && previewAggregate.value && !props.journeyPlaybackActive && focusZoomInFlight == null && !(props.preserveUserView && hasUserNavigated)) {
       // Fullscreen/window resize may run Leaflet's own resize first. Reapply
       // the selected position so its anchor is centered in the actual canvas.
       map.setView(getUnobscuredCenter(center, zoom, true), zoom, { animate: false })
@@ -799,6 +817,10 @@ function fitToAll({ animate = true, bounds = null } = {}) {
     return
   }
   focusZoomInFlight = null
+  if (props.preserveUserView && !hasMapSize()) {
+    deferredCamera = () => fitToAll({ animate: false, bounds })
+    return
+  }
 
   // Mobile chrome can change the canvas size in the same render as the data.
   if (props.preserveUserView) mapInstance.invalidateSize({ animate: false, pan: false, debounceMoveend: true })
@@ -1126,7 +1148,7 @@ function updateMarkerSelection() {
 
 async function centerPreviewAggregate(aggregate) {
   await nextTick()
-  if (!mapInstance || previewAggregate.value !== aggregate) return
+  if (!mapInstance || previewAggregate.value !== aggregate || !hasMapSize()) return
   mapInstance.invalidateSize({ animate: false, pan: true })
   mapInstance.panTo(getUnobscuredCenter(L.latLng(aggregate.latitude, aggregate.longitude), mapInstance.getZoom(), true), {
     animate: true, duration: SMOOTH_ZOOM_DURATION, easeLinearity: 0.2,
@@ -1144,6 +1166,21 @@ function renderClusters() {
   renderedAggregates = new Map()
 
   const aggregates = buildViewportAggregates(resolveRenderableItems())
+  if (previewMayMove && clickedPreviewAnchor && previewAggregate.value && !props.journeyPlaybackActive) {
+    // Only when it changed: placing the popup again may move the map to keep it in view.
+    const shows = (item) => [previewAnchorIdentity(item), item.photoCount, item.representative?.title, item.representative?.placeName].join('|')
+    // Pins that only lie close together are no record of their own: with other members the popup closes.
+    const next = aggregates.find((item) => previewAnchorIdentity(item) === clickedPreviewAnchor.identity)
+      ?? (previewAggregate.value.isClientCluster ? null : aggregates.find((item) => !item.isClientCluster && aggregateContainsSelection(item)))
+    if (next && shows(next) !== shows(previewAggregate.value)) {
+      clickedPreviewAnchor = {
+        identity: previewAnchorIdentity(next), latitude: next.latitude, longitude: next.longitude,
+        offset: buildClusterIcon(next, false).options.popupAnchor[1],
+      }
+      previewAggregate.value = next
+    }
+  }
+  previewMayMove = false
   if (clickedPreviewAnchor && !props.journeyPlaybackActive && !aggregates.some((item) => previewAnchorIdentity(item) === clickedPreviewAnchor.identity)) {
     dismissMapPreview()
   }
@@ -1160,7 +1197,7 @@ function renderClusters() {
     const icon = buildClusterIcon(aggregate, false)
     const signature = JSON.stringify([previewAnchorIdentity(aggregate), icon.options.html])
     const title = aggregate.representative?.recordMapLocation
-      ? `검색 후보 ${aggregate.representative.searchResultNumber} · ${aggregate.representative.title}`
+      ? `${aggregate.representative.searchResultNumber === '새' ? '새 장소' : `검색 후보 ${aggregate.representative.searchResultNumber}`} · ${aggregate.representative.title}`
       : `${aggregate.representative?.title || aggregate.representative?.placeName || '여행 사진'} · 사진 ${aggregate.photoCount}장`
     const zIndexOffset = aggregate.representative?.recordMapLocation && aggregate.representative.searchResultFocused ? 1000 : 0
     const previous = previousMarkers.get(key)
@@ -1356,6 +1393,8 @@ function handleCanvasKeydown(event) {
 
 function handleViewportEnd() {
   isMapMoving.value = false
+  // Leaflet reports a move when the window is resized, also for a map that is not shown.
+  if (!hasMapSize()) return
   zoomLabel.value = mapInstance?.getZoom() ?? DEFAULT_ZOOM
   if (mapInstance) {
     const bounds = mapInstance.getBounds()
@@ -1587,6 +1626,8 @@ function handleFullscreenEscape(event) {
   if (!props.active) return
   // Native record-map dialogs own focus and Escape even above app fullscreen.
   if (document.querySelector('dialog[open][data-map-photo-detail="true"]')) return
+  // So does any other dialog over the map, for example the import dialog of the travel screen.
+  if (dialogOver(mapRootElement.value)) return
   if (event.key === 'Tab' && isFullscreen.value) {
     const scope = mapRootElement.value?.querySelector('[data-map-photo-detail="true"]') || mapRootElement.value
     const actions = [...(scope?.querySelectorAll('button, a[href], input, select, textarea, [tabindex]' + (props.workspaceLayout ? ', summary' : '')) ?? [])]
@@ -1734,7 +1775,8 @@ watch([previewPhoto, previewSize, mapSettingsOpen], async () => {
 
 watch(
   () => [props.photoClusters, props.photoPins, props.markers, props.routes, props.displayMode, props.includeRecordMarkers],
-  () => {
+  (next, previous) => {
+    previewMayMove = next[4] === previous[4]
     renderMap()
   },
 )
@@ -1770,6 +1812,8 @@ watch(
 watch(
   () => [props.journeyPhotoId, props.journeyPlaybackActive],
   ([mediaId, isPlaying], [previousMediaId, wasPlaying] = []) => {
+    // Playback takes the popup over; a pin clicked before it must not stay the popup's photo.
+    if (isPlaying && props.preserveUserView) clickedPreviewAnchor = null
     if (mediaId == null || mediaId === '') {
       closeMapPreview({ resetDismissal: true })
       return
@@ -1789,6 +1833,7 @@ watch(
   () => props.active,
   async (value) => {
     if (!value) {
+      wasHidden = true
       endPreviewResize()
       await setFullscreen(false, { restoreFocus: false })
       return
@@ -1844,6 +1889,10 @@ watch(
 
     await nextTick()
     if (!mapInstance || isPreparingJourneyLeg) {
+      return
+    }
+    if (props.preserveUserView && !hasMapSize()) {
+      deferredCamera = () => mapInstance.setView([latitude, longitude], keepZoom ? mapInstance.getZoom() : Math.max(mapInstance.getZoom(), 15), { animate: false })
       return
     }
     mapInstance.invalidateSize({ animate: false, pan: true })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequestCoordinator } from '../../src/lib/requestCoordinator.js'
+import { createRequestCoordinator, separateRequestsByUser } from '../../src/lib/requestCoordinator.js'
 
 function deferred() {
   let resolve, reject
@@ -94,4 +94,19 @@ test('a GET started after the shared response settled performs a new request', a
   assert.equal((await request('/dashboard')).calls, 2)
   assert.equal((await request('/dashboard')).calls, 3)
   assert.equal(calls, 3)
+})
+
+test('a request still in flight is not handed to the next user', async () => {
+  const gates = []
+  const request = createRequestCoordinator(() => { const gate = deferred(); gates.push(gate); return gate.promise })
+  const before = request('/travel/my-map')
+  await Promise.resolve()
+  separateRequestsByUser()
+  const after = request('/travel/my-map')
+  await Promise.resolve()
+  assert.equal(gates.length, 2)
+  gates[0].resolve({ owner: 'first' })
+  gates[1].resolve({ owner: 'second' })
+  assert.deepEqual(await before, { owner: 'first' })
+  assert.deepEqual(await after, { owner: 'second' })
 })

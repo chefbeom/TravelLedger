@@ -50,7 +50,7 @@ test('O1 a portrait photo (Orientation 6) keeps its original bytes and gets upri
   const original = withOrientationExif(await portraitSceneJpeg(page), { orientation: 6, lat: 35.0116, lon: 135.7681, dateTime: '2026:10:03 15:40:00' })
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: '사진 추가', exact: true }).click(),
+    page.locator('.trip-bar').getByRole('button', { name: '사진 추가', exact: true }).click(),
   ])
   await chooser.setFiles({ name: 'IMG_PORTRAIT.jpg', mimeType: 'image/jpeg', buffer: original })
   const dialog = page.getByRole('dialog', { name: '사진 추가' })

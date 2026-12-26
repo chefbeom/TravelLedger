@@ -455,3 +455,9 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* The shared playback controls are drawn for a dark map. Here they lie on the dialog, so they take its colours. */
+html body .app-shell .travel-lightbox__journey-controls:not(#_) { border-color: var(--line); background: transparent; color: var(--text); }
+html body .app-shell .travel-lightbox__journey-controls:not(#_) :deep(:is(span, strong, output)) { color: var(--text) !important; -webkit-text-fill-color: var(--text) !important; }
+</style>

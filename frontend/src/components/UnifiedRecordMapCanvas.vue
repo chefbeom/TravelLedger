@@ -24,11 +24,16 @@ const props = defineProps({
   fitRequestKey: { type: [String, Number], default: 0 },
   focusTarget: { type: Object, default: null },
   enablePickLocation: { type: Boolean, default: false },
+  // false: the view menu has no layer choice and no 'save this view'.
+  showViewDefaults: { type: Boolean, default: true },
   // Name of the chosen personal map; null hides the personal map menu.
   mapName: { type: String, default: null },
   addOpen: { type: Boolean, default: false },
   // Keeps unsaved and search pins from starting an automatic fit.
   autoFitHold: { type: Boolean, default: false },
+  // Journey playback: the photo whose popup follows it, and whether it is running.
+  journeyPhotoId: { type: [String, Number], default: null },
+  journeyPlaybackActive: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
@@ -45,16 +50,27 @@ function setLayer(layers, key, checked) {
 const tools = ref(null)
 const openMenus = ref(0)
 const menuEscapes = new Map()
+function openMenu(menu) {
+  closeMenus(menu)
+  emit('menu-open')
+  menu.open = true
+  menuEscapes.set(menu, pushEscape(() => closeMenu(menu, true)))
+  openMenus.value = menuEscapes.size
+}
+// The toggle event comes later than the click. A menu that waited for it could take its place in
+// the Escape order after a search typed in between, and Escape would close the menu first.
+function onMenuClick(event) {
+  const menu = event.currentTarget.parentElement
+  event.preventDefault()
+  if (menu.open) closeMenu(menu)
+  else openMenu(menu)
+}
+// Opened or closed in another way, for example by the browser's find in page.
 function onMenuToggle(event) {
   const menu = event.target
-  menuEscapes.get(menu)?.()
-  menuEscapes.delete(menu)
-  if (menu.open) {
-    closeMenus(menu)
-    emit('menu-open')
-    menuEscapes.set(menu, pushEscape(() => closeMenu(menu, true)))
-  }
-  openMenus.value = menuEscapes.size
+  if (menu.open === menuEscapes.has(menu)) return
+  if (menu.open) openMenu(menu)
+  else closeMenu(menu)
 }
 function closeMenu(menu, focus = false) {
   // The toggle event comes later; the next Escape must already reach what is under the menu.
@@ -65,20 +81,23 @@ function closeMenu(menu, focus = false) {
   if (focus) menu.querySelector('summary')?.focus({ preventScroll: true })
 }
 function closeMenus(except = null) {
-  tools.value?.querySelectorAll('details[open]').forEach(menu => { if (menu !== except) menu.open = false })
+  tools.value?.querySelectorAll('details[open]').forEach(menu => { if (menu !== except) closeMenu(menu) })
 }
 function hasOpenMenu() { return Boolean(tools.value?.querySelector('details[open]')) }
 // On phones the navigation column starts below the tools, however many rows they take.
 // A list beside the map starts below the tools and the status lines under them.
-const toolsHeight = ref(96), overlays = ref(null), overlaysHeight = ref(96)
+const toolsHeight = ref(96), overlays = ref(null), overlaysHeight = ref(96), toolbarRow = ref(null)
 let toolsObserver = null
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined' || !tools.value) return
   toolsObserver = new ResizeObserver(() => {
-    toolsHeight.value = tools.value?.offsetHeight || 96
+    // A toolbar under the menus pushes the navigation down with them.
+    const row = toolbarRow.value?.offsetHeight || 0
+    toolsHeight.value = (tools.value?.offsetHeight || 96) + (row ? row + 6 : 0)
     overlaysHeight.value = overlays.value?.offsetHeight || toolsHeight.value
   })
   toolsObserver.observe(tools.value)
+  toolsObserver.observe(toolbarRow.value)
   toolsObserver.observe(overlays.value)
 })
 onBeforeUnmount(() => { toolsObserver?.disconnect(); menuEscapes.forEach(pop => pop()) })
@@ -91,6 +110,8 @@ defineExpose({
   fitAll: () => panel.value?.fitToAll(),
   fitBounds: bounds => panel.value?.fitToAll({ bounds }),
   focusFitAll: () => fitButton.value?.focus({ preventScroll: true }),
+  prepareJourneyLeg: (...args) => panel.value?.prepareJourneyLeg(...args),
+  cancelJourneyLeg: () => panel.value?.cancelJourneyLeg(),
 })
 let fullscreenActive = false
 function onFullscreenChange(value) {
@@ -109,6 +130,7 @@ function onFullscreenChange(value) {
       :display-mode="displayMode" :tile-provider="tileProvider"
       :selected-marker-id="selectedMarkerId" :selected-photo-id="selectedPhotoId" :selected-cluster-id="selectedClusterId"
       :fit-request-key="fitRequestKey" :focus-target="focusTarget" :enable-pick-location="enablePickLocation"
+      :journey-photo-id="journeyPhotoId" :journey-playback-active="journeyPlaybackActive"
       @select-marker="emit('select-marker', $event)" @select-photo-pin="emit('select-photo-pin', $event)"
       @select-cluster="emit('select-cluster', $event)" @preview-cluster="emit('preview-cluster', $event)"
       @select-route="emit('select-route', $event)"
@@ -133,14 +155,14 @@ function onFullscreenChange(value) {
           <div ref="tools" class="unified-map__tools" data-map-overlay>
             <div v-if="$slots.search" class="unified-map__search"><slot name="search" /></div>
             <details v-if="mapName !== null" class="unified-map__menu unified-map__menu--maps" @toggle="onMenuToggle">
-              <summary :title="mapName"><span class="unified-map__summary-text">내 지도: {{ mapName }}</span></summary>
+              <summary @click="onMenuClick" :title="mapName"><span class="unified-map__summary-text">내 지도: {{ mapName }}</span></summary>
               <div class="unified-map__menu-content"><slot name="map-select" /></div>
             </details>
             <details class="unified-map__menu unified-map__menu--view" @toggle="onMenuToggle">
-              <summary>보기</summary>
+              <summary @click="onMenuClick">보기</summary>
               <div class="unified-map__menu-content">
                 <slot name="quick-view" />
-                <fieldset>
+                <fieldset v-if="showViewDefaults">
                   <legend>지도에 표시</legend>
                   <label><input type="checkbox" :checked="layers.myPlaces" @change="setLayer(layers, 'myPlaces', $event.target.checked)"> 내 장소</label>
                   <label><input type="checkbox" :checked="layers.myTravels" @change="setLayer(layers, 'myTravels', $event.target.checked)"> 내 여행</label>
@@ -152,7 +174,7 @@ function onFullscreenChange(value) {
                     <option value="cluster">사진 묶음</option><option value="pin">핀</option>
                   </select>
                 </label>
-                <button type="button" :disabled="savingDefaults" @click="emit('save-defaults', { layers: { ...layers }, displayMode })">{{ savingDefaults ? '저장 중…' : '현재 보기 저장' }}</button>
+                <button v-if="showViewDefaults" type="button" :disabled="savingDefaults" @click="emit('save-defaults', { layers: { ...layers }, displayMode })">{{ savingDefaults ? '저장 중…' : '현재 보기 저장' }}</button>
                 <slot name="view-actions" />
               </div>
             </details>
@@ -162,6 +184,7 @@ function onFullscreenChange(value) {
               <slot name="add-menu" />
             </div>
           </div>
+          <div ref="toolbarRow" class="unified-map__toolbar-row"><slot name="toolbar" /></div>
           <slot name="status" />
           <p v-if="loading" class="unified-map__message" role="status">지도를 불러오는 중입니다.</p>
           <p v-if="error" class="unified-map__message unified-map__message--error" role="alert">{{ error }}</p>
@@ -188,6 +211,13 @@ function onFullscreenChange(value) {
 .unified-map__overlays { position: absolute; z-index: 500; top: 8px; left: 8px; width: min(360px, calc(100% - 132px)); max-height: calc(100% - 16px); overflow: visible; pointer-events: none; }
 /* An open menu or search list sits above a sheet (z-index 1100). */
 .unified-map__overlays--front, .unified-map__overlays:has(.unified-map__search:focus-within) { z-index: 1150; }
+.unified-map__overlays:has(.trip-bar__menu[data-map-sheet]) { z-index: 1150; }
+.unified-map__toolbar-row:not(:empty) { margin-top: 6px; }
+/* With a toolbar under the menus, a menu opens right below its button and over the toolbar, so that
+   it stays on the map however tall the toolbar is. */
+.unified-map__overlays:has(.unified-map__toolbar-row:not(:empty)) .unified-map__tools { position: relative; z-index: 1; }
+/* Nothing of the toolbar may show through it. */
+.unified-map__overlays:has(.unified-map__toolbar-row:not(:empty)) .unified-map__menu-content { background: var(--surface-elevated, #fff); }
 .unified-map__tools, .unified-map__navigation { box-sizing: border-box; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-bg); box-shadow: 0 4px 18px #0002; }
 .unified-map__tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; padding: 8px; }
 .unified-map__search { flex: 1 0 100%; min-width: 0; pointer-events: auto; }
@@ -264,6 +294,11 @@ function onFullscreenChange(value) {
   .unified-map:has([data-map-sheet].map-sheet) .unified-map__home-controls { display: none; }
   /* With a sheet open the map is short: the navigation becomes one row under the tools. */
   .unified-map:has([data-map-sheet].map-sheet) .unified-map__navigation { display: flex; align-items: center; width: auto; }
+  /* The row goes below the status lines too, whatever they are, and returns when they are gone.
+     The sheet gives up the height the row and the map credit need under those lines. */
+  .unified-map:has([data-map-sheet].map-sheet) :deep(.map-sheet:is(.map-sheet--list, .map-sheet--left, .map-sheet--bottom-right)) { max-height: min(55dvh, max(180px, calc(100% - var(--map-sheet-top) - 72px))); }
+  .unified-map:has([data-map-sheet].map-sheet) :deep(.map-sheet.map-sheet--card) { max-height: min(45dvh, max(180px, calc(100% - var(--map-sheet-top) - 72px))); }
+  .unified-map:has([data-map-sheet].map-sheet) :deep(.travel-map--record-workspace > .travel-map__toolbar) { top: calc(var(--map-sheet-top) - 4px) !important; }
   .unified-map:has([data-map-sheet].map-sheet) .unified-map__navigation > button { border-top: 0; border-left: 1px solid var(--line); width: 46px; }
   .unified-map:has([data-map-sheet].map-sheet) .unified-map__zoom { flex-direction: row; }
   .unified-map:has([data-map-sheet].map-sheet) .unified-map__zoom span { display: none; }
@@ -286,6 +321,11 @@ function onFullscreenChange(value) {
    this workspace owns fullscreen; it returns unchanged on exit. */
 .app-shell:has(.unified-map .travel-map--fullscreen) > .theme-switcher,
 .app-shell:has(.unified-map .travel-map--fullscreen) .pet-companion { display: none !important; }
+/* On phones the menu buttons sit on the map itself: the theme's see-through summary colour lets pins shine through. */
+@media (max-width: 760px) {
+  html body .app-shell .unified-map .unified-map__tools .unified-map__menu > summary:not(#_) { background: #edf8f1 !important; }
+  html[data-theme='toss'] body .app-shell .unified-map .unified-map__tools .unified-map__menu > summary:not(#_) { background: #14231b !important; }
+}
 /* The pet never sits on an open map menu or search list. */
 @media (max-width: 760px) { body:has(.unified-map__menu[open], .unified-map__search:focus-within, .unified-map .record-list-panel, .unified-map .map-item-card) .pet-companion__dock { display: none; } }
 /* The new place card is taller than the pet can step over, so the pet waits while it is open. */

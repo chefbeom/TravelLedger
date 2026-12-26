@@ -386,3 +386,51 @@ test('카드의 버튼은 알리기만 하고, Esc는 지도 목록을 먼저 �
   await expect(sheet).toHaveCount(0)
   expect(await events(page, 'close')).toHaveLength(2)
 })
+
+test('여행 보기의 탭, 머리 줄, 관리 항목, 빈 문구를 바꿔 쓴다', async ({ page }) => {
+  await mount(page, { list: { tabs: ['records', 'routes'], tab: 'records', counts: { records: 2, routes: 2 },
+    manageItems: [{ label: '기록 목록·편집', event: 'manage', value: 'memories' }, { label: '경로 관리', event: 'manage', value: 'routes' }, { label: '새 여행 만들기', event: 'create-trip' }] } })
+  await set(page, { rows: {
+    records: [{ kind: 'marker', id: 'myTrips:1', title: '해변', secondary: '제주 · 2026.10.02' }, { kind: 'cluster', id: 'myTrips:503', title: '영수증 사진', secondary: '제주 · 2026.10.03', thumbnail: THUMB }],
+    routes: [
+      { kind: 'heading', id: 'plan:90', title: LONG, secondary: '10.02–10.04 · 경로 1개 · 12.34km · 18,200걸음' },
+      { kind: 'route', id: 'myTrips:105', title: '호숫가 산책', secondary: '10.03 · 4.20km' },
+      { kind: 'heading', id: 'name:unassigned', title: '여행 미지정', secondary: '날짜 정보 없음 · 경로 1개' },
+      { kind: 'route', id: 'myTrips:106', title: '골목길', secondary: '날짜 정보 없음' },
+    ] } })
+  const sheet = panel(page)
+  await expect(sheet.getByRole('tab')).toHaveText(['기록 2', '경로 2'])
+  await sheet.getByRole('tab', { name: '기록 2' }).press('ArrowLeft')
+  await expect(sheet.getByRole('tab', { name: '경로 2' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(sheet.getByRole('tab', { name: '기록 2' })).toBeFocused()
+  await page.keyboard.press('End')
+  expect(await events(page, 'tab')).toEqual(['routes', 'records', 'routes'])
+
+  const headings = sheet.getByRole('heading', { level: 3 })
+  await expect(headings).toHaveCount(2)
+  await expect(headings.first()).toContainText('12.34km')
+  await expect(sheet.locator('.record-list-row')).toHaveCount(2)
+  // 머리 줄은 누를 수 없고 Tab 이동에서도 지나친다.
+  await headings.first().click()
+  expect(await events(page, 'select')).toEqual([])
+  await sheet.locator('[data-row-key="route:myTrips:105"]').focus()
+  await page.keyboard.press('Tab')
+  await expect(sheet.locator('[data-row-key="route:myTrips:106"]')).toBeFocused()
+  await page.keyboard.press('Enter')
+  expect(await events(page, 'select')).toEqual(['myTrips:106'])
+  await checkSheet(page, test.info(), sheet, 'trip-routes')
+
+  const manage = sheet.getByRole('button', { name: '관리', exact: true })
+  for (const label of ['기록 목록·편집', '경로 관리', '새 여행 만들기']) {
+    await manage.click()
+    await sheet.getByRole('group', { name: '관리 메뉴' }).getByRole('button', { name: label }).click()
+  }
+  expect(await events(page, 'manage')).toEqual(['memories', 'routes'])
+  expect(await events(page, 'create-trip')).toEqual([null])
+
+  await set(page, { rows: { records: [], routes: [] } })
+  await expect(sheet.getByText('현재 보기 기준에 맞는 경로가 없습니다.')).toBeVisible()
+  await set(page, { list: { tab: 'records' } })
+  await expect(sheet.getByText('현재 보기 기준에 맞는 기록이 없습니다.')).toBeVisible()
+})

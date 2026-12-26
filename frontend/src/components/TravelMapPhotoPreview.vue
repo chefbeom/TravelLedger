@@ -39,13 +39,13 @@ watch([sourceUrl, thumbnailVariant], () => { imageFallback.value = 0 })
     </header>
     <button class="travel-map-preview__open" type="button" :aria-label="photo.recordMapLocation ? '이 위치 저장' : compact ? '핀 사진 크게 보기' : '사진 크게 보기'" @click="emit('open')">
       <img v-if="sourceUrl && imageFallback < 2" class="travel-map-preview__image" :src="imageUrl" :alt="title" loading="eager" decoding="async" @error="imageFallback++" />
-      <span v-else-if="!photo.recordMapLocation" class="travel-map-preview__empty">{{ photo.recordMap && !sourceUrl ? '사진 없는 장소 기록' : '사진 미리보기를 불러올 수 없습니다.' }}</span>
+      <span v-else-if="!photo.recordMapLocation" class="travel-map-preview__empty">{{ sourceUrl ? '사진 미리보기를 불러올 수 없습니다.' : photo.recordMap ? '사진 없는 장소 기록' : '사진 없는 기록' }}</span>
       <span class="travel-map-preview__copy">
         <strong>{{ title }}</strong>
         <span v-if="location">{{ location }}</span>
         <span v-if="capturedAt">{{ capturedAt }}</span>
         <span v-if="owner && !compact">공유자 {{ owner }}</span>
-        <template v-if="photo.recordMapLocation"><span>검색 후보 {{ photo.searchResultNumber }} · 저장 전</span><span>{{ Number(photo.latitude).toFixed(5) }}, {{ Number(photo.longitude).toFixed(5) }}</span><span class="travel-map-preview__hint">이 위치 저장</span></template>
+        <template v-if="photo.recordMapLocation"><span>{{ photo.searchResultNumber === '새' ? '새 장소' : `검색 후보 ${photo.searchResultNumber}` }} · 저장 전</span><span>{{ Number(photo.latitude).toFixed(5) }}, {{ Number(photo.longitude).toFixed(5) }}</span><span class="travel-map-preview__hint">이 위치 저장</span></template>
         <span v-else>사진 {{ photoCount }}장 / 기록 {{ memoryCount }}건</span>
         <span v-if="!compact" class="travel-map-preview__hint">{{ photo.recordMap && !sourceUrl ? '누르면 방문 기록을 확인할 수 있습니다.' : '사진을 누르면 크게 볼 수 있습니다.' }}</span>
       </span>

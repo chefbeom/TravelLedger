@@ -6,16 +6,32 @@
 // calendar therefore keeps a stack of open layers and closes only the newest one.
 const stack = []
 
-function onKeydown(event) {
-  if (event.key !== 'Escape' || !stack.length) return
-  event.preventDefault()
-  event.stopImmediatePropagation()
-  stack[stack.length - 1].close()
+// An open modal dialog that lies over the element without belonging to it, for example the travel
+// screen's import dialog over a sheet of the map. Such a dialog closes itself.
+export function dialogOver(element) {
+  if (!element) return null
+  return [...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]')]
+    .find(dialog => !dialog.contains(element) && !element.contains(dialog) && dialog.getClientRects().length > 0) ?? null
+}
+const topEntry = () => {
+  const entry = stack.at(-1)
+  return entry && !dialogOver(entry.element?.()) ? entry : null
 }
 
-export function pushEscape(close) {
+function onKeydown(event) {
+  const entry = event.key === 'Escape' ? topEntry() : null
+  if (!entry) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  // A held key closes one layer, not all of them.
+  if (!event.repeat) entry.close()
+}
+
+// element: a function giving the layer's element, for a layer that may stay open under a dialog
+// that is not in this stack.
+export function pushEscape(close, { element } = {}) {
   if (!stack.length) window.addEventListener('keydown', onKeydown, true)
-  const entry = { close }
+  const entry = { close, element }
   stack.push(entry)
   return () => {
     const index = stack.indexOf(entry)
@@ -26,7 +42,8 @@ export function pushEscape(close) {
 
 // For a host whose window listener runs before this one (the home map in fullscreen).
 export function runTopEscape() {
-  if (!stack.length) return false
-  stack[stack.length - 1].close()
+  const entry = topEntry()
+  if (!entry) return false
+  entry.close()
   return true
 }

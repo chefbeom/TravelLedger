@@ -5,6 +5,7 @@ import { buildTravelJourneyDays, matchesTravelJourneyDay, sortTravelJourneyPhoto
 import { safeNumber } from './uiFormat.js'
 
 export const TRIP_ROUTES = ['my-map', 'public-trips']
+export const isTripRoute = route => TRIP_ROUTES.includes(route)
 
 const ownRows = list => (Array.isArray(list) ? list : []).filter(row => row && (!row.sourceLayer || row.sourceLayer === 'myTrips'))
 const ownMap = rows => ({
@@ -109,6 +110,42 @@ function addCount(map, key, label, amount = 1) {
   map.set(key, current)
 }
 
+// 여행 하나만 골랐고 번호가 있는 여행이면 그 id, 아니면 ''. 여행 화면에 알려 주는 값이다.
+export const onlyPlanId = planIds => planIds?.length === 1 && /^\d+$/.test(String(planIds[0])) ? String(planIds[0]) : ''
+
+// 보기 메뉴의 선택지. 거르기 전의 rows를 넣는다. 여행의 value는 planIds에 넣는 값(id 또는 `name:…`)이고,
+// 나라를 골랐으면 지역은 그 나라의 것만 남는다.
+export function tripFilterChoices(rows, plans = [], { country = '' } = {}) {
+  const options = tripFilterOptions(rows, plans)
+  return {
+    plans: options.plans.map(({ key, label, count, planId }) => ({ value: planId == null ? key : String(planId), label, count })),
+    countries: options.countries,
+    regions: country ? options.regions.filter(option => option.key.startsWith(`${country}::`)) : options.regions,
+  }
+}
+
+// 자료가 바뀌어 없어진 선택을 뺀다. 번호가 있는 여행은 knownPlanIds(목록과 지도 어느 쪽에든 있는 id)로 본다.
+export function pruneTripFilter(filter, rows, knownPlanIds) {
+  const source = ownMap(rows)
+  const planKeys = new Set([...source.markers, ...source.photoPins, ...source.photoClusters, ...source.routes].map(planKey))
+  const options = tripFilterOptions(rows)
+  const planIds = filter.planIds.filter(id => /^\d+$/.test(id) ? knownPlanIds.has(id) : planKeys.has(toPlanKey(id)))
+  const country = options.countries.some(option => option.key === filter.country) ? filter.country : ''
+  const region = options.regions.some(option => option.key === filter.region) && (!country || filter.region.startsWith(`${country}::`))
+    ? filter.region : ''
+  return { planIds, country, region }
+}
+
+// 상태 줄의 문장. 번호가 있는 여행 하나만 고른 것은 도구 줄에 보이므로 적지 않는다. 거른 것이 없으면 ''.
+export function tripFilterSummary({ planIds = [], country = '', region = '' } = {}, choices) {
+  const parts = []
+  if (planIds.length > 1) parts.push(`여행 ${planIds.length}개`)
+  else if (planIds.length && !onlyPlanId(planIds)) parts.push(choices?.plans.find(option => option.value === planIds[0])?.label || '여행 미지정')
+  if (country) parts.push(countryLabel(country))
+  if (region) parts.push(country ? region.split('::')[1] : regionLabel(region))
+  return parts.length ? `${parts.join(' · ')}만 표시 중` : ''
+}
+
 // 거르기 전의 rows를 넣는다. 여행 선택지의 planId는 양의 숫자 id가 아니면 null이다.
 export function tripFilterOptions(rows, plans = []) {
   const { markers, photoPins, photoClusters, routes } = ownMap(rows)
@@ -142,4 +179,50 @@ export function tripFilterOptions(rows, plans = []) {
     countries: [...countries.values()].sort(unknownLast(key => key === 'unknown-country')),
     regions: [...regions.values()].sort(unknownLast(key => key.startsWith('unknown-country::'))),
   }
+}
+
+// ---- 사진: 묶음 시트와 큰 사진 ----
+// 묶음 상세 응답의 사진(번호 id)을 지도와 같은 모양으로 바꾼다. 사진에 `myTrips:`를 붙이는 곳은 여기뿐이다.
+export function tagClusterPhoto(photo, cluster) {
+  return {
+    ...photo, sourceLayer: 'myTrips', mediaId: `myTrips:${photo.id}`, sourceMediaId: photo.id,
+    clusterId: cluster.id, sourceClusterId: cluster.sourceId,
+    recordId: photo.recordId == null ? null : `myTrips:${photo.recordId}`, sourceRecordId: photo.recordId ?? null,
+    planId: photo.planId ?? cluster.planId,
+    // The group's answer names no trip; the viewer shows the one of the group.
+    planName: photo.planName || cluster.planName, photoUrl: photo.contentUrl,
+  }
+}
+
+// 지도 사진의 기록 종류. 서버의 사진 핀에는 recordType이 없지만, 서버는 여행 기록의 사진만 핀과 묶음에 넣는다.
+// 좌표가 없는 기록의 사진도 사진의 GPS로 지도에 나오므로 마커가 있는지로 판단하지 않는다.
+export function tripRecordType(row) {
+  const recordId = row?.sourceRecordId ?? row?.sourceRepresentativeRecordId
+  return String(row?.recordType || '').toUpperCase() || (recordId != null ? 'MEMORY' : '')
+}
+
+// 저장이나 새로고침 뒤 보던 묶음: 그 사진이 대표인 묶음, 그 사진이 든 묶음, 같은 id의 묶음 순서로 찾는다.
+export function findPhotoGroup(clusters, pins, { id, mediaId }) {
+  const media = String(mediaId ?? '')
+  const holder = pins.find(pin => String(pin.sourceMediaId) === media)?.clusterId
+  return clusters.find(row => String(row.sourceRepresentativeMediaId) === media)
+    ?? clusters.find(row => holder != null && row.id === holder)
+    ?? clusters.find(row => row.id === id) ?? null
+}
+
+// 큰 사진은 촬영 시각으로 다시 정렬하는데 같은 시각끼리는 순서가 뒤집힌다. 이미 정렬한 목록의 순서를
+// 지키도록 같은 시각의 사진에 화면에는 보이지 않는 1/1000초를 차례로 더한다.
+export function keepPhotoOrder(photos) {
+  const stamp = photo => photo.expenseDate && photo.expenseTime ? `${photo.expenseDate} ${photo.expenseTime}` : ''
+  const counts = new Map()
+  for (const photo of photos) if (stamp(photo)) counts.set(stamp(photo), (counts.get(stamp(photo)) || 0) + 1)
+  const seen = new Map()
+  return photos.map(photo => {
+    const key = stamp(photo)
+    if (!(counts.get(key) > 1)) return photo
+    const index = seen.get(key) || 0
+    seen.set(key, index + 1)
+    const time = `${String(photo.expenseTime).slice(0, 8)}${String(photo.expenseTime).length === 5 ? ':00' : ''}`
+    return { ...photo, expenseTime: `${time}.${String(Math.min(index, 999)).padStart(3, '0')}` }
+  })
 }

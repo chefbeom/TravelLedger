@@ -1015,8 +1015,8 @@ test('on a phone a tapped date opens a bottom sheet that closes back to the tapp
   await page.keyboard.press('Escape')
   await expect(sheet).toHaveCount(0)
   await expect(dayCell(page, '2024-02-16')).toBeFocused()
-  await page.evaluate(() => window.scrollTo(0, 200))
-  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  // The page is unlocked a moment after the sheet has gone.
+  await expect.poll(() => page.evaluate(() => { window.scrollTo(0, 200); return window.scrollY })).toBeGreaterThan(0)
   expect(state.errors).toEqual([])
 })
 
@@ -1248,6 +1248,8 @@ test('diary assist sends only opted-in day items without amounts', async ({ page
   await ledger.first().uncheck()
   await panel.getByRole('button', { name: '초안 만들기' }).click()
   await expect(panel.getByRole('region', { name: 'AI 초안' })).toBeVisible()
+  // The draft area is already there while the request is on its way.
+  await expect.poll(() => state.assistRequests.length).toBe(1)
   expect(state.assistRequests[0].includeAmounts).toBe(false)
   expect(state.assistRequests[0].items).toHaveLength(2)
   expect(state.assistRequests[0].items).toEqual(expect.arrayContaining([{ kind: 'EVENT', id: 3 }, { kind: 'LEDGER_ENTRY', id: 2 }]))

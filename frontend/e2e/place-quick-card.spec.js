@@ -386,3 +386,15 @@ test('시트 높이를 지도에 알리고, 닫으면 지운다', async ({ page 
   const bounds = await map.boundingBox()
   expect(Math.round(rest.y + rest.height)).toBe(Math.round(bounds.y + bounds.height))
 })
+
+test('내 장소를 고른 뒤에는 여행 목록이 다시 와도 저장할 곳이 바뀌지 않는다', async ({ page }) => {
+  await mount(page, { card: { defaultPlanId: 11 } })
+  const target = card(page).getByLabel('저장할 곳')
+  await expect(target).toHaveValue('11')
+  await target.selectOption('')
+  await set(page, { plans: PLANS.map(plan => ({ ...plan })) })
+  await expect(target).toHaveValue('')
+  // 새로 만든 여행은 그대로 고른다.
+  await set(page, { plans: [...PLANS, { id: 13, name: '새 여행', startDate: null, endDate: null }], defaultPlanId: 13 })
+  await expect(target).toHaveValue('13')
+})

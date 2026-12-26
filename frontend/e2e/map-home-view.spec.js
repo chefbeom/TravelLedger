@@ -193,19 +193,21 @@ test('기록이 있으면 보기에 걸러졌을 때와 빈 지역을 볼 때 �
   await expect(page.getByText('아직 지도에 기록이 없습니다.', { exact: true })).toHaveCount(0)
 })
 
-for (const [button, check] of [
-  ['기록 지도', page => expect(page.locator('.record-map-home')).toBeVisible()],
-  ['여행 · 일정 · 경로', page => expect(page).toHaveURL(/#my-map$/)],
-  [/^공유받은 여행/, page => expect(page.getByRole('button', { name: /^공유받은 여행/ })).toHaveAttribute('aria-pressed', 'true')],
-]) {
-  test(`전체 폭 내 장소 화면에서 ${String(button)} 버튼이 동작한다`, async ({ page }) => {
-    await openHome(page, { hash: 'my-map' })
-    const nav = page.getByRole('navigation', { name: '기록 지도 사용 방식' })
-    await nav.getByRole('button', { name: '내 장소', exact: true }).click()
+for (const route of ['my-map', 'travel-log', 'photo-album', 'travel-money']) {
+  test(`#${route}의 기록 지도로 링크가 기록 지도를 연다`, async ({ page }) => {
+    await openHome(page, { hash: route })
+    // The trip map has its way back on the map itself; the other travel screens have the line above them.
+    const above = page.getByRole('link', { name: '기록 지도로', exact: true })
+    const link = route === 'my-map' ? page.getByRole('link', { name: '기록 지도', exact: true }) : above
+    await expect(link).toBeVisible()
+    if (route === 'my-map') await expect(above).toHaveCount(0)
+    if (page.viewportSize().width <= 760) expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    // No home map is built before a map is needed.
+    if (route !== 'my-map') await expect(page.locator('.record-map-home')).toHaveCount(0)
+    await link.click()
     await expect(page).toHaveURL(/#travel$/)
-    await expect(nav.getByRole('button', { name: '내 장소', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await nav.getByRole('button', { name: button, exact: typeof button === 'string' }).click()
-    await check(page)
+    await ready(page)
+    await expect(link).toHaveCount(0)
   })
 }
 

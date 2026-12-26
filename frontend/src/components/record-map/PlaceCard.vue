@@ -12,11 +12,14 @@ const props = defineProps({
   kind: { type: String, default: 'marker', validator: value => ['marker', 'photo', 'cluster', 'route', 'place', 'trip'].includes(value) },
   activeMaps: { type: Array, default: () => [] },
   busy: { type: Boolean, default: false },
+  // 여행 보기의 여행 기록: `사진 추가`. `여행 보기`는 그 여행 말고도 보일 때만 남긴다.
+  canAddPhotos: { type: Boolean, default: false },
+  showTripFocus: { type: Boolean, default: true },
 })
-const emit = defineEmits(['details', 'photos', 'add-to-map', 'create-map', 'focus', 'play', 'delete-route', 'record-visit', 'close'])
+const emit = defineEmits(['details', 'photos', 'add-photos', 'add-to-map', 'create-map', 'focus', 'play', 'delete-route', 'record-visit', 'close'])
 
 const id = useId()
-const title = ref(null), mapsBox = ref(null), addButton = ref(null)
+const title = ref(null), mapsBox = ref(null), addButton = ref(null), photosButton = ref(null)
 const mapsOpen = ref(false)
 let popEscape = null
 
@@ -75,9 +78,10 @@ const actions = computed(() => {
   const photos = hasPhotos.value && { label: '사진', event: 'photos' }
   const showOnMap = (item.points?.length ?? 0) >= 2 && { label: '지도에서 보기', event: 'focus' }
   const addToMap = layer.value && { label: '지도에 담기', event: 'maps' }
+  const addPhotos = props.canAddPhotos && { label: '사진 추가', event: 'add-photos' }
   return ({
     place: [details, photos, { label: '방문 기록', event: 'record-visit' }, addToMap],
-    trip: [details, photos, { label: '여행 보기', event: 'focus' }],
+    trip: [details, photos, addPhotos, props.showTripFocus && { label: '여행 보기', event: 'focus' }],
     'trip-route': [showOnMap, item.planId != null && { label: '여정 재생', event: 'play' }, details],
     'own-route': [showOnMap, details, { label: '경로 삭제', event: 'delete-route', disabled: props.busy }, addToMap],
     shared: [details],
@@ -96,8 +100,10 @@ function toggleMaps() {
   popEscape = pushEscape(() => closeMaps(true))
   nextTick(() => mapsBox.value?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }))
 }
-function run(action) {
+function run(action, event) {
   if (action.event === 'maps') { toggleMaps(); return }
+  // Safari는 누른 버튼에 초점을 주지 않는다. 파일 선택창과 뒤의 대화상자가 여기로 돌아온다.
+  if (action.event === 'add-photos') event.currentTarget.focus({ preventScroll: true })
   emit(action.event)
 }
 function addTo(map) {
@@ -108,13 +114,19 @@ function createMap() {
   closeMaps(true)
   emit('create-map')
 }
-const setAddButton = (element, action) => { if (action.event === 'maps') addButton.value = element }
+const setActionButton = (element, action) => {
+  if (action.event === 'maps') addButton.value = element
+  if (action.event === 'photos') photosButton.value = element
+}
 
 // 다른 것을 고르면 펼친 지도 목록은 접는다. 새로고침으로 객체만 바뀐 경우는 그대로 둔다.
 watch(() => `${props.kind}:${props.item.sourceLayer}:${props.item.mediaId ?? props.item.id}`, () => closeMaps())
 onBeforeUnmount(() => closeMaps())
 
-defineExpose({ focus: () => title.value?.focus({ preventScroll: true }) })
+defineExpose({
+  focus: () => title.value?.focus({ preventScroll: true }),
+  focusPhotos: () => (photosButton.value || title.value)?.focus({ preventScroll: true }),
+})
 </script>
 
 <template>
@@ -143,11 +155,11 @@ defineExpose({ focus: () => title.value?.focus({ preventScroll: true }) })
     </div>
 
     <template #footer>
-      <div class="map-item-card-actions">
-        <button v-for="(action, index) in actions" :key="action.event" :ref="element => setAddButton(element, action)" type="button"
+      <div class="map-item-card-actions" :class="{ 'map-item-card-actions--three': canAddPhotos }">
+        <button v-for="(action, index) in actions" :key="action.event" :ref="element => setActionButton(element, action)" type="button"
           class="map-item-card-action" :class="{ 'map-item-card-action--primary': index === 0, 'map-item-card-action--danger': action.event === 'delete-route' }"
           :disabled="action.disabled" :aria-expanded="action.event === 'maps' ? mapsOpen : null" :aria-controls="action.event === 'maps' ? `${id}-maps` : null"
-          @click="run(action)">{{ action.label }}</button>
+          @click="run(action, $event)">{{ action.label }}</button>
       </div>
     </template>
   </MapSheet>
@@ -170,6 +182,8 @@ html body .app-shell .map-item-card ul.map-item-card-map-list { display: grid; g
 html body .app-shell .map-item-card.map-sheet button:is(.map-item-card-action, .map-item-card-map):not(#_) { box-sizing: border-box; min-height: 44px; margin: 0; padding: 8px 12px; font: inherit; font-size: .875rem; box-shadow: none !important; text-shadow: none !important; cursor: pointer;
   border: 1px solid var(--rm-text-soft, var(--text-soft)) !important; background: transparent !important; color: var(--rm-text, var(--text)) !important; -webkit-text-fill-color: var(--rm-text, var(--text)) !important; }
 html body .app-shell .map-item-card.map-sheet button.map-item-card-action:not(#_) { flex: 1 1 auto; font-weight: 700; white-space: nowrap; }
+/* 한 줄에 세 개까지. */
+html body .app-shell .map-item-card.map-sheet .map-item-card-actions--three button.map-item-card-action:not(#_) { flex: 1 1 28%; padding-inline: 6px; }
 html body .app-shell .map-item-card.map-sheet button.map-item-card-action--primary:not(#_) { border-color: var(--rm-accent, #3a5a40) !important; background: var(--rm-accent, #3a5a40) !important; color: var(--rm-accent-contrast, #fff) !important; -webkit-text-fill-color: var(--rm-accent-contrast, #fff) !important; }
 html body .app-shell .map-item-card.map-sheet button.map-item-card-action--danger:not(#_) { color: var(--rm-danger-text, #a3402c) !important; -webkit-text-fill-color: var(--rm-danger-text, #a3402c) !important; }
 :root[data-theme='toss'] body .app-shell .map-item-card.map-sheet button.map-item-card-action--danger:not(#_) { color: #f09a8b !important; -webkit-text-fill-color: #f09a8b !important; }

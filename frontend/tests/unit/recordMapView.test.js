@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildFirstPhotoIndex, buildLocationMarkers, countActiveFilters, formatPlaceMeta, hubHashForMode, hubModeForRoute, mergePlacesById, placeIdFromMapItem, sortDiaryVisits } from '../../src/lib/recordMapView.js'
+import { buildFirstPhotoIndex, buildLocationMarkers, countActiveFilters, formatPlaceMeta, mergePlacesById, placeIdFromMapItem, sortDiaryVisits } from '../../src/lib/recordMapView.js'
+import { isTripRoute } from '../../src/lib/recordMapTripView.js'
 
 test('mergePlacesById keeps first-seen order and lets list entries override map entries', () => {
   const merged = mergePlacesById([{ id: 1, name: 'map-1' }, { id: 2, name: 'map-2' }], [{ id: 3, name: 'list-3' }, { id: 1, name: 'list-1' }])
@@ -97,13 +98,7 @@ test('countActiveFilters counts only collection and date filters', () => {
   assert.equal(countActiveFilters(), 0)
 })
 
-test('hubModeForRoute maps only the plain travel route to the records mode', () => {
-  assert.equal(hubModeForRoute('travel'), 'records')
-  for (const route of ['my-map', 'travel-money', 'photo-album', 'travel-log', 'public-trips']) assert.equal(hubModeForRoute(route), 'travel', route)
-})
-
-test('hubHashForMode gives the deep-link hash for each mode', () => {
-  assert.equal(hubHashForMode('records'), 'travel')
-  assert.equal(hubHashForMode('travel'), 'my-map')
-  assert.equal(hubHashForMode('shares'), '')
+test('isTripRoute names the screens that show the trip map', () => {
+  for (const route of ['my-map', 'public-trips']) assert.equal(isTripRoute(route), true, route)
+  for (const route of ['travel', 'travel-log', 'photo-album', 'travel-money']) assert.equal(isTripRoute(route), false, route)
 })

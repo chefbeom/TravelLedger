@@ -8,6 +8,7 @@ import { createModalMutationFilter } from './lib/modalMutationFilter'
 import { createMobileModalHistory } from './lib/mobileModalHistory'
 import { kakaoCallbackMessage } from './lib/kakaoSignup'
 import { bootstrapAuthentication } from './lib/sessionBootstrap'
+import { separateRequestsByUser } from './lib/requestCoordinator'
 import './styles/socialAuth.css'
 import {
   acceptInvite,
@@ -70,7 +71,7 @@ const legacyFeatureItems = [
   {
     key: 'my-map',
     number: '6',
-    title: '내 지도',
+    title: '기록 지도',
     description: '여행과 사진 위치를 지도에서 확인합니다.',
   },
   {
@@ -178,7 +179,7 @@ const routeMeta = {
     description: '가족 사진과 영상을 앨범으로 관리합니다.',
   },
   'my-map': {
-    title: '내 지도',
+    title: '기록 지도',
     description: '여행 경로와 사진 위치를 지도에서 확인합니다.',
   },
   admin: {
@@ -225,6 +226,8 @@ const initialRouteState = resolveRouteState(window.location.hash)
 
 const authChecked = ref(false)
 const currentUser = ref(null)
+// Before any screen of the next user can ask for its data.
+watch(() => currentUser.value?.id, separateRequestsByUser, { flush: 'sync' })
 const isSubmitting = ref(false)
 const activeSubmit = ref('')
 const successMessage = ref('')
@@ -1035,6 +1038,9 @@ function isVisibleModal(element) {
 }
 
 function modalStackOrder(element) {
+  // The browser draws an open native dialog above every z-index, also above an expanded map.
+  // One opened inside a panel still closes together with that panel.
+  if (element.matches('dialog[open]') && !element.parentElement?.closest('[aria-modal="true"]')) return Infinity
   const value = Number.parseInt(window.getComputedStyle(element).zIndex, 10)
   return Number.isFinite(value) ? value : 0
 }
@@ -1055,7 +1061,7 @@ function handleGlobalModalEscape(event) {
 
   const modal = [...document.querySelectorAll(MODAL_ESCAPE_SELECTOR)]
     .filter(isVisibleModal)
-    .sort((left, right) => modalStackOrder(left) - modalStackOrder(right))
+    .sort((left, right) => Math.sign(modalStackOrder(left) - modalStackOrder(right)) || 0)
     .at(-1)
   if (!modal) {
     return

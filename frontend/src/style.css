@@ -38126,6 +38126,8 @@ html body .app-shell .travel-map .travel-map__icon-root .travel-map-pin-glyph {
   min-width: 0 !important;
   min-height: 0 !important;
 }
+/* `is-active` on a pin drawing is not a pressed button: the button colours must not paint a box behind it. */
+html body .app-shell .travel-map svg.travel-map-pin-glyph.is-active:not(#_) { border: 0 !important; background: none !important; box-shadow: none !important; }
 .travel-map .travel-map-photo-cluster {
   position: relative;
   display: grid !important;

@@ -1,13 +1,21 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import MapSheet from './MapSheet.vue'
-import { LIST_TABS, rowKey } from '../../lib/recordMapList.js'
+import { LIST_TABS, TRIP_LIST_TABS, rowKey } from '../../lib/recordMapList.js'
 import { buildThumbnailUrl, THUMBNAIL_VARIANTS } from '../../lib/mediaPreview.js'
 import { pushEscape } from '../../lib/integratedCalendarEscape.js'
 
 // 지도 옆 목록. 상태(탭, 검색어, 선택, 더 보기)는 부모가 갖고 여기서는 보여 주기만 한다.
 const props = defineProps({
-  tab: { type: String, default: 'places', validator: value => LIST_TABS.includes(value) },
+  tab: { type: String, default: 'places', validator: value => LIST_TABS.includes(value) || TRIP_LIST_TABS.includes(value) },
+  // 여행 보기는 TRIP_LIST_TABS를 넘긴다.
+  tabs: { type: Array, default: () => LIST_TABS },
+  // `관리` 메뉴. event는 'manage'(value를 함께 보낸다) 또는 'create-trip'.
+  manageItems: { type: Array, default: () => [
+    { label: '장소 전체 관리', event: 'manage', value: 'places' },
+    { label: '여행 전체 관리', event: 'manage', value: 'travel' },
+    { label: '새 여행 만들기', event: 'create-trip' },
+  ] },
   rows: { type: Array, default: () => [] },
   counts: { type: Object, default: () => ({}) },
   query: { type: String, default: '' },
@@ -18,11 +26,15 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:tab', 'update:query', 'select', 'more', 'retry', 'manage', 'create-trip', 'close'])
 
-const LABELS = { places: '장소', trips: '여행', routes: '경로' }
+const LABELS = { places: '장소', trips: '여행', routes: '경로', records: '기록' }
 const EMPTY = {
   places: '아직 저장한 장소가 없습니다. 지도를 눌러 추가해 보세요.',
   trips: '아직 여행이 없습니다. 관리에서 새 여행을 만들 수 있습니다.',
   routes: '아직 경로가 없습니다.',
+}
+const TRIP_EMPTY = {
+  records: '현재 보기 기준에 맞는 기록이 없습니다.',
+  routes: '현재 보기 기준에 맞는 경로가 없습니다.',
 }
 const id = useId()
 const title = ref(null), scroller = ref(null)
@@ -31,7 +43,8 @@ let popEscape = null
 
 const emptyText = computed(() => {
   const query = props.query.trim()
-  return query ? `‘${query}’와 맞는 기록이 없습니다.` : EMPTY[props.tab]
+  if (query) return `‘${query}’와 맞는 기록이 없습니다.`
+  return (props.tabs.includes('records') ? TRIP_EMPTY : EMPTY)[props.tab]
 })
 
 function closeManage(refocus = false) {
@@ -58,11 +71,11 @@ function choose(name, value) {
 }
 
 function onTabKey(event, index) {
-  const last = LIST_TABS.length - 1
+  const last = props.tabs.length - 1
   const next = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index ? index - 1 : last, Home: 0, End: last }[event.key]
   if (next === undefined) return
   event.preventDefault()
-  emit('update:tab', LIST_TABS[next])
+  emit('update:tab', props.tabs[next])
   event.currentTarget.parentElement.children[next]?.focus()
 }
 
@@ -107,9 +120,7 @@ defineExpose({
         <div ref="manageBox" class="record-list-manage" @focusout="onManageFocusOut">
           <button ref="manageButton" type="button" class="record-list-button" :aria-expanded="manageOpen" :aria-controls="`${id}-menu`" @click="toggleManage">관리</button>
           <div v-show="manageOpen" :id="`${id}-menu`" class="record-list-menu" role="group" aria-label="관리 메뉴">
-            <button type="button" class="record-list-button" @click="choose('manage', 'places')">장소 전체 관리</button>
-            <button type="button" class="record-list-button" @click="choose('manage', 'travel')">여행 전체 관리</button>
-            <button type="button" class="record-list-button" @click="choose('create-trip')">새 여행 만들기</button>
+            <button v-for="item in manageItems" :key="item.label" type="button" class="record-list-button" @click="choose(item.event, item.value)">{{ item.label }}</button>
           </div>
         </div>
         <!-- 목록은 지우는 것이 아니라 접는 화면이라, 시트의 ×는 숨기고 이 버튼 하나만 둔다. -->
@@ -118,7 +129,7 @@ defineExpose({
     </template>
 
     <div class="record-list-tabs" role="tablist" aria-label="목록 종류">
-      <button v-for="(name, index) in LIST_TABS" :id="`${id}-tab-${name}`" :key="name" type="button" class="record-list-tab" role="tab"
+      <button v-for="(name, index) in tabs" :id="`${id}-tab-${name}`" :key="name" type="button" class="record-list-tab" role="tab"
         :aria-selected="tab === name" :aria-controls="`${id}-panel`" :tabindex="tab === name ? 0 : -1"
         @click="emit('update:tab', name)" @keydown="onTabKey($event, index)">{{ counts[name] == null ? LABELS[name] : `${LABELS[name]} ${counts[name]}` }}</button>
     </div>
@@ -135,7 +146,11 @@ defineExpose({
       <p v-else-if="!rows.length && !error" class="record-list-state" role="status">{{ emptyText }}</p>
       <ul v-if="rows.length" class="record-list-rows">
         <li v-for="row in rows" :key="rowKey(row)">
-          <button type="button" class="record-list-row" :data-row-key="rowKey(row)" :aria-pressed="selectedKey === rowKey(row)"
+          <h3 v-if="row.kind === 'heading'" class="record-list-heading">
+            <span class="record-list-heading-name">{{ row.title }}</span>
+            <span v-if="row.secondary" class="record-list-heading-summary">{{ row.secondary }}</span>
+          </h3>
+          <button v-else type="button" class="record-list-row" :data-row-key="rowKey(row)" :aria-pressed="selectedKey === rowKey(row)"
             :title="row.title" @click="emit('select', row)">
             <img v-if="row.thumbnail" class="record-list-thumb" :src="buildThumbnailUrl(row.thumbnail, THUMBNAIL_VARIANTS.mini)" alt="" loading="lazy">
             <span v-else class="record-list-thumb" aria-hidden="true">
@@ -192,6 +207,11 @@ html body .app-shell .record-list-panel.map-sheet button.record-list-row[aria-pr
 .record-list-panel .record-list-row:focus-visible, .record-list-panel .record-list-tab:focus-visible { outline-offset: -3px !important; }
 .record-list-thumb { display: flex; flex: 0 0 40px; align-items: center; justify-content: center; width: 40px; height: 40px; object-fit: cover; border: 1px solid var(--rm-line, var(--line)); }
 html body .app-shell .record-list-panel span.record-list-thumb:not(#_) { color: var(--rm-text-soft, var(--text-soft)); }
+/* 누를 수 없는 머리 줄. 긴 이름과 합계는 자르지 않고 줄을 바꾼다. */
+html body .app-shell .record-list-panel h3.record-list-heading:not(#_) { display: grid; gap: 2px; margin: 0; padding: 10px 12px 6px; line-height: 1.4; overflow-wrap: anywhere; word-break: keep-all;
+  background: var(--rm-panel, var(--panel-bg)); border-bottom: 1px solid var(--rm-line, var(--line)); }
+html body .app-shell .record-list-panel span.record-list-heading-name:not(#_) { font-size: .875rem; font-weight: 800; color: var(--rm-text, var(--text)) !important; -webkit-text-fill-color: var(--rm-text, var(--text)) !important; }
+html body .app-shell .record-list-panel span.record-list-heading-summary:not(#_) { font-size: .8125rem; font-weight: 500; color: var(--rm-text-soft, var(--text-soft)) !important; -webkit-text-fill-color: var(--rm-text-soft, var(--text-soft)) !important; }
 .record-list-text { display: grid; flex: 1 1 auto; min-width: 0; gap: 2px; }
 .record-list-name, .record-list-secondary { overflow: hidden; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 html body .app-shell .record-list-panel span.record-list-name:not(#_) { font-size: .9375rem; font-weight: 500; color: var(--rm-text, var(--text)) !important; -webkit-text-fill-color: var(--rm-text, var(--text)) !important; }

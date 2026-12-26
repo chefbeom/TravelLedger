@@ -1,4 +1,5 @@
 <script setup>
+import { TRANSPORT_OPTIONS as transportOptions, transportLabel } from '../lib/travelMapDetails'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { formatDate, formatTime, safeNumber, todayIso, toIsoDate } from '../lib/uiFormat'
 import TravelMapPanel from './TravelMapPanel.vue'
@@ -27,17 +28,6 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['save-route', 'delete-route'])
-
-const transportOptions = [
-  { value: 'WALK', label: '도보' },
-  { value: 'BUS', label: '버스' },
-  { value: 'TAXI', label: '택시' },
-  { value: 'TRAIN', label: '기차' },
-  { value: 'SUBWAY', label: '지하철' },
-  { value: 'CAR', label: '자동차' },
-  { value: 'FLIGHT', label: '항공' },
-  { value: 'ETC', label: '기타' },
-]
 
 const lineStyleOptions = [
   { value: 'SOLID', label: '실선' },
@@ -507,10 +497,6 @@ async function applyRouteFocusRequest(request) {
   }
 
   appliedRouteFocusToken.value = token
-}
-
-function transportLabel(mode) {
-  return transportOptions.find((option) => option.value === mode)?.label || mode || '기타'
 }
 
 function sourceLabel(sourceType) {

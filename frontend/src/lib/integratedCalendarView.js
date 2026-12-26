@@ -1,3 +1,4 @@
+import { transportLabel } from './travelMapDetails.js'
 import { calendarWeekday, overlapsCalendarDate } from './integratedCalendarCore.js'
 import { ledgerEntryStatusLabel, summarizeLedgerAdjustments, splitAdjustmentLabel } from './ledgerSheetGroups.js'
 
@@ -269,7 +270,7 @@ export function buildDayTimeline({ date, isVisible, includeShared, hideAmounts =
     }
   }
   if (isVisible('routes')) for (const route of src.routes || []) {
-    const subtitle = [route.planName, route.transportMode, route.distanceKm != null ? `${route.distanceKm}km` : '', route.durationMinutes != null ? `${route.durationMinutes}분` : ''].filter(value => value !== '' && value != null).join(' · ')
+    const subtitle = [route.planName, route.transportMode ? transportLabel(route.transportMode) : '', route.distanceKm != null ? `${route.distanceKm}km` : '', route.durationMinutes != null ? `${route.durationMinutes}분` : ''].filter(value => value !== '' && value != null).join(' · ')
     add({
       key: `route-${route.id}`, kind: 'route', layer: 'routes', shared: false, group: 'untimed', time: '', timeLabel: UNTIMED, title: route.title, subtitle,
       primary: { label: '경로 원본 보기', action: { type: 'travel', payload: { sourceType: 'route', planId: route.planId, routeId: route.id, routeDate: date } } }, data: route,
@@ -309,7 +310,7 @@ export function buildDayTimeline({ date, isVisible, includeShared, hideAmounts =
   }
   if (includeShared && isVisible('routes')) for (const share of sharedDays || []) for (const route of share.routes || []) add({
     key: `shared-route-${share.type}-${share.shareId}-${route.id}`, kind: 'shared-route', layer: 'routes', shared: true, group: 'untimed', time: '', timeLabel: UNTIMED,
-    title: route.title, subtitle: [route.transportMode, route.distanceKm != null ? `${route.distanceKm}km` : ''].filter(Boolean).join(' · '), badges: [sharedLabel],
+    title: route.title, subtitle: [route.transportMode ? transportLabel(route.transportMode) : '', route.distanceKm != null ? `${route.distanceKm}km` : ''].filter(Boolean).join(' · '), badges: [sharedLabel],
     primary: { label: '공유 여행 원본 보기', action: { type: 'shared-travel', payload: { type: share.type, shareId: share.shareId } } }, data: route,
   })
   if (includeShared && placesVisible) for (const share of mapDays || []) for (const item of visibleSharedMapEntries(share, { travelVisible, sharedDays })) {

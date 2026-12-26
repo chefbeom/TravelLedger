@@ -10,6 +10,8 @@ const props = defineProps({
   maps: { type: Array, default: () => [] }, selectedMapId: { type: [String, Number], default: null },
   catalog: { type: Object, default: () => ({}) }, quickAdd: { type: Object, default: null },
   busy: Boolean, error: { type: String, default: '' }, notice: { type: String, default: '' },
+  // The picked records, a reactive Map the host keeps so that they outlive this panel.
+  ticked: { type: Map, default: () => reactive(new Map()) },
 })
 const emit = defineEmits(['select', 'create', 'rename', 'remove-map', 'add-layer', 'add-layers', 'catalog-places', 'remove-layer', 'set-visible', 'move-layer'])
 const names = { PLACE: '장소', COLLECTION: '모음', TRAVEL_PLAN: '여행', INDEPENDENT_ROUTE: '내 경로' }
@@ -28,7 +30,7 @@ function create() { if (newName.value.trim()) act('create', newName.value.trim()
 // ---- picking several records at once ----
 const PAGE = 50, SEARCH_DELAY = 300
 const type = ref('PLACE'), query = ref(''), limit = ref(PAGE), list = ref(null)
-const ticked = reactive(new Map())
+const ticked = props.ticked
 const found = ref({ query: '', places: [] }), searching = ref(false), searchFailed = ref(false)
 const itemKey = (kind, id) => JSON.stringify([kind, String(id)])
 const itemName = item => item.name || item.title || String(item.id)
@@ -64,8 +66,15 @@ function tick(item, checked) {
   else ticked.delete(key)
 }
 // A tick goes away only once its record really is in the map, so a failed or conflicting save keeps it.
-watch(inMap, keys => { for (const key of [...ticked.keys()]) if (keys.has(key)) ticked.delete(key) })
-watch(() => String(props.selectedMapId ?? ''), () => { ticked.clear(); fromAdd.value = false })
+watch(inMap, keys => { for (const key of [...ticked.keys()]) if (keys.has(key)) ticked.delete(key) }, { immediate: true })
+watch(() => String(props.selectedMapId ?? ''), () => { fromAdd.value = false })
+// A trip, collection or route that was deleted meanwhile. Places are only partly in the catalog.
+watch(() => props.catalog, () => {
+  for (const [key, entry] of [...ticked]) {
+    const rows = entry.type === 'PLACE' ? [] : catalogRows(entry.type)
+    if (rows.length && !rows.some(item => String(item.id) === entry.sourceId)) ticked.delete(key)
+  }
+}, { immediate: true })
 function addChecked() {
   if (!selected.value || !ticked.size || props.busy) return
   const entries = [...ticked.values()]

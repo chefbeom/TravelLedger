@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { createState, gpxFile, mock, openImport, openMap, fileInput, seedPhotoRecord } from './fixtures/travelMock.js'
+import { createState, gpxFile, mock, openImport, openMap, openTripMenu, fileInput, seedPhotoRecord } from './fixtures/travelMock.js'
 
 // Floating helpers (amount control, pet) must never sit on map buttons, save buttons or the attribution.
 test.use({ video: 'off', trace: 'off' })
@@ -74,15 +74,19 @@ async function openPlaces(page) {
   await list.getByRole('button', { name: '관리', exact: true }).click()
   await list.getByRole('button', { name: '장소 전체 관리', exact: true }).click()
 }
+
 const listToggle = page => page.locator('.record-map-sidebar__header').getByRole('button', { name: /^목록 (열기|접기)$/ })
 
 test('the amount panel stays usable in record map dialogs', async ({ page }) => {
   await signedIn(page, 'default')
   await openMap(page, { plan: 90 })
-  await expectPanelUsable(page, '#my-map header')
+  // On the trip map the control sits in the row of map buttons.
+  await expect(page.locator('.unified-map__navigation .amount-privacy-control')).toBeVisible()
+  await expectPanelUsable(page, '#my-map map buttons')
   const imports = await openImport(page)
   await expectPanelUsable(page, 'travel import dialog')
   await imports.getByRole('button', { name: '창 닫기', exact: true }).click()
+  await openTripMenu(page)
   await page.getByRole('button', { name: '지도 공유', exact: true }).click()
   await expectPanelUsable(page, 'map share dialog')
   await page.goto('/#travel')
@@ -103,12 +107,6 @@ test('the amount panel stays usable on fullscreen maps', async ({ page }) => {
   await expect(page.locator('.travel-map--fullscreen')).toBeVisible()
   await expectPanelUsable(page, '#my-map fullscreen')
   await page.getByRole('button', { name: '전체 화면 종료', exact: true }).click()
-  await page.getByRole('button', { name: '내 장소', exact: true }).click()
-  await expect(page.locator('.record-map-sidebar__header')).toBeVisible()
-  await expectPanelUsable(page, 'places workspace')
-  await page.locator('.record-map-frame').getByRole('button', { name: '전체 화면', exact: true }).click()
-  await expect(page.locator('.travel-map--fullscreen')).toBeVisible()
-  await expectPanelUsable(page, 'places workspace fullscreen')
 })
 
 test('the amount panel stays usable on the public map pages', async ({ page }) => {
@@ -145,7 +143,10 @@ for (const theme of ['default', 'toss']) {
     seedPhotoRecord(state)
     state.memories.push({ id: 502, planId: 90, memoryDate: '2026-10-02', title: '서울', placeName: '서울', country: '대한민국', region: '서울', latitude: 37.55, longitude: 126.97 })
     await openMap(page, { plan: 90 })
-    await page.getByRole('button', { name: /^핀/ }).first().click()
+    const view = page.locator('.record-map-home .unified-map__menu--view > summary')
+    await view.click()
+    await page.getByRole('combobox', { name: '표시 모드' }).selectOption('pin')
+    await view.click()
     const readPins = async () => {
       for (const selector of ['.travel-map-pin-glyph__label', '.travel-map-pin-glyph__count']) {
         const text = page.locator(selector).first()
@@ -209,7 +210,7 @@ for (const theme of ['default', 'toss']) {
           return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
         }), { message: 'pet on the new place card' }).toBe(false)
         await expectUncovered(page.locator('.leaflet-control-attribution').first(), '출처')
-        await expectUncovered(page.locator('.leaflet-marker-icon[title^="검색 후보 새"]'), '새 핀')
+        await expectUncovered(page.locator('.leaflet-marker-icon[title^="새 장소 · "]'), '새 핀')
         for (const name of ['지도 축소', '지도 확대', '전체 보기']) await expectUncovered(page.getByRole('button', { name, exact: true }), name)
         await expectUncovered(page.locator('.unified-map__navigation .amount-privacy-control > summary'), '금액 컨트롤')
       }
@@ -290,22 +291,6 @@ for (const theme of ['default', 'toss']) {
       await fileInput(dialog).setInputFiles(gpxFile('walk.gpx', { start: '2026-10-02T03:00:00Z' }))
       await expect(dialog.locator('li.travel-import-item')).toHaveCount(1)
       await expectUncovered(dialog.getByRole('button', { name: '저장', exact: true }), '저장')
-    })
-
-    test('the full width places screen keeps the list button and attribution free with the pet on screen', async ({ page }) => {
-      await signedIn(page, theme)
-      await openMap(page)
-      await page.getByRole('button', { name: '내 장소', exact: true }).click()
-      await expect(page.locator('.record-map-sidebar__header')).toBeVisible()
-      await expect(page.locator('.pet-companion__dock')).toHaveCount(1)
-      const toggle = listToggle(page)
-      if (await toggle.getAttribute('aria-label') === '목록 접기') await toggle.click()
-      await expectUncovered(page.getByRole('button', { name: '목록 열기', exact: true }), '목록 열기')
-      await expectUncovered(page.locator('.record-map-frame .leaflet-control-attribution'), '출처')
-      // The opened list must leave the attribution free too.
-      await page.getByRole('button', { name: '목록 열기', exact: true }).click()
-      await expectUncovered(listToggle(page), '목록 접기')
-      await expectUncovered(page.locator('.record-map-frame .leaflet-control-attribution'), '출처 (목록 열림)')
     })
   })
 }

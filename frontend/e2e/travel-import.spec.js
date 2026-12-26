@@ -6,8 +6,23 @@ import {
 
 test('I1 a GPX file keeps its own date, is saved as one route and the map refreshes in place', async ({ page }) => {
   const state = createState()
+  // A record with a place, to see that the camera stays where it was.
+  seedPhotoRecord(state)
   await mock(page, state)
   await openMap(page, { plan: 90 })
+  const pin = page.locator('.travel-map__canvas .leaflet-marker-icon')
+  await expect(pin).toHaveCount(1)
+  const resting = async () => {
+    let last = null
+    await expect.poll(async () => {
+      const next = await pin.boundingBox()
+      const moved = !last || Math.abs(next.x - last.x) + Math.abs(next.y - last.y) > 0.5
+      last = next
+      return moved
+    }, { intervals: [300] }).toBe(false)
+    return last
+  }
+  const where = await resting()
   const dialog = await openImport(page)
   await expect(dialog.getByLabel('저장할 여행')).toHaveValue('90')
   await fileInput(dialog).setInputFiles(gpxFile('fushimi-walk.gpx', { start: '2026-10-02T03:00:00Z', points: 1200 }))
@@ -26,6 +41,9 @@ test('I1 a GPX file keeps its own date, is saved as one route and the map refres
   expect(requestsTo(state, 'POST', /\/gpx-files\/complete$/)).toHaveLength(1)
   await expect.poll(() => requestsTo(state, 'GET', /^\/api\/travel\/my-map$/).length).toBeGreaterThan(before)
   await expect(page.locator('.travel-map-import-notice')).toContainText('경로 1개')
+  const after = await resting()
+  expect(Math.abs(after.x - where.x)).toBeLessThanOrEqual(2)
+  expect(Math.abs(after.y - where.y)).toBeLessThanOrEqual(2)
   expect(state.errors).toEqual([])
 })
 
@@ -255,7 +273,7 @@ test('I10 Escape closes an empty dialog and returns focus to the add button', as
   const dialog = await openImport(page)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('button', { name: OPEN, exact: true })).toBeFocused()
+  await expect(page.getByRole('button', { name: '여행 메뉴', exact: true })).toBeFocused()
   expect(state.errors).toEqual([])
 })
 
@@ -413,11 +431,17 @@ test('E3 a photo-less pin opens the same editor from the selection bar', async (
   state.media = []
   await mock(page, state)
   await openMap(page, { plan: 90 })
-  await page.locator('.travel-map__canvas .leaflet-marker-icon').first().click()
-  const bar = page.locator('.travel-map-selected-record')
-  await expect(bar).toContainText('기요미즈데라')
-  await bar.getByRole('button', { name: '이 기록 수정', exact: true }).click()
+  const pin = page.locator('.travel-map__canvas .leaflet-marker-icon')
+  await expect(pin).toHaveCount(1)
+  await pin.click()
+  // The card of the chosen pin stands where the selection bar of the old map was.
+  const card = page.getByRole('region', { name: '선택한 지도 항목' })
+  await expect(card.getByRole('heading')).toHaveText('기요미즈데라')
+  await expect(card.getByRole('button', { name: '사진 추가', exact: true })).toBeVisible()
+  await card.getByRole('button', { name: '자세히', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '기록 수정' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '기록 수정' }).getByLabel('제목', { exact: true })).toHaveValue('기요미즈데라')
+  await expect(page.locator('.travel-setup-workflow')).toHaveCount(0)
   expect(state.errors).toEqual([])
 })
 

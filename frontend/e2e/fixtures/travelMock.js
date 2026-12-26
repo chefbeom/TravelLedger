@@ -86,10 +86,12 @@ export function photoPin(state, memory, media) {
     title: memory.title, placeName: memory.placeName, country: memory.country, region: memory.region,
     memoryDate: memory.memoryDate, memoryTime: memory.memoryTime, expenseDate: memory.memoryDate, expenseTime: memory.memoryTime,
     photoUrl: `/__mock-photo/${media.id}.png`, contentUrl: `/__mock-photo/${media.id}.png`,
-    originalFileName: media.originalFileName, mediaType: 'PHOTO', recordType: 'MEMORY',
+    originalFileName: media.originalFileName, mediaType: 'PHOTO',
   }
 }
 
+// Like the real server: a marker for every memory with a place, also for one that has photos,
+// and no `recordType` on the photo pins of the map (the photos of a group carry it).
 export function myMapOverview(state) {
   const photoPins = []
   const photoClusters = []
@@ -102,14 +104,12 @@ export function myMapOverview(state) {
       const pins = media.map((item) => photoPin(state, memory, item))
       photoPins.push(...pins)
       photoClusters.push({ ...pins[0], id: memory.id, representativeMediaId: pins[0].mediaId, representativePhotoUrl: pins[0].photoUrl, photoCount: pins.length, memoryCount: 1 })
-    } else {
-      markers.push({
-        id: memory.id, planId: plan.id, planName: plan.name, colorHex: plan.colorHex, latitude: memory.latitude, longitude: memory.longitude,
-        country: memory.country, region: memory.region, placeName: memory.placeName, title: memory.title,
-        memoryDate: memory.memoryDate, memoryTime: memory.memoryTime, visitedDate: memory.memoryDate, visitedTime: memory.memoryTime,
-        photoCount: 0, receiptCount: 0, iconKey: 'general', iconText: '📍',
-      })
     }
+    markers.push({
+      id: memory.id, planId: plan.id, planName: plan.name, planColorHex: plan.colorHex, memoryDate: memory.memoryDate, memoryTime: memory.memoryTime,
+      category: memory.category, title: memory.title, country: memory.country, region: memory.region, placeName: memory.placeName,
+      photoUrl: media.length ? `/__mock-photo/${media.at(-1).id}.png` : null, latitude: memory.latitude, longitude: memory.longitude,
+    })
   }
   const routes = state.routes.map((route) => {
     const plan = planOf(state, route.planId)
@@ -156,7 +156,7 @@ export async function mock(page, state) {
     const cluster = path.match(/^\/api\/travel\/my-map\/photo-clusters\/(\d+)$/)
     if (cluster) {
       const memory = state.memories.find((item) => item.id === Number(cluster[1]))
-      const pins = state.media.filter((item) => item.recordId === memory?.id).map((item) => photoPin(state, memory, item))
+      const pins = state.media.filter((item) => item.recordId === memory?.id).map((item) => ({ ...photoPin(state, memory, item), recordType: 'MEMORY' }))
       return json({ id: memory?.id, representativeMediaId: pins[0]?.mediaId, representativePhoto: pins[0], photos: pins, page: 0, size: 12, totalPhotoCount: pins.length, hasNext: false })
     }
     if (path === '/api/travel/plans' && method === 'POST') {
@@ -232,11 +232,23 @@ export const OPEN = '＋ 사진·GPX·장소 추가'
 
 export async function openMap(page, { plan = '' } = {}) {
   await page.goto('/#my-map')
-  await expect(page.getByRole('heading', { name: '내 여행 지도' })).toBeVisible()
-  if (plan) await page.locator('.travel-map-trip-select select').selectOption(String(plan))
+  await expect(page.getByRole('heading', { name: '내 여행 지도' })).toHaveCount(1)
+  const select = page.locator('.travel-map-trip-select select')
+  await expect(select).toBeVisible()
+  await expect(page.locator('.record-map-home .unified-map')).toHaveAttribute('aria-busy', 'false')
+  if (plan) await select.selectOption(String(plan))
+  await expect(select).toHaveValue(String(plan))
+}
+
+// The trip actions of the map are behind its `⋯` button.
+export async function openTripMenu(page) {
+  const button = page.getByRole('button', { name: '여행 메뉴', exact: true })
+  if (await button.getAttribute('aria-expanded') !== 'true') await button.click()
+  await expect(button).toHaveAttribute('aria-expanded', 'true')
 }
 
 export async function openImport(page) {
+  await openTripMenu(page)
   await page.getByRole('button', { name: OPEN, exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '여행에 추가' })
   await expect(dialog).toBeVisible()
@@ -257,6 +269,7 @@ export async function photoSet(page) {
 }
 
 export async function openLegacyList(page) {
+  await openTripMenu(page)
   await page.getByRole('button', { name: '기록 목록·편집', exact: true }).click()
   await expect(page.getByRole('heading', { name: '장소·사진 목록' })).toBeVisible()
 }

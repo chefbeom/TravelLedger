@@ -9,6 +9,8 @@ const TravelRecordEditDialog = defineAsyncComponent(() => import('./travel-impor
 
 const props = defineProps({
   embedded: Boolean,
+  // The home map shows the trips: this screen only reports what it should show.
+  externalMap: { type: Boolean, default: false },
   initialAction: { type: String, default: '' },
   route: {
     type: String,
@@ -20,8 +22,11 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['open-household-travel-ledger', 'record-focus-consumed', 'initial-action-consumed', 'records-changed'])
-function recordsChanged(payload) { if (props.embedded) payload ? emit('records-changed', payload) : emit('records-changed') }
+const emit = defineEmits(['open-household-travel-ledger', 'record-focus-consumed', 'initial-action-consumed', 'records-changed', 'map-state'])
+function recordsChanged(payload) {
+  if (!props.embedded && !props.externalMap) return
+  payload ? emit('records-changed', payload) : emit('records-changed')
+}
 function handlePlanCreated(payload) {
   if (payload?.id != null) recordsChanged({ kind: 'trip', id: payload.id })
 }
@@ -35,6 +40,9 @@ const hubInitialMoneyTab = ref('records')
 const financeLegacyOpen = ref(false)
 const travelPortfolio = ref(null)
 const currentPlanId = ref('')
+// The trip the map shows; '' is every trip. createTravel() clears currentPlanId without changing it.
+const mapPlanId = ref('')
+watch(currentPlanId, id => { if (id) mapPlanId.value = String(id) }, { flush: 'sync' })
 const travelSummaryLoading = ref(false)
 const travelSummaryError = ref('')
 const travelSummaryLoaded = ref(false)
@@ -426,6 +434,22 @@ watch(
   { immediate: true },
 )
 
+const mapState = computed(() => ({
+  active: primaryTab.value === 'map',
+  planId: mapPlanId.value,
+  plans: travelPortfolio.value?.plans || [],
+  plansLoaded: travelSummaryLoaded.value,
+  reloadKey: mapReloadKey.value,
+  notice: importNotice.value,
+}))
+// Registered after the route watcher, so the first report already has the screen of the route.
+watch(mapState, value => { if (props.externalMap) emit('map-state', value) }, { immediate: true })
+
+function selectPlan(id) { currentPlanId.value = String(id || ''); mapPlanId.value = String(id || '') }
+function dismissNotice() { importNotice.value = '' }
+defineExpose({ openImport, openRecordEditor, openMemories, openRoutes, openPhotos, openPhotoEditor,
+  openTravelManager, openTravelSetup, createTravel, selectPlan, dismissNotice })
+
 watch(
   () => [props.recordFocusRequest?.token, travelSummaryLoaded.value],
   ([token, summaryLoaded]) => {
@@ -496,7 +520,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="workspace-stack travel-unified-shell">
+  <div class="workspace-stack travel-unified-shell" :class="{ 'travel-unified-shell--external-map': externalMap && !embedded && primaryTab === 'map' }">
     <section v-if="embedded && primaryTab === 'map'" class="panel">
       <div class="entry-editor__actions" aria-label="여행 기록 도구">
         <label>여행 선택 <select v-model="currentPlanId"><option value="">여행 선택</option><option v-for="plan in travelPortfolio?.plans || []" :key="plan.id" :value="String(plan.id)">{{ plan.name }}</option></select></label>
@@ -557,7 +581,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <div v-if="!embedded" v-show="primaryTab === 'map'" class="workspace-stack">
+    <div v-if="!embedded && !externalMap" v-show="primaryTab === 'map'" class="workspace-stack">
       <TravelMyMapWorkspace
         :active="primaryTab === 'map'"
         :plans="travelPortfolio?.plans || []"
@@ -661,3 +685,8 @@ onMounted(async () => {
     />
   </div>
 </template>
+
+<style scoped>
+/* With the home map in its place this screen takes no room, not even a gap; its dialogs still open. */
+.travel-unified-shell--external-map { display: contents; }
+</style>

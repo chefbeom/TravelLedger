@@ -41,5 +41,3 @@ export function countActiveFilters(filters = {}) {
   return ['collectionId', 'from', 'to'].filter(key => Boolean(filters[key])).length
 }
 
-export function hubModeForRoute(route) { return route === 'travel' ? 'records' : 'travel' }
-export function hubHashForMode(mode) { return mode === 'records' ? 'travel' : mode === 'travel' ? 'my-map' : '' }

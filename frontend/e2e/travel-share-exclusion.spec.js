@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { createState, mock, openMap, seedPhotoRecord } from './fixtures/travelMock.js'
+import { createState, mock, openMap, openTripMenu, seedPhotoRecord } from './fixtures/travelMock.js'
 
 // 공개 링크를 만들기 전에 무엇이 빠지는지 눈으로 구분할 수 있어야 한다.
 for (const theme of ['default', 'toss']) {
@@ -9,7 +9,8 @@ for (const theme of ['default', 'toss']) {
     await mock(page, state)
     await page.addInitScript(value => localStorage.setItem('calen-theme-mode', value), theme)
     await openMap(page)
-    await page.getByRole('button', { name: '지도 공유', exact: true }).first().click()
+    await openTripMenu(page)
+    await page.getByRole('button', { name: '지도 공유', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '여행 지도 공유' })
     const item = dialog.locator('.travel-map-share-exclusion-item').first()
     const look = () => item.evaluate(element => {

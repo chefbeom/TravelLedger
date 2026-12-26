@@ -993,6 +993,15 @@ const currentViewCsvRange = computed(() => (
     : getMonthRange(calendarAnchorDate.value)
 ))
 const statisticsWorkspaceRoute = computed(() => resolveHouseholdStatisticsRoute())
+function clearAiAnalysisModalRequest() {
+  aiAnalysisModalRequestKey.value = 0
+}
+// Leaving the AI analysis tab drops a request the statistics screen never got to handle.
+watch(statisticsWorkspaceRoute, (route) => {
+  if (route !== 'stats-ai') {
+    clearAiAnalysisModalRequest()
+  }
+})
 const isStatisticsWorkspaceVisible = computed(() => householdTab.value === 'ledger-analysis' || householdTab.value === 'stats-search' || householdTab.value === 'stats-trash')
 const comparisonAnchorDate = computed(() => {
   if (statsControls.preset === 'ALL') {
@@ -6196,6 +6205,7 @@ async function activatePayment(paymentId) {
       @open-ai-analysis-history="openAiAnalysisHistory"
       @rerun-ai-analysis="rerunAiAnalysis"
       @delete-ai-analysis-history="deleteAiAnalysisHistory"
+      @ai-analysis-modal-request-handled="clearAiAnalysisModalRequest"
       />
     </template>
 

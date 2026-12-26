@@ -55,6 +55,7 @@ const emit = defineEmits([
   'open-ai-analysis-history',
   'rerun-ai-analysis',
   'delete-ai-analysis-history',
+  'ai-analysis-modal-request-handled',
 ])
 
 const props = defineProps({
@@ -1642,13 +1643,17 @@ function submitSearchEntryEdit(entry) {
   cancelSearchEntryEdit()
 }
 
+// This screen loads lazily, so a request may already be waiting when it mounts.
+// Reporting it back clears the key, so a later mount does not reopen the dialog.
 watch(
   () => props.aiAnalysisModalRequestKey,
-  (value, previousValue) => {
-    if (value && value !== previousValue) {
+  (value) => {
+    if (value) {
       openAiAnalysisModal()
+      emit('ai-analysis-modal-request-handled')
     }
   },
+  { immediate: true },
 )
 watch(
   () => props.route,

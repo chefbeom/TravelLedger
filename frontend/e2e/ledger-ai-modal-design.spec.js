@@ -110,3 +110,86 @@ test('unconfigured analysis displays a readable warning in both themes', async (
     await expect(modal.getByRole('button', { name: '분석 요청하기' })).toBeDisabled()
   }
 })
+
+// Hold back the lazily loaded statistics screen so a press can arrive before it exists.
+async function delayStatisticsScreen(page) {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const held = []
+  await page.route(/\/StatisticsWorkspace[-.][^/]*$/, async route => {
+    held.push(route.request().url())
+    await gate
+    await route.fallback()
+  })
+  return { release, held }
+}
+
+async function openAnalysisBeforeScreenLoads(page) {
+  const state = await mockPersonalization(page)
+  const screen = await delayStatisticsScreen(page)
+  await page.route('**/api/statistics/ai-analysis/status', route => route.fulfill({ json: { configured: true } }))
+  await page.route('**/api/statistics/ai-analysis/history?*', route => route.fulfill({ json: { content: [], totalElements: 0, totalPages: 0, page: 0 } }))
+  const analysisMenu = page.getByRole('button', { name: '가계부 분석', exact: true })
+  const calendarMenu = page.getByRole('button', { name: '달력 가계부', exact: true })
+  const aiTab = page.getByRole('button', { name: 'AI 분석', exact: true })
+  const modal = page.getByRole('dialog', { name: 'AI 분석 및 기록 관리', exact: true })
+  const launch = page.getByRole('button', { name: 'AI 분석 열기', exact: true })
+  await analysisMenu.click()
+  await aiTab.click()
+  await expect(aiTab).toHaveClass(/button--primary/)
+  await expect.poll(() => screen.held.length).toBeGreaterThan(0)
+  await expect(launch).toHaveCount(0)
+  await expect(modal).toHaveCount(0)
+  return { state, screen, analysisMenu, calendarMenu, aiTab, modal, launch }
+}
+
+test('AI analysis pressed before the statistics screen loads opens the dialog once', async ({ page }) => {
+  const { state, screen, analysisMenu, calendarMenu, aiTab, modal, launch } = await openAnalysisBeforeScreenLoads(page)
+  screen.release()
+  await expect(modal).toBeVisible()
+  await modal.getByRole('button', { name: '닫기', exact: true }).click()
+  await expect(modal).toHaveCount(0)
+
+  // Coming back only restores the remembered tab; it is not a new request.
+  await calendarMenu.click()
+  await expect(launch).toHaveCount(0)
+  await analysisMenu.click()
+  await expect(aiTab).toHaveClass(/button--primary/)
+  await expect(launch).toBeVisible()
+  await expect(modal).toHaveCount(0)
+
+  await aiTab.click()
+  await expect(modal).toBeVisible()
+  expect(state.errors).toEqual([])
+})
+
+test('leaving AI analysis before the statistics screen loads drops the pending dialog', async ({ page }) => {
+  const { state, screen, analysisMenu, calendarMenu, aiTab, modal, launch } = await openAnalysisBeforeScreenLoads(page)
+  await page.getByRole('button', { name: '통계 요약', exact: true }).click()
+  await calendarMenu.click()
+  await analysisMenu.click()
+  await aiTab.click()
+  await calendarMenu.click()
+  screen.release()
+  await analysisMenu.click()
+  await expect(aiTab).toHaveClass(/button--primary/)
+  await expect(launch).toBeVisible()
+  await expect(modal).toHaveCount(0)
+  expect(state.errors).toEqual([])
+})
+
+test('an early AI analysis press stays covered while amounts are hidden', async ({ page }) => {
+  const setHidden = hidden => page.evaluate(value => {
+    const key = 'calen-amount-privacy:v1'
+    localStorage.setItem(key, JSON.stringify({ hidden: value, expiresAt: null }))
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+  }, hidden)
+  const { state, screen, modal } = await openAnalysisBeforeScreenLoads(page)
+  await setHidden(true)
+  screen.release()
+  await expect(page.getByText('금액 숨김 중에는 분석을 표시하지 않습니다.', { exact: true })).toBeVisible()
+  await expect(modal).toHaveCount(0)
+  await setHidden(false)
+  await expect(modal).toBeVisible()
+  expect(state.errors).toEqual([])
+})

@@ -182,3 +182,33 @@ test('미처리 범위를 원본의 열 글자로 직접 지정할 수 있다', 
   expect(submissions[1]).toContain('"firstDataRow":2,"lastDataRow":4,"direction":"SPLIT_COLUMNS"')
   expect(submissions[1]).toContain('"incomeColumn":6,"expenseColumn":5')
 })
+
+test('좁은 화면에서 가져오기 표가 보이는 동안 펫은 물러나고 금액 버튼은 그대로 쓸 수 있다', async ({ page }, info) => {
+  await previewImport(page, { flagged: true })
+  const pet = page.locator('.pet-companion__dock')
+  const review = page.locator('.ledger-import-table').getByRole('checkbox', { name: '원본 대조 확인' })
+  await expect(pet).toHaveCount(1)
+  if (info.project.name === 'chromium-mobile') await expect(pet).toBeHidden()
+  else await expect(pet).toBeVisible()
+
+  // Scroll the table and the page to their ends, as a user would, and look at what a tap would hit.
+  const hit = await review.evaluate(async box => {
+    const wrap = box.closest('.ledger-import-table-wrap')
+    wrap.scrollLeft = wrap.scrollWidth
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    const { left, top, width, height } = box.getBoundingClientRect()
+    const side = Math.min(width, height) * .4
+    return [[-side, -side], [side, -side], [0, 0], [-side, side], [side, side]].every(([x, y]) =>
+      document.elementFromPoint(left + width / 2 + x, top + height / 2 + y) === box)
+  })
+  expect(hit).toBe(true)
+
+  const privacy = page.locator('details.amount-privacy-control')
+  await privacy.locator('summary').click()
+  await expect(privacy.getByText('금액 숨김 설정', { exact: true })).toBeVisible()
+  await privacy.locator('summary').click()
+
+  await page.getByRole('button', { name: '초기화', exact: true }).click()
+  await expect(pet).toBeVisible()
+})

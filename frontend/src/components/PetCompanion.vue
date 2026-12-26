@@ -687,6 +687,8 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
 .app-shell:has(.calendar-dashboard--editing) .pet-companion__dock { display: none; }
 /* On phones a map sheet takes the lower half of the screen. */
 @media (max-width: 760px) { body:has([data-map-sheet]) .pet-companion__dock { display: none; } }
+/* The import table ends the page, so on compact screens its last column cannot be scrolled clear of the pet. */
+@media (max-width: 960px) { body:has(.ledger-import-table-wrap) .pet-companion__dock { display: none; } }
 .pet-companion__dock.is-dragging .pet-companion__avatar { cursor: grabbing; }
 .pet-companion__avatar { position: relative; display: grid; width: var(--pet-size); height: var(--pet-height); padding: 0; appearance: none; -webkit-appearance: none; border: 0 !important; background: transparent !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important; cursor: grab; touch-action: none; place-items: center; }
 .pet-companion__avatar > * { pointer-events: none; }

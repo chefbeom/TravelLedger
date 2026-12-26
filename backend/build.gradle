@@ -63,6 +63,12 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // Most integration tests need their own Spring context. Spring keeps up to 32 of them alive per JVM,
+    // which does not fit in Gradle's 512 MB default heap.
+    maxHeapSize = '2g'
+    systemProperty 'spring.test.context.cache.maxSize', '8'
+    // The in-memory test databases live inside one JVM, so classes can run in separate JVMs.
+    maxParallelForks = Math.min(4, Runtime.runtime.availableProcessors())
 }
 
 tasks.named('bootJar') {

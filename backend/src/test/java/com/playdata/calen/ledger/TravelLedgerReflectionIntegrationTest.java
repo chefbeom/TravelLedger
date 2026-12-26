@@ -95,7 +95,17 @@ class TravelLedgerReflectionIntegrationTest {
     @Test void forwardWireContractSequentialUpsertAndTrashExclusionKeepTheExistingWriterAndHistory() throws Exception {
         var f = fixture();
         var first = postOk(f, forward(f)); long id = first.path("id").asLong();
-        assertThat(first.size()).isEqualTo(21);
+        assertThat(first.fieldNames()).toIterable().containsExactlyInAnyOrder(
+                "id", "entryDate", "entryTime", "title", "memo", "amount", "foreignCurrencyCode", "foreignAmount",
+                "exchangeRateToKrw", "exchangeRateDate", "exchangeRateProvider", "entryType", "categoryGroupId", "categoryGroupName",
+                "categoryDetailId", "categoryDetailName", "paymentMethodId", "paymentMethodName", "paymentMethodKind",
+                "travelPlanId", "travelRecordId",
+                // Added by refunds/cancellations and split payments; a reflected entry has none of them.
+                "financiallyExcluded", "cancelledAt", "refundedPrincipal", "hasAdjustmentHistory", "adjustmentType",
+                "adjustmentOriginId", "adjustmentPrincipal", "adjustmentDeduction", "adjustmentExtra", "adjustmentVoidedAt",
+                "installmentMonths", "splitPaymentGroupId", "splitPaymentIndex", "splitPaymentCount", "installmentInterestType");
+        assertThat(first.path("financiallyExcluded").asBoolean()).isFalse();
+        assertThat(first.path("hasAdjustmentHistory").asBoolean()).isFalse();
         assertThat(first.path("title").asText()).isEqualTo("[여행] Lunch");
         assertThat(first.path("entryTime").asText()).isEqualTo("12:34");
         assertThat(first.path("memo").asText()).isEqualTo(String.join(System.lineSeparator(), "여행: Trip", "장소: Cafe", "지역: Seoul", "국가: KR", "메모: Original memo"));

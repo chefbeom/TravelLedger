@@ -6,6 +6,7 @@ import com.playdata.calen.ledger.domain.model.LedgerImageStorageData;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Result;
 import com.playdata.calen.ledger.application.port.out.LedgerSpendingAnalysisPort;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Request;
+import com.playdata.calen.ledger.domain.policy.StandardAnalysisSnapshot;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -100,6 +101,7 @@ class LedgerAiJobPersistenceTest {
     @Autowired private com.playdata.calen.ledger.repository.LedgerExcelAnalysisJobRepository excel;
     @Autowired private CategoryGroupRepository groups;
     @Autowired private CategoryDetailRepository details;
+    @Autowired private com.playdata.calen.ledger.repository.PaymentMethodRepository payments;
     @Autowired private DataSource dataSource;
     @Autowired private PlatformTransactionManager transactionManager;
 
@@ -119,6 +121,8 @@ class LedgerAiJobPersistenceTest {
         owner.setDisplayName("AI regression fixture");
         owner.setPasswordHash("test-only-hash");
         owner = users.saveAndFlush(owner);
+        // Without a real expense in the analyzed month the service answers by itself and never calls the provider.
+        saveOctoberExpense();
         AppUserService userService = mock(AppUserService.class);
         when(userService.getRequiredUser(owner.getId())).thenReturn(owner);
 
@@ -220,8 +224,12 @@ class LedgerAiJobPersistenceTest {
         runWorker(analysisTasks.get(0));
         var completed = analysisService.getHistory(owner.getId(), accepted.history().id());
         assertThat(completed.history().status()).isEqualTo(LedgerAiAnalysisStatus.COMPLETED);
-        assertThat(completed.result().summary()).isEqualTo("fixture spending summary");
-        assertThat(completed.result().recommendations()).contains("Review dining expenses");
+        // Manual reports show only findings tied to the captured statistics, never the provider's free text.
+        assertThat(completed.result().summary()).isEmpty();
+        assertThat(completed.result().standardReport().findings()).extracting(StandardAnalysisSnapshot.Finding::interpretation)
+                .containsExactly("외식 지출이 대부분입니다.", "외식 횟수를 줄일 수 있습니다.");
+        assertThat(completed.result().standardReport().findings()).extracting(StandardAnalysisSnapshot.Finding::nextAction)
+                .contains("다음 달 외식 횟수를 정해 보세요.");
         verify(analysisRemote).analyze(any());
     }
 
@@ -573,7 +581,7 @@ class LedgerAiJobPersistenceTest {
         assertThat(suggestion.categoryGroupId()).isEqualTo(food.getId());
         assertThat(suggestion.categoryDetailId()).isEqualTo(cafe.getId());
         assertThat(entries.countByOwnerIdAndDeletedAtIsNullAndEntryDateBetween(
-                owner.getId(), LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31))).isZero();
+                owner.getId(), LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31))).as("only the seeded expense").isEqualTo(1);
     }
 
     @Test
@@ -833,6 +841,18 @@ class LedgerAiJobPersistenceTest {
         ((Future<?>) worker).get(5, TimeUnit.SECONDS);
     }
 
+    private void saveOctoberExpense() {
+        var group = new com.playdata.calen.ledger.domain.CategoryGroup();
+        group.setOwner(owner); group.setName("Dining"); group.setEntryType(com.playdata.calen.ledger.domain.EntryType.EXPENSE);
+        var payment = new com.playdata.calen.ledger.domain.PaymentMethod();
+        payment.setOwner(owner); payment.setName("Card"); payment.setKind(com.playdata.calen.ledger.domain.PaymentMethodKind.CARD);
+        var entry = new com.playdata.calen.ledger.domain.LedgerEntry();
+        entry.setOwner(owner); entry.setEntryDate(LocalDate.of(2026, 10, 4)); entry.setTitle("fixture expense");
+        entry.setAmount(new BigDecimal("15000")); entry.setEntryType(com.playdata.calen.ledger.domain.EntryType.EXPENSE);
+        entry.setCategoryGroup(groups.saveAndFlush(group)); entry.setPaymentMethod(payments.saveAndFlush(payment));
+        entries.saveAndFlush(entry);
+    }
+
     private LedgerAiAnalysisRequest monthlyRequest() {
         return new LedgerAiAnalysisRequest(LedgerAiAnalysisMode.PERIOD, LedgerAiAnalysisPeriod.MONTH,
                 null, LocalDate.of(2026, 10, 4), null, null, null, null, null, null);
@@ -1000,7 +1020,9 @@ class LedgerAiJobPersistenceTest {
     private Result remoteAnalysis() {
         return new Result(true, null, "fixture spending summary", List.of(), List.of(),
                 List.of(), List.of("Review dining expenses"), List.of(), List.of(), List.of(), List.of(),
-                List.of(), "", "", null);
+                List.of(), "", "", null, List.of(
+                        new StandardAnalysisSnapshot.Finding("FACT", List.of("category-1"), "외식 지출이 대부분입니다.", ""),
+                        new StandardAnalysisSnapshot.Finding("RECOMMENDATION", List.of("category-1"), "외식 횟수를 줄일 수 있습니다.", "다음 달 외식 횟수를 정해 보세요.")));
     }
 
     private MockMultipartFile image() {

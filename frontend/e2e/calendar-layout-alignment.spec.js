@@ -66,10 +66,11 @@ async function dragPanel(page, id, dx, dy, expected = null) {
 async function resizePanel(page, id, w, h, checkPreview) {
   const before = await gridMetrics(page, id)
   const item = page.locator(`${gridSelector} [data-calendar-panel-id="${id}"]`)
-  await item.evaluate(element => element.scrollIntoView({ block: 'end', behavior: 'instant' }))
+  const handle = item.locator(':scope > [data-palette-resize]')
+  // The amount privacy control floats over the bottom right corner of the screen, so bring the handle to the middle.
+  await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
   const itemBox = await item.boundingBox()
   await page.mouse.move(itemBox.x + itemBox.width - 14, itemBox.y + itemBox.height - 14)
-  const handle = item.locator(':scope > [data-palette-resize]')
   await expect(handle).toBeVisible()
   const box = await handle.boundingBox()
   const x = box.x + box.width / 2, y = box.y + box.height / 2

@@ -35042,8 +35042,9 @@ html body .app-shell .main-shell--standalone .main-dashboard :is(
 }
 
 html body .app-shell .main-shell--standalone .main-dashboard__floating-button {
-  bottom: 22px !important;
-  right: 22px !important;
+  /* Sits beside the amount privacy control, which floats in the corner; the pet stands above that row. */
+  bottom: max(12px, env(safe-area-inset-bottom)) !important;
+  right: calc(max(12px, env(safe-area-inset-right)) + 128px) !important;
   top: auto !important;
   transform: none !important;
 }

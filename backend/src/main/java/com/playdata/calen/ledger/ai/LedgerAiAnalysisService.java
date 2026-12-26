@@ -9,6 +9,7 @@ import com.playdata.calen.ledger.domain.model.LedgerAnalysisPreparationData.Date
 import com.playdata.calen.ledger.adapter.out.jobs.LedgerAnalysisAdmissions;
 import com.playdata.calen.ledger.adapter.support.LedgerAnalysisHistoryDrafts;
 import com.playdata.calen.ledger.adapter.support.LedgerAnalysisPlanCodec;
+import com.playdata.calen.ledger.adapter.support.LedgerAnalysisPlans;
 import com.playdata.calen.ledger.application.port.in.StartLedgerAnalysisUseCase;
 import com.playdata.calen.ledger.application.service.StartLedgerAnalysisService;
 
@@ -21,8 +22,6 @@ import com.playdata.calen.ledger.adapter.out.jobs.LedgerAiRecoverySources;
 import com.playdata.calen.ledger.application.port.in.RecoverLedgerAiJobsUseCase;
 import com.playdata.calen.ledger.application.service.RecoverLedgerAiJobsService;
 
-import com.playdata.calen.ledger.adapter.support.LedgerAnalysisPreparationMapper;
-import com.playdata.calen.ledger.domain.policy.LedgerAnalysisCalendarPolicy;
 import com.playdata.calen.ledger.application.port.in.PrepareLedgerAnalysisDatasetUseCase;
 import com.playdata.calen.ledger.application.port.out.LedgerSpendingAnalysisPort;
 import com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Result;
@@ -370,60 +369,14 @@ public class LedgerAiAnalysisService {
         return analysisFormats.buildResponse(historyId, plan, dataset, remote);
     }
     private AnalysisPlan resolvePlan(LedgerAiAnalysisRequest request) {
-        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
-        var resolved = LedgerAnalysisCalendarPolicy.resolvePlan(LedgerAnalysisPreparationMapper.draft(request),
-                () -> today);
-        var compare = resolved.comparisonRange();
-        if (resolved.comparisonPreset() == com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST) {
-            return new AnalysisPlan(resolved.mode(), resolved.periodType(), resolved.comparisonPreset(),
-                    resolved.primaryRange(), compare, normalizeFocusPrompt(request.focusPrompt()));
-        }
-        com.playdata.calen.ledger.domain.LedgerAiAnalysisLevel level;
-        try { level = com.playdata.calen.ledger.domain.LedgerAiAnalysisLevel.of(request.analysisLevel()); }
-        catch (IllegalArgumentException invalidLevel) { throw new BadRequestException("지원하지 않는 분석 수준입니다."); }
-        Long goal = request.monthlyGoalKrw();
-        if (goal != null && (level != com.playdata.calen.ledger.domain.LedgerAiAnalysisLevel.DEEP || goal < 1 || goal > 1_000_000_000L)) {
-            throw new BadRequestException("월 지출 목표는 심화 분석에서 1원부터 10억원까지 입력할 수 있습니다.");
-        }
-        String policy = request.comparisonPolicy() == null ? "MATCH_ELAPSED" : request.comparisonPolicy();
-        if (!"MATCH_ELAPSED".equals(policy) && !"AS_SELECTED".equals(policy))
-            throw new BadRequestException("Invalid comparison policy.");
-        LocalDate asOf = request.asOfDate() == null ? today : request.asOfDate();
-        if (asOf.isAfter(today)) throw new BadRequestException("Analysis date cannot be in the future.");
-        DateRange selected = resolved.primaryRange();
-        if (selected.from().isAfter(asOf)) throw new BadRequestException("No dates are available for analysis.");
-        DateRange effective = new DateRange(selected.from(), selected.to().isAfter(asOf) ? asOf : selected.to());
-        DateRange effectiveCompare = compare;
-        if (compare == null && level == com.playdata.calen.ledger.domain.LedgerAiAnalysisLevel.SUMMARY) {
-            effectiveCompare = LedgerAnalysisCalendarPolicy.summaryComparison(resolved.periodType(), selected, effective);
-        }
-        if (compare != null) {
-            if (compare.from().isAfter(asOf)) throw new BadRequestException("No comparison dates are available.");
-            LocalDate end = compare.to().isAfter(asOf) ? asOf : compare.to();
-            boolean automatic = resolved.comparisonPreset() != com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.CUSTOM;
-            boolean partial = effective.to().isBefore(selected.to());
-            if (automatic && partial && "MATCH_ELAPSED".equals(policy)
-                    && resolved.comparisonPreset() != com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.MONTH_VS_PREVIOUS_3_MONTHS) {
-                LocalDate matched = compare.from().plusDays(java.time.temporal.ChronoUnit.DAYS.between(effective.from(), effective.to()));
-                if (matched.isBefore(end)) end = matched;
-            }
-            effectiveCompare = new DateRange(compare.from(), end);
-        }
-        return new AnalysisPlan(resolved.mode(), resolved.periodType(), resolved.comparisonPreset(),
-                effective, effectiveCompare, normalizeFocusPrompt(request.focusPrompt()),
-                new com.playdata.calen.ledger.domain.model.LedgerAnalysisAdmissionData.ManualScope(level.name(), asOf, policy, selected, compare, goal));
+        return LedgerAnalysisPlans.resolve(request, this::normalizeFocusPrompt);
     }
 
     private AnalysisPlan planFromHistory(LedgerAiAnalysisHistory history) {
         return planFromHistory(history, true);
     }
     private AnalysisPlan planFromHistory(LedgerAiAnalysisHistory history, boolean upgradeLegacy) {
-        if (history.getExecutionPlanJson() != null) return LedgerAnalysisPlanCodec.read(history.getExecutionPlanJson());
-        DateRange primary = new DateRange(history.getFromDate(), history.getToDate());
-        DateRange comparison = history.getCompareFromDate() == null ? null : new DateRange(history.getCompareFromDate(), history.getCompareToDate());
-        var scope = !upgradeLegacy || history.getComparisonPreset() == com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST
-                ? null : new com.playdata.calen.ledger.domain.model.LedgerAnalysisAdmissionData.ManualScope("STANDARD", history.getToDate(), "AS_SELECTED", primary, comparison);
-        return new AnalysisPlan(history.getMode(), history.getPeriodType(), history.getComparisonPreset(), primary, comparison, history.getFocusPrompt(), scope);
+        return LedgerAnalysisPlans.fromHistory(history, upgradeLegacy);
     }
 
     private String normalizeFocusPrompt(String focusPrompt) {

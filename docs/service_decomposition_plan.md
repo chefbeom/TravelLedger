@@ -1,6 +1,6 @@
 # Service Decomposition Plan
 
-Updated: 2026-10-17
+Updated: 2026-12-26
 
 This plan keeps the next refactors small and reversible. The goal is not to split large services for style alone; it is to make security-sensitive behavior easier to test without changing public API contracts.
 
@@ -8,17 +8,17 @@ This plan keeps the next refactors small and reversible. The goal is not to spli
 
 | Service | Current size | Main risk |
 | --- | ---: | --- |
-| `LedgerAiAnalysisService` | 410 lines | Delegates calendar planning, full dataset queries, bounded restart recovery, historical access, async admission and background execution to feature use cases. Shared draft/title and native payload/response logic are outside the service. Still owns synchronous inference orchestration and queue lifetime. DTO/v2/provider boundaries remain unchanged; not every legacy workflow has been migrated. |
-| `TravelService` | 387 lines | Compatibility facade only: all fields are input use cases, including ReadTravelReferenceUseCase. Catalog policy is in TravelReferencePolicy; scoped data and quote DTO conversion are adapters. The original exchange provider/cache and transaction boundaries are unchanged. Full isolated regression (1318 tests) and WAR verification passed. |
+| `LedgerAiAnalysisService` | 400 lines | Delegates calendar planning, manual-scope and stored-plan resolution, full dataset queries, bounded restart recovery, historical access, async admission and background execution to feature use cases. Shared draft/title and native payload/response logic are outside the service. Still owns synchronous inference orchestration and queue lifetime. DTO/v2/provider boundaries remain unchanged; not every legacy workflow has been migrated. |
+| `TravelService` | 388 lines | Compatibility facade only: all fields are input use cases, including ReadTravelReferenceUseCase. Catalog policy is in TravelReferencePolicy; scoped data and quote DTO conversion are adapters. The original exchange provider/cache and transaction boundaries are unchanged. Full isolated regression (1318 tests) and WAR verification passed. |
 
 ## CI Line Budget
 
 | Service | Current baseline | CI budget | Policy |
 | --- | ---: | ---: | --- |
-| `LedgerAiAnalysisService` | 410 lines | 412 lines | Growth past the budget must extract synchronous inference or queue orchestration before raising the limit. |
-| `TravelService` | 387 lines | 393 lines | Keep this as a compatibility facade; business/I/O logic belongs in feature use cases. Compiled tests require all fields to remain input ports. |
+| `LedgerAiAnalysisService` | 400 lines | 412 lines | Growth past the budget must extract synchronous inference or queue orchestration before raising the limit. |
+| `TravelService` | 388 lines | 393 lines | Keep this as a compatibility facade; business/I/O logic belongs in feature use cases. Compiled tests require all fields to remain input ports. |
 
-The 2026-10-17 baseline reflects the current refactoring worktree. Limits were lowered, not raised, after typed provider boundaries, prepared-contract separation and Travel use-case extractions including owned aggregate reads and bidirectional ledger reflection. The narrow headroom (2 lines for Ledger AI and 6 for Travel) keeps decomposition as a ratchet: further growth should extract or isolate responsibilities instead of expanding the large orchestrators. See docs/backend_refactoring_progress.md for regression and incomplete-scope evidence.
+The 2026-10-17 limits were lowered, not raised, after typed provider boundaries, prepared-contract separation and Travel use-case extractions including owned aggregate reads and bidirectional ledger reflection. The narrow headroom (12 lines for Ledger AI and 5 for Travel as of 2026-12-26) keeps decomposition as a ratchet: further growth should extract or isolate responsibilities instead of expanding the large orchestrators. See docs/backend_refactoring_progress.md for regression and incomplete-scope evidence.
 
 ## Refactor Guardrails
 
@@ -40,7 +40,7 @@ These method groups should move together. A new feature should not add more logi
 | --- | --- | --- | --- | --- |
 | Ledger AI | Provider payload minimization | `buildPayload`, `buildPayloadMinimizationSummary`, `providerExpenseEntries`, `sanitizeProviderExpenseEntry`, `providerRecurringCandidates`, `LedgerAiAnalysisTextSanitizer` | `LedgerAiAnalysisPayloadBuilder`; provider entry caps, recurring candidate truncation, and overflow counts now live outside `LedgerAiAnalysisService`. | History writes, provider HTTP calls, or report fallback text. |
 | Ledger AI | Report merge and fallback copy | `LedgerLocalReportPolicy`, `LedgerLocalReportMapper`, `LedgerAiAnalysisReportMerger.merge`; legacy `buildReport`/`buildFallbackReport` are delegates. | Pure full-dataset grouping/copy plus a DTO boundary; capped provider requests are not report input. The merger retains remote-field precedence. | Provider calls, persistence, job state, request validation or changing the stored v2 shape. |
-| Ledger AI | Period and comparison planning | `LedgerAnalysisCalendarPolicy`, `LedgerAnalysisPreparationData`; legacy `resolvePlan` delegates and sanitizes focus after successful calendar validation. | Pure calendar policy, lazy server-local date supplier and adapter DTO mapping. | Repository reads, provider payload construction, focus sanitization or response mapping. |
+| Ledger AI | Period and comparison planning | `LedgerAnalysisCalendarPolicy`, `LedgerAnalysisPreparationData`, `LedgerAnalysisPlans`; legacy `resolvePlan`/`planFromHistory` delegate and the service supplies focus sanitization, applied after successful calendar validation. | Pure calendar policy, lazy server-local date supplier and adapter DTO mapping. | Repository reads, provider payload construction, focus sanitization or response mapping. |
 | Ledger AI | Full dataset preparation | `PrepareLedgerAnalysisDatasetUseCase`, `PrepareLedgerAnalysisDatasetService`, `LedgerAnalysisDatasetQueryAdapter` | Owner-scoped store port, existing statistics/projection queries and adapter value mapping; no new encompassing transaction. | Provider caps/calls, ledger mutation, job/history state or cache changes. |
 | Ledger AI/OCR/Excel | Bounded restart recovery | `RecoverLedgerAiJobsUseCase`, `RecoverLedgerAiJobsService`, `LedgerAiRecoverySources`; all three scheduled entry methods delegate. | Pure traversal and family-specific eligibility/admission flow, with lazy runtime job ports over the same repositories/cursors/queues/leases. | New task registries, changed schedules, provider calls, ledger mutations, encompassing transactions or different terminal CAS/version rules. |
 | Ledger AI | History access/results/matching | `ManageLedgerAnalysisHistoryUseCase`, `LedgerAnalysisHistoryQueryAdapter`, `LedgerAnalysisHistoryJsonAdapter`, `LedgerAnalysisHistoryMapper`; legacy helpers delegate and synchronous `findReusableAnalysis` retains its five-minute window. | Owner-scoped historical CRUD, pure fallback-versus-reusable policy and exact provider/model/range matching. Only CRUD creates REQUIRED transactions; internal matching/decoding retains its caller context. | Provider calls, terminal CAS/version updates, new caches, changed persisted JSON or comparison-preset filtering. |
@@ -88,6 +88,7 @@ These method groups should move together. A new feature should not add more logi
 - 2026-06-30: Extracted LedgerAiAnalysisReportMerger for remote report merge and fallback field selection, reducing LedgerAiAnalysisService to 1081 lines while keeping provider calls, persistence, and fallback copy generation in the orchestrating service.
 - 2026-06-30: Extracted provider entry limiting and payloadMinimization counting into LedgerAiAnalysisPayloadBuilder, reducing the service while preserving provider payload safety limits.
 - 2026-06-30: Extracted AI readiness/status response assembly into LedgerAiAnalysisStatusService and added focused secret/URL redaction coverage for status output.
+- 2026-12-26: Extracted analysis level, comparison policy, cutoff-date and stored-history plan resolution into LedgerAnalysisPlans, reducing LedgerAiAnalysisService from 447 to 400 lines within the unchanged 412-line budget. Removed two TravelService delegates without callers (photo-frame media and exchange rates; their controllers already use the input ports), reducing it from 398 to 388 lines.
 ### Ledger AI Exit Criteria
 
 - The original service becomes a thin orchestration layer under roughly 400-600 lines.

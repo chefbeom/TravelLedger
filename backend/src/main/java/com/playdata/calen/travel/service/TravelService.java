@@ -34,7 +34,6 @@ import com.playdata.calen.travel.dto.TravelBudgetItemRequest;
 import com.playdata.calen.travel.dto.TravelBudgetItemResponse;
 import com.playdata.calen.travel.dto.TravelCategoryCatalogResponse;
 import com.playdata.calen.travel.dto.TravelCommunityFeedPageResponse;
-import com.playdata.calen.travel.dto.TravelExchangeRateResponse;
 import com.playdata.calen.travel.dto.TravelExpenseRecordRequest;
 import com.playdata.calen.travel.dto.TravelExpenseRecordResponse;
 import com.playdata.calen.travel.dto.TravelMediaResponse;
@@ -49,7 +48,6 @@ import com.playdata.calen.travel.dto.TravelMemoryRecordResponse;
 import com.playdata.calen.travel.dto.TravelMapShareLinkRequest;
 import com.playdata.calen.travel.dto.TravelMapShareLinkResponse;
 import com.playdata.calen.travel.dto.TravelLoginMapPreviewResponse;
-import com.playdata.calen.travel.dto.TravelPhotoFrameMediaResponse;
 import com.playdata.calen.travel.dto.TravelPlanDetailResponse;
 import com.playdata.calen.travel.dto.TravelPlanPublicShareResponse;
 import com.playdata.calen.travel.dto.TravelPlanRequest;
@@ -101,10 +99,6 @@ public class TravelService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public List<TravelPlanSummaryResponse> getPlans(Long userId) {
         return planReads.plans(userId).stream().map(TravelOwnedPlansMapper::summary).toList();
-    }
-
-    public List<TravelPhotoFrameMediaResponse> getPhotoFrameMedia(Long userId) {
-        return mapReads.frames(userId).stream().map(TravelOwnedMapMapper::frame).toList();
     }
 
     public TravelPlanDetailResponse getPlan(Long userId, Long planId) {
@@ -387,10 +381,6 @@ public class TravelService {
     public MediaDownload getSharedExhibitMediaDownload(Long userId, Long shareId, Long mediaId) {
         var download = exhibitReads.receivedMedia(userId, shareId, mediaId);
         return new MediaDownload(download.storagePath(), download.contentType(), download.fileName());
-    }
-
-    public List<TravelExchangeRateResponse> getExchangeRates(Long userId, String currencies) {
-        return referenceReads.rates(userId, currencies).stream().map(TravelReferenceMapper::quote).toList();
     }
 
     public record MediaDownload(String storagePath, String contentType, String fileName) {

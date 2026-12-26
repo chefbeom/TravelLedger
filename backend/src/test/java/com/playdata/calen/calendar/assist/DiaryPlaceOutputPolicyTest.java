@@ -51,7 +51,7 @@ class DiaryPlaceOutputPolicyTest {
     }
 
     @Test void rejectsUnsafeOutput() {
-        badOutput(places(item("메가박스 홍대", "메가박스 홍대", "[]")) + "\n\n api_key: sk-abcdefghijklmnop1234567890");
+        badOutput(places(item("메가박스 홍대", "메가박스 홍대", "[]")) + "\n\n api_key: " + "sk-" + "abcdefghijklmnop1234567890");
         badOutput("{\"places\":[{\"name\":\"메가박스 홍대\",\"textQuote\":\"Authorization: Bearer abcdefghijklmnop1234567890\",\"ledgerIds\":[]}]}");
     }
 

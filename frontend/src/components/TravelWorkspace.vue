@@ -3,7 +3,6 @@ import { computed, defineAsyncComponent, markRaw, onMounted, reactive, ref, watc
 import { fetchTravelPortfolio } from '../lib/api'
 import { formatImportNotice, formatRecordPhotoNotice } from '../lib/travelImport'
 const TravelHubWorkspace = defineAsyncComponent(() => import('./TravelHubWorkspace.vue'))
-const TravelMyMapWorkspace = defineAsyncComponent(() => import('./TravelMyMapWorkspace.vue'))
 const TravelImportDialog = defineAsyncComponent(() => import('./travel-import/TravelImportDialog.vue'))
 const TravelRecordEditDialog = defineAsyncComponent(() => import('./travel-import/TravelRecordEditDialog.vue'))
 
@@ -24,7 +23,6 @@ const props = defineProps({
 
 const emit = defineEmits(['open-household-travel-ledger', 'record-focus-consumed', 'initial-action-consumed', 'records-changed', 'map-state'])
 function recordsChanged(payload) {
-  if (!props.embedded && !props.externalMap) return
   payload ? emit('records-changed', payload) : emit('records-changed')
 }
 function handlePlanCreated(payload) {
@@ -580,26 +578,6 @@ onMounted(async () => {
         </div>
       </div>
     </section>
-
-    <div v-if="!embedded && !externalMap" v-show="primaryTab === 'map'" class="workspace-stack">
-      <TravelMyMapWorkspace
-        :active="primaryTab === 'map'"
-        :plans="travelPortfolio?.plans || []"
-        :preferred-plan-id="currentPlanId"
-        :reload-key="mapReloadKey"
-        :notice="importNotice"
-        @select-plan="currentPlanId = $event"
-        @create-travel="createTravel"
-        @open-memories="openMemories"
-        @open-routes="openRoutes"
-        @open-photos="openPhotos"
-        @open-travel-manager="openTravelManager"
-        @open-photo-editor="openPhotoEditor"
-        @open-import="openImport"
-        @open-record-editor="openRecordEditor"
-        @dismiss-notice="importNotice = ''"
-      />
-    </div>
 
     <section v-if="primaryTab === 'finance' && !financeLegacyOpen" class="panel travel-finance-bridge">
       <div class="panel__header">

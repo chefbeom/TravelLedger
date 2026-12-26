@@ -9,7 +9,7 @@ const jeju = { planId: 1, planName: '제주 여행' }
 const kyoto = { planId: 2, planName: '교토 여행' }
 const loose = { planId: null, planName: '' }
 
-// 옛 화면이 받던 overview 모양. 날짜 없음, 좌표 없음, 여행 없음, 나라 없음이 섞여 있다.
+// 내 여행 overview 모양. 날짜 없음, 좌표 없음, 여행 없음, 나라 없음이 섞여 있다.
 const OVERVIEW = {
   markers: [
     { id: 11, ...jeju, ...at(33.5, 126.5), country: '대한민국', region: '제주시', memoryDate: '2026-10-01', title: '공항' },
@@ -47,59 +47,7 @@ const SHARED = {
 const PLACES = { places: [{ id: 1, name: '내 장소', latitude: 37, longitude: 127, visits: [] }] }
 const HOME = buildHomeMapLayers(PLACES, OVERVIEW, { myPlaces: true, myTrips: true, sharedTrips: true }, SHARED)
 
-// ---- HEAD TravelMyMapWorkspace.vue 933–1170행의 필터를 그대로 옮긴 기준 구현 ----
-function oldScreen(data, { mode = 'all', planKeys = [], country = 'all', region = 'all', dayKey = '' } = {}) {
-  const norm = v => String(v ?? '').trim()
-  const planKey = s => {
-    const id = s?.planId ?? s?.travelPlanId ?? s?.plan?.id
-    if (id !== undefined && id !== null && String(id).trim()) return `plan:${id}`
-    const name = norm(s?.planName || s?.plan?.name)
-    return name ? `name:${name}` : 'name:unassigned'
-  }
-  const countryOf = s => norm(s?.country) || 'unknown-country'
-  const regionOf = s => `${countryOf(s)}::${norm(s?.region) || '지역 미입력'}`
-  const index = new Map()
-  ;[...data.photoPins, ...data.markers, ...data.photoClusters].forEach(item => {
-    const key = planKey(item)
-    const current = index.get(key) ?? { c: new Set(), r: new Set() }
-    current.c.add(countryOf(item))
-    current.r.add(regionOf(item))
-    index.set(key, current)
-  })
-  const match = s => {
-    if (mode === 'plans' && planKeys.length && !planKeys.includes(planKey(s))) return false
-    if (mode === 'country' && country !== 'all' && countryOf(s) !== country && !index.get(planKey(s))?.c.has(country)) return false
-    if (mode === 'region' && region !== 'all' && regionOf(s) !== region && !index.get(planKey(s))?.r.has(region)) return false
-    return true
-  }
-  const clusters = data.photoClusters.filter(match)
-  const pins = data.photoPins.filter(match)
-  const markers = data.markers.filter(match)
-  const routes = data.routes.filter(match)
-  const days = buildTravelJourneyDays(pins, [...markers, ...routes])
-  const day = days.find(item => item.key === dayKey) ?? null
-  const onDay = item => matchesTravelJourneyDay(item, day)
-  const keys = new Set([...pins, ...markers, ...routes, ...clusters].map(planKey))
-  return {
-    view: {
-      markers: day ? markers.filter(onDay) : markers,
-      photoPins: day ? sortTravelJourneyPhotos(pins.filter(onDay)) : pins,
-      photoClusters: day ? [] : clusters,
-      routes: day ? routes.filter(onDay) : routes,
-    },
-    days,
-    summary: {
-      includedPlanCount: keys.size,
-      markerCount: markers.length,
-      photoMarkerCount: pins.length,
-      photoClusterCount: clusters.length,
-      routeCount: routes.length,
-      totalDistanceKm: routes.reduce((total, route) => total + (Number.isFinite(Number(route?.distanceKm)) ? Number(route.distanceKm) : 0), 0),
-    },
-  }
-}
-
-// 홈의 합성 id를 원래 id로 되돌려 옛 결과와 비교한다.
+// 홈의 합성 id를 원래 id로 되돌려 비교한다.
 const ids = map => ({
   markers: map.markers.map(row => String(row.sourceId ?? row.sourceRecordId ?? row.id)),
   photoPins: map.photoPins.map(row => String(row.sourceMediaId ?? row.mediaId)),
@@ -107,64 +55,89 @@ const ids = map => ({
   routes: map.routes.map(row => String(row.sourceId ?? row.id)),
 })
 
-function sameAsBefore(options, old, label) {
-  const expected = oldScreen(OVERVIEW, old)
+// 일자 key. 여행(없으면 이름)과 날짜다.
+const dayKey = (plan, date) => JSON.stringify([typeof plan === 'number' ? `id:${plan}` : `name:${plan}`, date])
+const JEJU = [dayKey(1, '2026-10-01'), dayKey(1, '2026-10-02'), dayKey(1, '2026-10-03')]
+const KYOTO = [dayKey(2, '2026-11-03')]
+const LOOSE = [dayKey('여행 미지정', '2026-12-01')]
+const ALL_DAYS = [...KYOTO, ...LOOSE, ...JEJU]
+
+const ALL_ROWS = [['11', '12', '13', '21', '22', '31'], ['10', '9', '8', '20', '30'], ['5', '6', '7', '8'], ['101', '102', '201', '301']]
+const JEJU_ROWS = [['11', '12', '13'], ['10', '9', '8'], ['5', '6'], ['101', '102']]
+const KYOTO_ROWS = [['21', '22'], ['20'], ['7'], ['201']]
+const LOOSE_ROWS = [['31'], ['30'], ['8'], ['101', '102', '201', '301']]
+const NO_ROWS = [[], [], [], []]
+// [여행 수, 기록, 사진 핀, 사진 묶음, 경로, 거리 km]
+const ALL_STATS = [3, 6, 5, 4, 4, 7.75]
+const JEJU_STATS = [1, 3, 3, 2, 2, 3.75]
+const KYOTO_STATS = [1, 2, 1, 1, 1, 4]
+const LOOSE_STATS = [3, 1, 1, 1, 4, 7.75]
+const NO_STATS = [0, 0, 0, 0, 0, 0]
+
+// 저장된 overview를 그대로 넣든 홈 지도의 rows를 넣든 같은 줄, 요약, 일자가 나온다. 요약과 일자는 일자 선택을 반영하지 않는다.
+function shows(options, [markers, photoPins, photoClusters, routes], stats, days, label) {
   for (const [name, rows] of [['overview', OVERVIEW], ['home', HOME]]) {
-    const actual = tripViewFilter(rows, options)
-    assert.deepEqual(ids(actual), ids(expected.view), `${label} ${name} rows`)
+    assert.deepEqual(ids(tripViewFilter(rows, options)), { markers, photoPins, photoClusters, routes }, `${label} ${name} rows`)
     const { day, ...withoutDay } = options
-    const { label: _label, ...stats } = tripStats(tripViewFilter(rows, withoutDay))
-    assert.deepEqual(stats, expected.summary, `${label} ${name} stats`)
-    assert.deepEqual(tripDays(tripViewFilter(rows, withoutDay)), expected.days, `${label} ${name} days`)
+    const chosen = tripViewFilter(rows, withoutDay)
+    const summary = tripStats(chosen)
+    assert.deepEqual([summary.includedPlanCount, summary.markerCount, summary.photoMarkerCount, summary.photoClusterCount, summary.routeCount, summary.totalDistanceKm], stats, `${label} ${name} stats`)
+    assert.deepEqual(tripDays(chosen).map(item => item.key), days, `${label} ${name} days`)
   }
-  return expected
 }
 
 test('trip routes are the two hashes that open the trip view', () => {
   assert.deepEqual(TRIP_ROUTES, ['my-map', 'public-trips'])
 })
 
-test('no filter keeps every own row and the old numbers', () => {
-  const expected = sameAsBefore({}, {}, 'all')
-  assert.equal(expected.summary.markerCount, 6)
-  assert.equal(expected.summary.totalDistanceKm, 7.75)
+test('no filter keeps every own row and its numbers', () => {
+  shows({}, ALL_ROWS, ALL_STATS, ALL_DAYS, 'all')
   assert.equal(tripStats(HOME).label, '여행 3개 · 사진 5장 · 기록 6개 · 경로 4개')
 })
 
-test('one trip and several trips match the old plan filter, with string or number ids', () => {
-  sameAsBefore({ planId: 1 }, { mode: 'plans', planKeys: ['plan:1'] }, 'one')
-  sameAsBefore({ planId: '2' }, { mode: 'plans', planKeys: ['plan:2'] }, 'string id')
-  sameAsBefore({ planIds: [1, '2'] }, { mode: 'plans', planKeys: ['plan:1', 'plan:2'] }, 'several')
-  sameAsBefore({ planIds: ['plan:2', 'name:unassigned'] }, { mode: 'plans', planKeys: ['plan:2', 'name:unassigned'] }, 'filter keys')
-  sameAsBefore({ planId: 1, planIds: [2] }, { mode: 'plans', planKeys: ['plan:2'] }, 'planIds wins')
-  sameAsBefore({ planId: '', planIds: [] }, {}, 'empty means all')
-  sameAsBefore({ planId: 3 }, { mode: 'plans', planKeys: ['plan:3'] }, 'trip without records')
+test('one trip and several trips, with string or number ids', () => {
+  shows({ planId: 1 }, JEJU_ROWS, JEJU_STATS, JEJU, 'one')
+  shows({ planId: '2' }, KYOTO_ROWS, KYOTO_STATS, KYOTO, 'string id')
+  shows({ planIds: [1, '2'] }, [['11', '12', '13', '21', '22'], ['10', '9', '8', '20'], ['5', '6', '7'], ['101', '102', '201']], [2, 5, 4, 3, 3, 7.75], [...KYOTO, ...JEJU], 'several')
+  shows({ planIds: ['plan:2', 'name:unassigned'] }, [['21', '22', '31'], ['20', '30'], ['7', '8'], ['201', '301']], [2, 3, 2, 2, 2, 4], [...KYOTO, ...LOOSE], 'filter keys')
+  shows({ planId: 1, planIds: [2] }, KYOTO_ROWS, KYOTO_STATS, KYOTO, 'planIds wins')
+  shows({ planId: '', planIds: [] }, ALL_ROWS, ALL_STATS, ALL_DAYS, 'empty means all')
+  shows({ planId: 3 }, NO_ROWS, NO_STATS, [], 'trip without records')
 })
 
-test('country filter keeps whole trips that touch the country, like before', () => {
-  const expected = sameAsBefore({ country: '일본' }, { mode: 'country', country: '일본' }, 'japan')
-  assert.deepEqual(ids(expected.view).routes, ['201'])
-  sameAsBefore({ country: '대한민국' }, { mode: 'country', country: '대한민국' }, 'korea')
-  sameAsBefore({ country: 'unknown-country' }, { mode: 'country', country: 'unknown-country' }, 'unknown')
-  sameAsBefore({ country: 'all' }, { mode: 'country', country: 'all' }, 'all')
+test('country filter keeps whole trips that touch the country', () => {
+  shows({ country: '일본' }, KYOTO_ROWS, KYOTO_STATS, KYOTO, 'japan')
+  shows({ country: '대한민국' }, JEJU_ROWS, JEJU_STATS, JEJU, 'korea')
+  // Routes have no country of their own, so all of them count as unknown.
+  shows({ country: 'unknown-country' }, LOOSE_ROWS, LOOSE_STATS, [...KYOTO, ...LOOSE, dayKey(1, '2026-10-01'), dayKey(1, '2026-10-03')], 'unknown')
+  shows({ country: 'all' }, ALL_ROWS, ALL_STATS, ALL_DAYS, 'all')
 })
 
-test('region filter matches the old one', () => {
-  for (const region of ['대한민국::서귀포시', '일본::오사카', 'unknown-country::지역 미입력', 'all', '없는::곳']) {
-    sameAsBefore({ region }, { mode: 'region', region }, region)
-  }
+test('region filter keeps whole trips that touch the region', () => {
+  shows({ region: '대한민국::서귀포시' }, JEJU_ROWS, JEJU_STATS, JEJU, 'seogwipo')
+  shows({ region: '일본::오사카' }, KYOTO_ROWS, KYOTO_STATS, KYOTO, 'osaka')
+  shows({ region: 'unknown-country::지역 미입력' }, LOOSE_ROWS, LOOSE_STATS, [...KYOTO, ...LOOSE, dayKey(1, '2026-10-01'), dayKey(1, '2026-10-03')], 'unknown')
+  shows({ region: 'all' }, ALL_ROWS, ALL_STATS, ALL_DAYS, 'all')
+  shows({ region: '없는::곳' }, NO_ROWS, NO_STATS, [], 'nowhere')
 })
 
-test('a journey day matches the old screen, including pin order', () => {
-  const days = oldScreen(OVERVIEW).days
-  assert.equal(days.length, 5)
-  for (const day of days) sameAsBefore({ day: day.key }, { dayKey: day.key }, day.label)
+test('a journey day narrows the rows, with the pins in the order taken', () => {
+  const days = tripDays(OVERVIEW)
+  assert.deepEqual(days.map(day => day.key), ALL_DAYS)
+  const rows = [
+    [['21'], ['20'], [], ['201']],
+    [['31'], [], [], []],
+    [['11'], ['9', '10'], [], ['101']],
+    [['12', '13'], ['8'], [], []],
+    [[], [], [], ['102']],
+  ]
+  days.forEach((day, index) => shows({ day: day.key }, rows[index], ALL_STATS, ALL_DAYS, day.label))
   const first = days.find(day => day.planId === 1 && day.dayNumber === 1)
   const view = tripViewFilter(HOME, { day: first })
   assert.deepEqual(ids(view).photoPins, ['9', '10'])
   assert.deepEqual(view.photoClusters, [])
-  sameAsBefore({ planId: 1, day: first.key }, { mode: 'plans', planKeys: ['plan:1'], dayKey: first.key }, 'trip and day')
-  sameAsBefore({ day: 'gone' }, { dayKey: 'gone' }, 'unknown day is ignored')
+  shows({ planId: 1, day: first.key }, rows[2], JEJU_STATS, JEJU, 'trip and day')
+  shows({ day: 'gone' }, ALL_ROWS, ALL_STATS, ALL_DAYS, 'unknown day is ignored')
 })
 
 test('rows without dates or coordinates stay in the view but make no day', () => {

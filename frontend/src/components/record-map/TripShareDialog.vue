@@ -6,7 +6,7 @@ import { formatDate } from '../../lib/uiFormat'
 import { pushEscape } from '../../lib/integratedCalendarEscape.js'
 import { tripFilterOptions } from '../../lib/recordMapTripView.js'
 
-// TravelMyMapWorkspace의 여행 지도 공유 대화상자. 공개 링크를 만드는 화면이라 문구·요청·토큰 처리를 그대로 둔다.
+// 여행 지도 공유 대화상자. 공개 링크를 만드는 화면이라 문구·요청·토큰 처리를 함부로 바꾸지 않는다.
 const props = defineProps({
   open: { type: Boolean, default: false },
   plans: { type: Array, default: () => [] },

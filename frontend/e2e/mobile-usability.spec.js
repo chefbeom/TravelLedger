@@ -57,15 +57,15 @@ test('recurring rules show ten per page and sort nearest dates with upcoming tie
   await expect(rules.nth(2)).toContainText('자동이체 5번')
 })
 
-async function mountMap(page, kind) {
+async function mountPublicMap(page) {
   await page.goto('/')
-  await page.evaluate(async kind => {
+  await page.evaluate(async () => {
     const { createApp } = await import('/node_modules/.vite/deps/vue.js')
-    const { default: Component } = await import(`/src/components/${kind === 'private' ? 'TravelMyMapWorkspace' : 'TravelPublicMapShareWorkspace'}.vue`)
+    const { default: Component } = await import('/src/components/TravelPublicMapShareWorkspace.vue')
     document.querySelector('#app').style.display = 'none'
     const host = document.createElement('div'); host.className = 'app-shell'; document.body.append(host)
-    createApp(Component, kind === 'private' ? { active: true } : { token: 'mobile-fixture' }).mount(host)
-  }, kind)
+    createApp(Component, { token: 'mobile-fixture' }).mount(host)
+  })
   await page.locator('.leaflet-marker-icon').first().waitFor()
 }
 
@@ -251,10 +251,11 @@ for (const [width, height] of sizes) {
       expect(errors).toEqual([])
     })
 
-    for (const kind of ['private', 'public']) {
+    // The own trip map has this in trip-view-moved.spec.js; here the public screen, signed out.
+    for (const kind of ['public']) {
       test(`${kind} map pin and popup stay clear of essential controls`, async ({ page }, testInfo) => {
-        const errors = await mock(page, kind === 'private')
-        await mountMap(page, kind)
+        const errors = await mock(page, false)
+        await mountPublicMap(page)
         await page.getByRole('button', { name: '전체 화면', exact: true }).tap()
         const days = page.locator('.travel-journey-controls__day-field select')
         await days.selectOption(await days.locator('option').nth(1).getAttribute('value'))

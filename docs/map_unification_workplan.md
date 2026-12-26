@@ -830,6 +830,10 @@ JAVA_HOME=/c/jdk-17 ./gradlew test --tests 'com.playdata.calen.calendar.*'
 |---|---|
 | `components/TravelPublicTripsWorkspace.vue` | import하는 곳을 찾지 못함 |
 | `components/TravelCommunityWorkspace.vue` | import는 있으나 `LEGACY_TRAVEL_SHARING_ENABLED=false`라 렌더링되지 않음. 되살릴 계획이 없을 때만 |
+| `TravelMyMapInspectorPanels.vue`와 큰 사진(`TravelPhotoLightbox.vue`)의 `currentPhotoId` | 위의 `TravelPublicTripsWorkspace.vue`만 쓴다 |
+| `record-map/TripToolbar.vue`의 `selectedRecord`와 그 안내 줄 | Home이 넘기지 않는다. 고른 기록은 카드가 보여 준다. `trip-share-dialog.spec.js`가 함께 확인하므로 같이 지운다 |
+| `TravelWorkspace.vue`의 `externalMap` 조건 | 다른 화면 안에 든 경우가 아니면 늘 참이다 |
+| `style.css`의 `travel-`, `public-` 클래스 약 130개 | `src`에서 쓰는 곳을 찾지 못함. 실행 중에 만드는 이름인지 하나씩 확인한다 |
 | `RecordMapWorkspace.vue`의 전체 폭 개인 화면 분기 | 4단계 뒤 사용자가 갈 수 없음. 공개 화면과 코드를 같이 쓰므로 주의 |
 
 ## 12. 결정 기록

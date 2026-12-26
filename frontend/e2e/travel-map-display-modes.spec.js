@@ -45,7 +45,7 @@ async function mountMap(page, kind = 'panel', day = false) {
   const fixture = await mockMap(page)
   await page.evaluate(async ({ kind, day, clusters, photos }) => {
     const { createApp, h, reactive } = await import('/node_modules/.vite/deps/vue.js')
-    const file = kind === 'private' ? 'TravelMyMapWorkspace' : kind === 'public' ? 'TravelPublicMapShareWorkspace' : kind === 'editor' ? 'TravelMapPanel' : 'TravelMyMapClusterPanel'
+    const file = kind === 'public' ? 'TravelPublicMapShareWorkspace' : kind === 'editor' ? 'TravelMapPanel' : 'TravelMyMapClusterPanel'
     const { default: Component } = await import(`/src/components/${file}.vue`)
     document.querySelector('#app').style.display = 'none'
     const host = document.createElement('div')
@@ -53,9 +53,7 @@ async function mountMap(page, kind = 'panel', day = false) {
     host.id = 'map-display-test'
     document.body.appendChild(host)
     if (kind !== 'panel') {
-      createApp(Component, kind === 'public' ? { token: 'grouped-photos' } : {
-        active: true, plans: [{ id: 1, name: '표시 방식 테스트' }, { id: 2, name: '아직 비어 있는 여행' }],
-      }).mount(host)
+      createApp(Component, kind === 'public' ? { token: 'grouped-photos' } : { active: true }).mount(host)
       return
     }
     const state = reactive({ active: true, photoClusters: day ? [] : clusters, photoPins: photos, displayMode: day ? 'pin' : 'cluster', selectedPhotoId: null, journeyPhotoId: null, journeyPlaybackActive: false, focusTarget: null })
@@ -135,35 +133,6 @@ test('periodless route and overview show all saved dates without generated day t
   expect(fixture.errors).toEqual([])
 })
 
-test('travel photo map uses the full workbench without a place list', async ({ page }, testInfo) => {
-  const fixture = await mountMap(page, 'private')
-  const select = page.locator('.travel-map-trip-select select')
-  await select.selectOption('1')
-  await expect(page.getByRole('complementary', { name: '여행 장소 목록' })).toHaveCount(0)
-  const geometry = await page.locator('.travel-map-workbench').evaluate(node => {
-    const area = node.getBoundingClientRect(), map = node.querySelector('.travel-map').getBoundingClientRect()
-    return { area: area.width, map: map.width }
-  })
-  expect(Math.abs(geometry.area - geometry.map)).toBeLessThan(2)
-  const metrics = await page.locator('.travel-map-workbench .travel-map__toolbar-group--navigation').evaluate(node => {
-    const parent = node.getBoundingClientRect()
-    const workbench = node.closest('.travel-map-workbench').getBoundingClientRect()
-    return { parent: { left: parent.left, right: parent.right, width: parent.width },
-      workbench: { left: workbench.left, right: workbench.right, width: workbench.width },
-      buttons: [...node.querySelectorAll('button')].map(button => { const box = button.getBoundingClientRect(); return { label: button.textContent.trim(), left: box.left, right: box.right } }) }
-  })
-  expect(metrics.parent.left, JSON.stringify(metrics)).toBeGreaterThanOrEqual(metrics.workbench.left - 1)
-  expect(metrics.parent.right, JSON.stringify(metrics)).toBeLessThanOrEqual(metrics.workbench.right + 1)
-  for (const button of metrics.buttons) {
-    expect(button.left, JSON.stringify(metrics)).toBeGreaterThanOrEqual(metrics.parent.left - 1)
-    expect(button.right, JSON.stringify(metrics)).toBeLessThanOrEqual(metrics.parent.right + 1)
-  }
-  await page.locator('.travel-map-workbench').screenshot({ path: testInfo.outputPath('travel-map-workbench.png') })
-  await select.selectOption('2')
-  await expect(select).toHaveValue('2')
-  expect(fixture.errors).toEqual([])
-})
-
 async function dragPreviewSize(page, handle, dx, dy, isMobile) {
   const box = await handle.boundingBox()
   const x = box.x + box.width / 2
@@ -205,7 +174,7 @@ async function clickMapBackground(page, canvas) {
   await page.mouse.click(point.x, point.y)
 }
 
-for (const kind of ['private', 'public']) {
+for (const kind of ['public']) {
   test(`${kind} travel map restores thumbnails and switches to grouped count pins`, async ({ page }, testInfo) => {
     const fixture = await mountMap(page, kind)
     const thumbnails = page.locator('.travel-map-photo-cluster')
@@ -215,7 +184,7 @@ for (const kind of ['private', 'public']) {
     await expect(thumbnails.locator('.travel-map-photo-cluster__count')).toHaveText(['3', '1'])
     const map = page.locator('#map-display-test .travel-map')
     await map.screenshot({ path: testInfo.outputPath('thumbnail-mode.png') })
-    await page.getByRole('button', { name: kind === 'private' ? '핀 보기' : '핀', exact: true }).click()
+    await page.getByRole('button', { name: '핀', exact: true }).click()
     await expect(thumbnails).toHaveCount(0)
     await expect(page.locator(markerSelector)).toHaveCount(2)
     await expect(page.locator('.travel-map-pin-glyph__count')).toHaveText(['3', '1'])
@@ -226,7 +195,7 @@ for (const kind of ['private', 'public']) {
       expect(backgrounds).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'])
     }
     await map.screenshot({ path: testInfo.outputPath('pin-mode.png') })
-    await page.getByRole('button', { name: kind === 'private' ? '클러스터 보기' : '묶음', exact: true }).click()
+    await page.getByRole('button', { name: '묶음', exact: true }).click()
     await expect(thumbnails).toHaveCount(2)
     expect(fixture.errors).toEqual([])
   })
@@ -341,7 +310,7 @@ test('journey card survives zoom, route-like pans and marker redraws until the n
   expect(fixture.errors).toEqual([])
 })
 
-for (const kind of ['private', 'public']) {
+for (const kind of ['public']) {
   test(`${kind} fullscreen journey keeps its card for the configured interval and uses contextual zoom`, async ({ page }, testInfo) => {
     const fixture = await mountMap(page, kind)
     await expect(page.locator(markerSelector)).toHaveCount(2)
@@ -442,11 +411,11 @@ async function expectPreviewMapLayout(page, isMobile) {
   })).toBeLessThan(4)
 }
 
-for (const kind of ['private', 'public']) {
+for (const kind of ['public']) {
   test(`${kind} pin and cluster open floating preview and anchored card over a full-width map`, async ({ page, isMobile }, testInfo) => {
     const fixture = await mountMap(page, kind)
     for (const mode of ['cluster', 'pin']) {
-      if (mode === 'pin') await page.getByRole('button', { name: kind === 'private' ? '핀 보기' : '핀', exact: true }).click()
+      if (mode === 'pin') await page.getByRole('button', { name: '핀', exact: true }).click()
       await expect(page.locator('.leaflet-marker-icon[title^="Photo 1"]')).toBeVisible()
       await page.locator('.leaflet-marker-icon[title^="Photo 1"]').click()
       const preview = page.getByRole('region', { name: '선택한 여행 사진 미리보기', exact: true })
@@ -489,6 +458,9 @@ for (const kind of ['private', 'public']) {
     expect(fixture.errors).toEqual([])
   })
 
+}
+
+for (const kind of ['panel', 'public']) {
   test(`${kind} preview resizes by dragging or keyboard and keeps its size after reopening`, async ({ page, isMobile }, testInfo) => {
     const fixture = await mountMap(page, kind)
     await page.getByRole('button', { name: '전체 화면', exact: true }).click()
@@ -539,6 +511,9 @@ for (const kind of ['private', 'public']) {
     expect(fixture.errors).toEqual([])
   })
 
+}
+
+for (const kind of ['public']) {
   test(`${kind} Escape closes one layer at a time without leaving the expanded map`, async ({ page }) => {
     const fixture = await mountMap(page, kind)
     const map = page.getByRole('dialog', { name: '여행 지도 전체 화면', exact: true })
@@ -580,6 +555,9 @@ for (const kind of ['private', 'public']) {
     expect(fixture.errors).toEqual([])
   })
 
+}
+
+for (const kind of ['panel', 'public']) {
   test(`${kind} floating preview closes on outside click or Escape and pin card opens photo detail`, async ({ page }) => {
     const fixture = await mountMap(page, kind)
     const pin = page.locator('.leaflet-marker-icon[title^="Photo 1"]')
@@ -612,11 +590,25 @@ for (const kind of ['private', 'public']) {
     await pin.click()
     await expect(card).toBeVisible()
     await card.getByRole('button', { name: '핀 사진 크게 보기', exact: true }).click()
-    await expect(page.locator('[data-map-photo-detail="true"]')).toBeVisible()
-    await page.locator('[data-map-photo-detail="true"] [data-modal-close]').click()
+    if (kind === 'panel') {
+      // The bare panel has no large photo of its own: it asks its owner for one.
+      expect(await page.evaluate(() => window.mapDisplayPreviewEvents)).toEqual([1])
+    } else {
+      await expect(page.locator('[data-map-photo-detail="true"]')).toBeVisible()
+      await page.locator('[data-map-photo-detail="true"] [data-modal-close]').click()
+    }
     await expect(preview).toBeVisible()
     // Clicking outside the whole map also dismisses the floating preview.
-    await page.locator('#map-display-test').click({ position: { x: 2, y: 2 } })
+    if (kind === 'panel') {
+      // The bare panel fills its host from the first pixel, so the place outside it is made here.
+      await page.evaluate(() => {
+        const outside = document.createElement('button')
+        outside.id = 'outside-the-map'
+        outside.style.cssText = 'position:fixed;right:0;bottom:0;width:24px;height:24px;z-index:99999'
+        document.body.append(outside)
+      })
+      await page.locator('#outside-the-map').click()
+    } else await page.locator('#map-display-test').click({ position: { x: 2, y: 2 } })
     await expect(preview).toHaveCount(0)
     expect(fixture.errors).toEqual([])
   })
@@ -725,7 +717,7 @@ test('preview falls back safely when a thumbnail fails and resets for the next p
   expect(fixture.errors).toEqual([])
 })
 
-for (const kind of ['private', 'public']) {
+for (const kind of ['public']) {
   test(`${kind} journey speed slider selects each second and retimes active playback`, async ({ page, isMobile }, testInfo) => {
     const fixture = await mountMap(page, kind)
     await expect(page.locator(markerSelector)).toHaveCount(2)

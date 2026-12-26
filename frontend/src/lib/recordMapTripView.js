@@ -1,4 +1,4 @@
-// 여행 보기의 필터·요약·일자 계산. 옛 TravelMyMapWorkspace의 computed를 순수 함수로 옮긴 것이다.
+// 여행 보기의 필터·요약·일자 계산을 순수 함수로 모은 것이다.
 // rows는 지도에 그리는 모양 { markers, photoPins, photoClusters, routes }이며 어느 함수도 바꾸지 않는다.
 // 홈 지도의 rows를 그대로 넣어도 내 여행(myTrips)만 센다. 옛 화면에는 공유받은 여행과 내 장소가 없었다.
 import { buildTravelJourneyDays, matchesTravelJourneyDay, sortTravelJourneyPhotos } from './travelJourney.js'

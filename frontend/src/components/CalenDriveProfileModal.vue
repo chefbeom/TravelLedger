@@ -8,6 +8,7 @@ import {
   uploadDriveProfileImage,
   verifyProfileSecondaryPin,
 } from '../lib/api'
+import { profileInitial } from '../lib/profileInitial'
 import { formatDateTime } from '../lib/uiFormat'
 
 const props = defineProps({
@@ -66,6 +67,14 @@ const security = reactive({
 const resolvedRoleLabel = computed(() => {
   return settings.role || (props.currentUser.admin ? 'ADMIN' : 'USER')
 })
+
+const profileName = computed(() => settings.displayName || props.currentUser.displayName)
+const defaultPictureLetter = computed(() => profileInitial(
+  settings.displayName,
+  props.currentUser.displayName,
+  settings.loginId,
+  props.currentUser.loginId,
+))
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0)
@@ -245,12 +254,19 @@ watch(
           <aside class="drive-profile-modal__sidebar">
             <div class="drive-profile-modal__hero">
               <img
-                :src="settings.profileImageUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(settings.displayName || currentUser.displayName)}&background=4f8cff&color=ffffff`"
-                :alt="settings.displayName || currentUser.displayName"
+                v-if="settings.profileImageUrl"
+                :src="settings.profileImageUrl"
+                :alt="profileName"
                 class="drive-profile-modal__avatar"
               />
+              <div
+                v-else
+                class="drive-profile-modal__avatar drive-profile-modal__avatar--default"
+                role="img"
+                :aria-label="profileName || '기본 프로필 그림'"
+              >{{ defaultPictureLetter }}</div>
               <div class="drive-profile-modal__hero-copy">
-                <strong>{{ settings.displayName || currentUser.displayName }}</strong>
+                <strong>{{ profileName }}</strong>
                 <small>{{ settings.loginId || currentUser.loginId }}</small>
                 <small>{{ resolvedRoleLabel }}</small>
               </div>
@@ -289,10 +305,17 @@ watch(
                 <div class="drive-profile-modal__profile-grid">
                   <div class="drive-profile-modal__image-card">
                     <img
-                      :src="settings.profileImageUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(settings.displayName || currentUser.displayName)}&background=4f8cff&color=ffffff`"
-                      :alt="settings.displayName || currentUser.displayName"
+                      v-if="settings.profileImageUrl"
+                      :src="settings.profileImageUrl"
+                      :alt="profileName"
                       class="drive-profile-modal__avatar drive-profile-modal__avatar--large"
                     />
+                    <div
+                      v-else
+                      class="drive-profile-modal__avatar drive-profile-modal__avatar--large drive-profile-modal__avatar--default"
+                      role="img"
+                      :aria-label="profileName || '기본 프로필 그림'"
+                    >{{ defaultPictureLetter }}</div>
                     <label class="button button--ghost drive-profile-modal__upload">
                       프로필 이미지 변경
                       <input type="file" accept="image/*" capture="environment" hidden :disabled="saving" @change="handleProfileImageChange" />
@@ -445,3 +468,25 @@ watch(
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Drawn here so the display name never leaves the app. The fixed colour pair reads in both themes;
+   it is a div because style.css forces the text colour of every span in a dialog. */
+.drive-profile-modal__avatar--default {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  overflow: hidden;
+  background: #3a5a40;
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+.drive-profile-modal__avatar--default.drive-profile-modal__avatar--large {
+  font-size: 3.2rem;
+}
+</style>

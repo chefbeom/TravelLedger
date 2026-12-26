@@ -18,7 +18,7 @@ public record DiaryAssistInput(
 ) {
     public enum Mode { NEW, CONTINUE }
 
-    public enum Tone { PLAIN, WARM, REFLECTIVE }
+    public enum Tone { PLAIN, WARM, REFLECTIVE, INTENSE }
 
     public enum Length { SHORT, MEDIUM, LONG }
 

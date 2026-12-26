@@ -84,6 +84,18 @@ class DiaryAssistInputTest {
     }
 
     @Test
+    void acceptsEveryToneAndRejectsOtherSpellings() {
+        for (String name : List.of("PLAIN", "WARM", "REFLECTIVE", "INTENSE")) {
+            DiaryAssistInput input = DiaryAssistInput.from(new DiaryAssistRequest(null, one(), null, name, null, null, null, null), LIMITS);
+            assertThat(input.tone()).isEqualTo(DiaryAssistInput.Tone.valueOf(name));
+        }
+        assertThat(DiaryAssistInput.from(new DiaryAssistRequest(null, one(), null, "  ", null, null, null, null), LIMITS).tone())
+                .isEqualTo(DiaryAssistInput.Tone.PLAIN);
+        assertInvalid(new DiaryAssistRequest(null, one(), null, "intense", null, null, null, null), "tone");
+        assertInvalid(new DiaryAssistRequest(null, one(), null, "진하게", null, null, null, null), "tone");
+    }
+
+    @Test
     void rejectsThirtyOneItems() {
         List<DiaryAssistRequest.Item> items = new ArrayList<>();
         for (long i = 1; i <= 31; i++) items.add(new DiaryAssistRequest.Item("EVENT", i));

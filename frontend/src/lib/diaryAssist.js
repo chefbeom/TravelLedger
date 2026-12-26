@@ -10,7 +10,7 @@ export const ASSIST_STORAGE_PREFIX = 'calen:diary-assist:'
 export const ASSIST_NOTICE = '‘초안 만들기’를 누르면 입력한 키워드, 메모, 고른 기록이 관리자가 연결한 AI 서버로 전송됩니다. 초안은 확인한 뒤에만 일기에 들어갑니다. 입력한 키워드는 이 브라우저에만 임시 보관됩니다.'
 
 export const ASSIST_MODES = Object.freeze([{ value: 'NEW', label: '새로 쓰기' }, { value: 'CONTINUE', label: '이어 쓰기' }])
-export const ASSIST_TONES = Object.freeze([{ value: 'PLAIN', label: '담백하게' }, { value: 'WARM', label: '따뜻하게' }, { value: 'REFLECTIVE', label: '돌아보며' }])
+export const ASSIST_TONES = Object.freeze([{ value: 'PLAIN', label: '담백하게' }, { value: 'WARM', label: '따뜻하게' }, { value: 'REFLECTIVE', label: '돌아보며' }, { value: 'INTENSE', label: '진하게' }])
 export const ASSIST_LENGTHS = Object.freeze([
   { value: 'SHORT', label: '짧게 (약 300자)', short: '짧게' },
   { value: 'MEDIUM', label: '보통 (약 600자)', short: '보통' },

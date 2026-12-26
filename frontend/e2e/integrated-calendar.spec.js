@@ -1286,6 +1286,32 @@ test('diary assist keeps inputs across reopen in this browser only', async ({ pa
   expect(state.errors).toEqual([])
 })
 
+test('diary assist offers the intense tone, sends it and keeps it', async ({ page }) => {
+  const state = await mockCalendar(page)
+  let dialog = await openDiary(page)
+  let panel = await openAssist(dialog)
+  const options = panel.locator('details.diary-assist__options')
+  const summary = panel.locator('.diary-assist__summary-value')
+  await options.getByText('방식·분위기·분량').click()
+  const tone = panel.getByRole('combobox', { name: '분위기' })
+  await expect(tone.locator('option')).toHaveText(['담백하게', '따뜻하게', '돌아보며', '진하게'])
+  await expect(summary).toHaveText('새로 쓰기 · 담백하게 · 보통')
+  await tone.selectOption({ label: '진하게' })
+  await expect(summary).toHaveText('새로 쓰기 · 진하게 · 보통')
+  await kw(panel, 1).fill('동네 빵집')
+  await panel.getByRole('button', { name: '초안 만들기' }).click()
+  await expect(panel.getByRole('region', { name: 'AI 초안' })).toContainText('아침에는 동네 빵집에 들렀다.')
+  expect(state.assistRequests).toHaveLength(1)
+  expect(state.assistRequests[0]).toMatchObject({ tone: 'INTENSE' })
+  await dialog.getByRole('button', { name: '완료' }).click()
+  await expect(dialog).toHaveCount(0)
+  dialog = await openDiary(page)
+  panel = await openAssist(dialog)
+  await expect(panel.locator('.diary-assist__summary-value')).toHaveText('새로 쓰기 · 진하게 · 보통')
+  await expect(panel.locator('details.diary-assist__options select').first()).toHaveValue('INTENSE')
+  expect(state.errors).toEqual([])
+})
+
 test('diary assist disabled states explain and admins get a hint', async ({ page }) => {
   const state = await mockCalendar(page)
   state.assistStatus = { available: false, reason: 'NOT_CONNECTED', canConfigure: false }

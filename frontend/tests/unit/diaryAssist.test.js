@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ASSIST_COPY, DIARY_ASSIST_LIMITS, addKeywordRow, appendDiaryText, assistErrorMessage, assistFieldToErrorKey, assistStorageKey, buildAssistPayload, clearAssistState,
+  ASSIST_COPY, ASSIST_TONES, DIARY_ASSIST_LIMITS, addKeywordRow, appendDiaryText, assistErrorMessage, assistFieldToErrorKey, assistStorageKey, buildAssistPayload, clearAssistState,
   createAssistForm, diaryAssistItemOptions, formatRetryAfter, isAssistStatePristine, moveKeywordRow, parseAssistState, pruneAssistStorage, removeKeywordRow,
   serializeAssistState, validateAssistForm,
 } from '../../src/lib/diaryAssist.js'
@@ -133,6 +133,19 @@ test('payload: trims, drops empty rows and vanished keys, applies amount and exi
   form.includeExistingText = false
   form.mode = 'CONTINUE'
   assert.equal(buildAssistPayload(form, { editorText: '지금까지', options }).existingText, '지금까지')
+})
+
+test('tones: four choices in order, sent, stored and repaired', () => {
+  assert.deepEqual(ASSIST_TONES.map(({ value, label }) => [value, label]), [['PLAIN', '담백하게'], ['WARM', '따뜻하게'], ['REFLECTIVE', '돌아보며'], ['INTENSE', '진하게']])
+  for (const { value } of ASSIST_TONES) {
+    const form = filled('동네 빵집')
+    form.tone = value
+    assert.equal(buildAssistPayload(form).tone, value)
+    assert.equal(parseAssistState(serializeAssistState(form, '', 1707966000000)).form.tone, value)
+  }
+  for (const tone of ['x', 'intense', null, undefined]) {
+    assert.equal(parseAssistState(JSON.stringify({ v: 1, keywords: [], tone })).form.tone, 'PLAIN', String(tone))
+  }
 })
 
 test('appendDiaryText separators, limit and untouched prefix', () => {

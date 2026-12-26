@@ -25,6 +25,12 @@ class DiaryAssistOutputPolicyTest {
     }
 
     @Test
+    void returnsPlaceholderNoteUnchanged() {
+        String body = BODY + " [친밀한 메모 자리]";
+        assertThat(DiaryAssistOutputPolicy.requireUsable("{\"ok\":true,\"diary\":\"" + body + "\"}")).isEqualTo(body);
+    }
+
+    @Test
     void rejectsOkFalse() {
         assertBad("{\"ok\":false,\"diary\":\"\"}");
         assertBad("{\"ok\":true}");

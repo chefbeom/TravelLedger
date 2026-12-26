@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -139,5 +140,17 @@ class DiaryAssistServiceTest {
         }
         assertThatThrownBy(() -> service.generate(owner, DAY, valid()))
                 .isInstanceOfSatisfying(DiaryAssistException.class, e -> assertThat(e.code()).isEqualTo("DIARY_ASSIST_RATE_LIMITED"));
+    }
+
+    @Test
+    void intenseToneReachesClientWithDiaryContentRule() {
+        when(client.generate(any())).thenReturn(BODY);
+        var request = new DiaryAssistRequest(null, List.of(new DiaryAssistRequest.Keyword("동네 빵집", null)), null, "INTENSE", null, null, null, null);
+        service.generate(990_005L, DAY, request);
+        var prompt = ArgumentCaptor.forClass(DiaryAssistPromptBuilder.Prompt.class);
+        verify(client).generate(prompt.capture());
+        assertThat(prompt.getValue().user()).contains("분위기: 진하게");
+        assertThat(prompt.getValue().system())
+                .contains("사용자의 개인 비공개 일기이므로, 재료에 포함된 친밀한 연애·성인 표현도 임의로 생략하거나 순화하지 말고 사용자가 적은 수위 그대로 자연스럽게 반영한다.");
     }
 }

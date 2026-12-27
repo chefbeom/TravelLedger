@@ -88,3 +88,26 @@ The app validates artifact names using the existing safe patterns and maps the r
 the existing administrator DTO. Non-2xx responses, missing configuration, invalid response
 metadata, and connection/timeouts are failures. The existing administrator endpoints and
 destructive database restore behavior are unchanged; only their execution owner changes.
+
+### Selecting a project on a shared agent
+
+One agent can keep backups for several projects. When `DATA_OPS_PROJECT_KEY` is set, the app sends
+it as the `X-Data-Project-Key` header with every backup, list, and restore request. The agent
+accepts only projects registered on the data server and answers 400 for any other key. A request
+without the header uses the agent's own default project.
+
+- Set `DATA_OPS_PROJECT_KEY` to a key that is registered on the agent before deploying in remote
+  mode. `docker-compose.oci.app.yml` fills in `calen` when the variable is missing, so leaving it
+  out does not omit the header there; administrator backup, list, and restore requests then fail
+  unless `calen` is registered.
+- The key starts with a letter or digit and may contain letters, digits, `.`, `_`, and `-`, up to
+  63 characters. The application does not start with any other value.
+- The agent's scheduled backups do not depend on this setting.
+
+The agent stores artifacts by date and service, with a file prefix per project so that projects
+cannot overwrite each other:
+
+```text
+server-backup/<YYYY-MM-DD>/mariadb/<project-prefix>-<timestamp>.sql.gz
+server-backup/<YYYY-MM-DD>/minio/<project-prefix>-minio-<timestamp>.zip
+```

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -21,25 +22,35 @@ public class RemoteBackupAgentHttpClient implements RemoteBackupAgentClient {
 
     private static final String MARIA_DB_FILE_PATTERN = "[A-Za-z0-9._-]+\\.sql\\.gz";
     private static final String MINIO_FILE_PATTERN = "[A-Za-z0-9._-]+\\.zip";
+    private static final String PROJECT_KEY_PATTERN = "[A-Za-z0-9][A-Za-z0-9._-]{0,62}";
+    private static final String PROJECT_KEY_HEADER = "X-Data-Project-Key";
 
     private final RestClient restClient;
     private final String agentUrl;
     private final String agentToken;
+    private final String projectKey;
 
     @Autowired
     public RemoteBackupAgentHttpClient(
             @Value("${app.data-ops.agent-url:}") String agentUrl,
             @Value("${app.data-ops.agent-token:}") String agentToken,
             @Value("${app.data-ops.agent-connect-timeout:5s}") Duration connectTimeout,
-            @Value("${app.data-ops.agent-read-timeout:60s}") Duration readTimeout
+            @Value("${app.data-ops.agent-read-timeout:60s}") Duration readTimeout,
+            // Read directly: app.data-ops.project-key falls back to "calen", which the agent may not know.
+            @Value("${DATA_OPS_PROJECT_KEY:}") String projectKey
     ) {
-        this(createProductionRestClient(connectTimeout, readTimeout), agentUrl, agentToken);
+        this(createProductionRestClient(connectTimeout, readTimeout), agentUrl, agentToken, projectKey);
     }
 
     RemoteBackupAgentHttpClient(RestClient restClient, String agentUrl, String agentToken) {
+        this(restClient, agentUrl, agentToken, "");
+    }
+
+    RemoteBackupAgentHttpClient(RestClient restClient, String agentUrl, String agentToken, String projectKey) {
         this.restClient = Objects.requireNonNull(restClient);
         this.agentUrl = normalizeAgentUrl(agentUrl);
         this.agentToken = agentToken == null ? "" : agentToken;
+        this.projectKey = normalizeProjectKey(projectKey);
     }
 
     private static RestClient createProductionRestClient(Duration connectTimeout, Duration readTimeout) {
@@ -57,7 +68,7 @@ public class RemoteBackupAgentHttpClient implements RemoteBackupAgentClient {
         return toAdminResponse(
                 restClient.post()
                         .uri(agentUrl + "/v1/backups/mariadb")
-                        .headers(headers -> headers.setBearerAuth(agentToken))
+                        .headers(this::applyHeaders)
                         .retrieve()
                         .onStatus(HttpStatusCode::isError, this::raiseRemoteError)
                         .body(RemoteBackupFileResponse.class),
@@ -71,7 +82,7 @@ public class RemoteBackupAgentHttpClient implements RemoteBackupAgentClient {
         return toAdminResponse(
                 restClient.post()
                         .uri(agentUrl + "/v1/backups/minio")
-                        .headers(headers -> headers.setBearerAuth(agentToken))
+                        .headers(this::applyHeaders)
                         .retrieve()
                         .onStatus(HttpStatusCode::isError, this::raiseRemoteError)
                         .body(RemoteBackupFileResponse.class),
@@ -89,7 +100,7 @@ public class RemoteBackupAgentHttpClient implements RemoteBackupAgentClient {
         };
         RemoteBackupListResponse response = restClient.get()
                 .uri(agentUrl + "/v1/backups?service=" + service)
-                .headers(headers -> headers.setBearerAuth(agentToken))
+                .headers(this::applyHeaders)
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, this::raiseRemoteError)
                 .body(RemoteBackupListResponse.class);
@@ -107,11 +118,18 @@ public class RemoteBackupAgentHttpClient implements RemoteBackupAgentClient {
         ensureConfigured();
         restClient.post()
                 .uri(agentUrl + "/v1/restores/mariadb")
-                .headers(headers -> headers.setBearerAuth(agentToken))
+                .headers(this::applyHeaders)
                 .body(new RestoreRequest(fileName))
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, this::raiseRemoteError)
                 .toBodilessEntity();
+    }
+
+    private void applyHeaders(HttpHeaders headers) {
+        headers.setBearerAuth(agentToken);
+        if (StringUtils.hasText(projectKey)) {
+            headers.set(PROJECT_KEY_HEADER, projectKey);
+        }
     }
 
     private void ensureConfigured() {
@@ -150,6 +168,17 @@ public class RemoteBackupAgentHttpClient implements RemoteBackupAgentClient {
         if (fileName == null || !fileName.matches(pattern)) {
             throw new BadRequestException("복구할 백업 파일 이름이 올바르지 않습니다.");
         }
+    }
+
+    private static String normalizeProjectKey(String value) {
+        if (!StringUtils.hasText(value)) {
+            return "";
+        }
+        String normalized = value.trim();
+        if (!normalized.matches(PROJECT_KEY_PATTERN)) {
+            throw new IllegalStateException("원격 백업 프로젝트 키 설정이 올바르지 않습니다.");
+        }
+        return normalized;
     }
 
     private static String normalizeAgentUrl(String value) {

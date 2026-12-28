@@ -13,6 +13,7 @@ import './styles/householdDesign.css'
 import './styles/periodStatistics.css'
 import './styles/analysisDialogs.css'
 import './styles/recordSharingDesign.css'
+import './styles/ledgerSimpleEntry.css'
 import App from './App.vue'
 
 createApp(App).use(createPinia()).mount('#app')

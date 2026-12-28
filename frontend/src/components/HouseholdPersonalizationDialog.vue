@@ -10,6 +10,7 @@ const props = defineProps({
   cards: { type: Array, default: () => [] }, selectedIndex: { type: Number, default: 0 },
   widgetOrder: { type: Array, default: () => [] },
   panels: { type: Array, default: () => [] }, paymentMethods: { type: Array, default: () => [] },
+  separateEntryLayout: Boolean,
 })
 const emit = defineEmits(['section', 'close', 'save', 'reload', 'preference', 'widget', 'select-widget', 'add-widget', 'duplicate-widget', 'delete-widget', 'move-widget', 'panel', 'edit-layout', 'reset'])
 const dialog = ref(null), panelId = ref('calendar')
@@ -140,6 +141,9 @@ function switchTab(event, index) {
                 <label><span><strong>거래 이미지 자동입력 표시</strong><small>AI 분석 기능과 기존 이력은 그대로 유지됩니다.</small></span><input role="switch" type="checkbox" :checked="preferences.receiptOcrPanelEnabled" @change="preference('receiptOcrPanelEnabled', $event.target.checked)"></label>
                 <label><span><strong>등록 후 공유 버튼 표시</strong><small>켜도 자동으로 공유되지 않습니다. 받는 사람은 직접 선택합니다.</small></span><input role="switch" type="checkbox" :checked="preferences.shareAfterSaveEnabled" @change="preference('shareAfterSaveEnabled', $event.target.checked)"></label>
               </div><p class="personalization-description">날짜·결제수단·분류·시간 입력과 AI 요청사항 등 거래 작성 기능은 기존 입력 화면에서 그대로 사용합니다.</p>
+              <p class="personalization-description" data-entry-layout-note>{{ separateEntryLayout
+                ? "지금은 '따로 보기'입니다. 달력 가계부에는 입력 폼이 나오지 않고, 거래 입력은 '간단 입력' 메뉴에서 합니다. '빠른 거래 입력 표시'는 '함께 보기'로 돌아가면 적용됩니다."
+                : "달력과 입력을 따로 보려면 화면 위쪽 '입력 화면 구성'에서 '따로 보기'를 고르세요." }}</p>
             </template>
             <template v-else>
               <h3>기본값 복원</h3><p class="personalization-description">초기화 범위를 선택하세요. 거래 내역·이미지 분석 이력·공유 내역은 삭제하지 않습니다. 복원도 저장 전까지 초안입니다.</p>

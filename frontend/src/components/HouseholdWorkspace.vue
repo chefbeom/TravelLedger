@@ -111,6 +111,13 @@ import { summarizeReceiptBatch } from '../lib/receiptReview'
 import { ledgerEntryCapabilities } from '../lib/ledgerEntryCapabilities'
 import { normalizeReceiptConcurrency, runReceiptRequestBatches } from '../lib/receiptRequestQueue'
 import { newSplitRequestId, normalizeInstallmentMonths, normalizeInstallmentInterest, prepareSplitPayment } from '../lib/splitPayment'
+import LedgerSimpleEntryWorkspace from './LedgerSimpleEntryWorkspace.vue'
+import LedgerEntryLayoutSwitch from './LedgerEntryLayoutSwitch.vue'
+import {
+  DEFAULT_LEDGER_ENTRY_LAYOUT, SIMPLE_ENTRY_TAB, createSessionEntryRow, isSeparateLedgerEntryLayout,
+  normalizeLedgerEntryLayout, readCachedLedgerEntryLayout, reconcileSessionEntries, removeSessionEntry,
+  replaceSessionEntry, resolveHouseholdTabForLayout, upsertSessionEntry,
+} from '../lib/ledgerEntryLayout.js'
 
 const RecordSharingWorkspace = defineAsyncComponent(() => import('./RecordSharingWorkspace.vue'))
 const entryToShare = ref(null)
@@ -252,6 +259,7 @@ const householdAnalysisRouteKeys = ['stats-overview', 'stats-insights', 'stats-c
 const householdDirectTabKeys = [
   'dashboard',
   'calendar',
+  SIMPLE_ENTRY_TAB,
   'recurring-ledger',
   'record-shares',
   'travel-ledger',
@@ -604,12 +612,54 @@ const editingSplitRevision = ref('')
 const amountInput = ref('')
 const isEntryTimeEnabled = ref(false)
 const calendarWorkspaceRef = ref(null)
+const entryLayout = ref(readCachedLedgerEntryLayout(props.currentUser?.id) ?? DEFAULT_LEDGER_ENTRY_LAYOUT)
+const isSeparateEntryLayout = computed(() => isSeparateLedgerEntryLayout(entryLayout.value))
+const simpleEntryWorkspaceRef = ref(null)
+const recentSessionEntries = ref([])
+const lastSavedSessionEntryId = ref(null)
+let receiptReturnTab = ''
 
 async function ensureCalendarWorkspaceMounted() {
   await loadCalendarWorkspace()
   for (let attempt = 0; attempt < 5 && !calendarWorkspaceRef.value; attempt += 1) await nextTick()
   return calendarWorkspaceRef.value
 }
+
+async function revealEntryForm() {
+  if (isSeparateEntryLayout.value) {
+    householdTab.value = SIMPLE_ENTRY_TAB
+    await nextTick()
+    simpleEntryWorkspaceRef.value?.focusEntryForm?.()
+    return
+  }
+  await ensureCalendarWorkspaceMounted()
+  calendarWorkspaceRef.value?.scrollToEntryEditor?.()
+}
+
+// 따로 보기에서 달력 탭을 떠나기 전에 저장하지 않은 개인화 초안을 확인한다. 그 밖에는 항상 참.
+function canLeaveCalendarForEntryForm() {
+  if (!isSeparateEntryLayout.value || householdTab.value !== 'calendar') return true
+  return isPreferenceNavigationAllowed()
+}
+
+// 함께 보기로 돌아올 때는 입력 패널까지 스크롤만 한다. 입력 칸에 포커스하지 않아야 전환 창이 돌려준
+// "입력 화면 구성" 버튼의 포커스가 남고, 휴대폰에서 화면 키보드가 뜨지 않는다.
+async function scrollToCalendarEntryPanel() {
+  await ensureCalendarWorkspaceMounted()
+  await nextTick()
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  if (householdTab.value !== 'calendar') return
+  const panel = document.querySelector('[data-calendar-panel-id="quick-entry"]')
+  if (panel) window.scrollTo({ top: Math.max(0, panel.getBoundingClientRect().top + window.scrollY - 18), behavior: 'smooth' })
+}
+
+function rememberSessionEntry(saved) {
+  const row = createSessionEntryRow(saved)
+  if (!row) return
+  recentSessionEntries.value = upsertSessionEntry(recentSessionEntries.value, row)
+  lastSavedSessionEntryId.value = row.id
+}
+
 const titleSuggestionSearchResults = ref([])
 const householdTravelPlans = ref([])
 const selectedHouseholdTravelPlanId = ref('')
@@ -947,7 +997,7 @@ function setHouseholdTab(tab) {
     householdTab.value = 'ledger-analysis'
     return
   }
-  householdTab.value = householdDirectTabKeys.includes(nextTab) ? nextTab : 'dashboard'
+  householdTab.value = resolveHouseholdTabForLayout(householdDirectTabKeys.includes(nextTab) ? nextTab : 'dashboard', entryLayout.value)
 }
 
 function openRecurringLedgerFromEntry(prefill = {}) {
@@ -2304,6 +2354,8 @@ function patchEntryTravelLink(entryId, planId, recordId) {
 
   monthEntries.value = monthEntries.value.map(patchEntry)
   statsEntries.value = statsEntries.value.map(patchEntry)
+  // 방금 입력한 내역에도 반영한다. 옛 값으로 수정 저장하면 여행 연결이 풀린다.
+  recentSessionEntries.value = recentSessionEntries.value.map((row) => ({ ...row, entry: patchEntry(row.entry) }))
   dashboard.value = {
     ...dashboard.value,
     recentEntries: (dashboard.value.recentEntries ?? []).map(patchEntry),
@@ -2483,6 +2535,7 @@ async function loadCalendarData() {
   if (sequence !== calendarDataLoadSequence) return
   dashboard.value = dashboardResponse
   monthEntries.value = entryItems
+  recentSessionEntries.value = reconcileSessionEntries(recentSessionEntries.value, { entries: entryItems, from: range.from, to: range.to })
   if (aggregateSequence === calendarAggregateLoadSequence) calendarAggregateEntries.value = aggregateItems
 }
 
@@ -3302,7 +3355,8 @@ function fillEntryForm(entry) {
 
 async function handleSheetEdit(entry) {
   if (hidden.value) return
-  if (!entry?.splitGroupId) { fillEntryForm(entry); return }
+  if (!canLeaveCalendarForEntryForm()) return
+  if (!entry?.splitGroupId) { fillEntryForm(entry); if (isSeparateEntryLayout.value) await revealEntryForm(); return }
   try {
     const group = await fetchSplitLedgerPayment(entry.splitGroupId)
     if (hidden.value) return
@@ -3323,15 +3377,13 @@ async function handleSheetEdit(entry) {
     amountInput.value = entryForm.amount
     entryForm.splitPayments = parts.map(part => ({ paymentMethodId: String(part.paymentMethodId), amount: String(part.amount), installmentEnabled: Boolean(part.installmentMonths), installmentMonths: part.installmentMonths ? String(part.installmentMonths) : '', installmentInterestType: part.installmentInterestType || '', installmentInterestUnknown: Boolean(part.installmentMonths && !part.installmentInterestType) }))
     entryForm.installmentEnabled = parts.some(part => part.installmentMonths)
-    await ensureCalendarWorkspaceMounted()
-    calendarWorkspaceRef.value?.scrollToEntryEditor?.()
+    await revealEntryForm()
   } catch (error) { setFeedback('', error.message) }
 }
 
 async function fillEntryFormAndScroll(entry) {
   fillEntryForm(entry)
-  await ensureCalendarWorkspaceMounted()
-  calendarWorkspaceRef.value?.scrollToEntryEditor?.()
+  await revealEntryForm()
 }
 
 function normalizeCategorySearchText(value) {
@@ -3365,7 +3417,7 @@ async function startTravelLedgerEntry(payload = 'EXPENSE') {
   const entryDate = selectedPlan
     ? (isDateInSelectedTravelPlan(requestedEntryDate) ? requestedEntryDate : resolveSelectedTravelEntryDate())
     : (requestedEntryDate || resolveSelectedTravelEntryDate())
-  householdTab.value = 'calendar'
+  householdTab.value = isSeparateEntryLayout.value ? SIMPLE_ENTRY_TAB : 'calendar'
   resetEntryForm({ entryDate })
   entryForm.entryType = normalizedEntryType
   entryForm.title = normalizedEntryType === 'INCOME' ? '여행 수입 : ' : '여행 : '
@@ -3387,8 +3439,7 @@ async function startTravelLedgerEntry(payload = 'EXPENSE') {
   }
 
   syncEntryDefaults({ preferLatest: false, force: false })
-  await ensureCalendarWorkspaceMounted()
-  calendarWorkspaceRef.value?.scrollToEntryEditor?.()
+  await revealEntryForm()
 }
 
 async function openTravelLedgerSearch(payload = '여행') {
@@ -3425,6 +3476,11 @@ async function viewTravelLedgerEntryDate(entry) {
 const MANAGE_ONLY_NOTICE = "결제 취소·환불이 적용 중인 거래입니다. 거래 시트의 '관리'에서 수정해 주세요."
 
 async function editTravelLedgerEntry(entry) {
+  if (isSeparateEntryLayout.value && !hidden.value && ledgerEntryCapabilities(entry).editMode === 'FULL') {
+    calendarAnchorDate.value = entry.entryDate
+    await fillEntryFormAndScroll(entry)
+    return
+  }
   householdTab.value = 'calendar'
   calendarAnchorDate.value = entry.entryDate
   await ensureCalendarWorkspaceMounted()
@@ -4901,6 +4957,7 @@ async function approveReceiptOcrSuggestion(suggestion = receiptOcr.suggestedEntr
   try {
     const payload = await buildReceiptOcrDirectEntryPayload(suggestion)
     const createdEntry = await createEntry(payload)
+    rememberSessionEntry(createdEntry)
     undoableEntryAction.value = {
       type: 'create',
       entryId: createdEntry?.id ?? null,
@@ -4988,8 +5045,7 @@ async function applyReceiptOcrSuggestion(suggestion = receiptOcr.suggestedEntry)
 
   receiptOcr.isOpen = false
   receiptOcr.activeView = ''
-  await ensureCalendarWorkspaceMounted()
-  calendarWorkspaceRef.value?.scrollToEntryEditor?.()
+  await revealEntryForm()
   setFeedback('영수증 분석 결과를 빠른 거래 입력칸에 적용했습니다. 일자와 시간, 분류를 확인해 주세요.')
 }
 
@@ -5237,6 +5293,7 @@ async function submitEntry(shareAfterSave = false) {
   activeSubmit.value = 'entry'
   setFeedback()
   let savedSplit = false
+  let sessionSavedParts = null
   try {
     validateEntryTravelDate()
     if (entryForm.currencyMode === 'FOREIGN') {
@@ -5263,6 +5320,7 @@ async function submitEntry(shareAfterSave = false) {
       const parts = prepareSplitPayment(submittedPayload, rows, paymentMethods.value)
       const savedParts = await updateSplitLedgerPayment(entryForm.splitPaymentGroupId, { revision: editingSplitRevision.value, payment: { requestId: entryForm.splitPaymentGroupId, entry: submittedPayload, parts } })
       savedEntry = savedParts[0]
+      sessionSavedParts = savedParts
       savedSplit = true
       undoableEntryAction.value = null
       setFeedback('분할 결제 내역을 수정했습니다.')
@@ -5270,6 +5328,7 @@ async function submitEntry(shareAfterSave = false) {
       const rollbackEntry = monthEntries.value.find((entry) => entry.id === editingEntryId.value)
         ?? statsEntries.value.find((entry) => entry.id === editingEntryId.value)
         ?? dashboard.value.recentEntries?.find((entry) => entry.id === editingEntryId.value)
+        ?? recentSessionEntries.value.find((row) => String(row.id) === String(editingEntryId.value))?.entry
       const rollbackPayload = buildEntryPayloadFromEntry(rollbackEntry)
       const rollbackSnapshot = buildEntryFormSnapshotFromEntry(rollbackEntry)
       savedEntry = await updateEntry(editingEntryId.value, submittedPayload)
@@ -5299,6 +5358,7 @@ async function submitEntry(shareAfterSave = false) {
       const savedParts = await createSplitLedgerPayment({ requestId: pendingSplitRequest.requestId, entry: submittedPayload, parts })
       savedSplit = true
       savedEntry = savedParts[0]
+      sessionSavedParts = savedParts
       undoableEntryAction.value = null
       setFeedback(`분할 결제 ${savedParts.length}건을 등록했습니다. 각 수단별로 수정·환불할 수 있습니다.`)
     } else {
@@ -5311,11 +5371,14 @@ async function submitEntry(shareAfterSave = false) {
       }
       setFeedback('가계부 내역을 등록했습니다.')
     }
+    rememberSessionEntry(sessionSavedParts ?? savedEntry)
     saveLastUsedEntryDefaultsFromEntry(entryForm)
     await refreshLedgerViews()
     await refreshOpenLedgerChangeHistory()
     resetEntryForm({ entryDate: submittedSnapshot.entryDate })
     if (shareAfterSave && savedEntry?.id) entryToShare.value = savedEntry
+    // 공유 창이 떠 있으면 창 뒤의 금액 칸으로 포커스를 옮기지 않는다. 금액 숨김 중에는 창이 뜨지 않는다.
+    if (householdTab.value === SIMPLE_ENTRY_TAB && !(entryToShare.value && !hidden.value)) nextTick(() => simpleEntryWorkspaceRef.value?.afterSave?.())
   } catch (error) {
     if (savedSplit) setFeedback('분할 결제는 저장되었습니다.', `화면 새로고침 실패: ${error.message} 같은 입력으로 다시 시도할 수 있습니다.`)
     else setFeedback('', error.message)
@@ -5337,9 +5400,12 @@ async function undoLastEntryAction() {
   try {
     const action = undoableEntryAction.value
     if (action.type === 'update' && action.rollbackPayload) {
-      await updateEntry(action.entryId, action.rollbackPayload)
+      const restored = await updateEntry(action.entryId, action.rollbackPayload)
+      const restoredRow = createSessionEntryRow(restored)
+      if (restoredRow) recentSessionEntries.value = replaceSessionEntry(recentSessionEntries.value, restoredRow)
     } else {
       await deleteEntry(action.entryId, { permanent: true })
+      recentSessionEntries.value = removeSessionEntry(recentSessionEntries.value, action.entryId)
     }
     await refreshLedgerViews()
     await refreshOpenLedgerChangeHistory()
@@ -5348,8 +5414,7 @@ async function undoLastEntryAction() {
     setFeedback(action.type === 'update'
       ? '방금 수정한 내역을 취소하고 수정 전 값으로 복구했습니다.'
       : '방금 등록한 내역을 취소하고 입력값을 빠른 거래 입력에 복구했습니다.')
-    await ensureCalendarWorkspaceMounted()
-    calendarWorkspaceRef.value?.scrollToEntryEditor?.()
+    await revealEntryForm()
   } catch (error) {
     setFeedback('', error.message)
   } finally {
@@ -5358,7 +5423,82 @@ async function undoLastEntryAction() {
   }
 }
 
+function applyEntryLayout({ mode, saved = false } = {}) {
+  const wasSeparate = isSeparateEntryLayout.value
+  entryLayout.value = normalizeLedgerEntryLayout(mode)
+  if (!isSeparateEntryLayout.value && householdTab.value === SIMPLE_ENTRY_TAB) {
+    householdTab.value = 'calendar'
+    if (saved) scrollToCalendarEntryPanel()
+  } else if (saved && isSeparateEntryLayout.value && !wasSeparate && householdTab.value === 'calendar' && isEditingEntry.value) {
+    if (canLeaveCalendarForEntryForm()) revealEntryForm()
+  }
+  if (saved) {
+    setFeedback(isSeparateEntryLayout.value
+      ? "입력 화면을 '따로 보기'로 바꿨습니다. 거래 입력은 '간단 입력' 메뉴에서 합니다."
+      : "입력 화면을 '함께 보기'로 바꿨습니다.")
+  }
+}
+
+async function openSimpleEntryFromCalendar() {
+  if (!isSeparateEntryLayout.value || !canLeaveCalendarForEntryForm()) return
+  await revealEntryForm()
+}
+
+async function openCalendarFromSimpleEntry() {
+  const date = entryForm.entryDate || calendarAnchorDate.value
+  if (date) calendarAnchorDate.value = date
+  householdTab.value = 'calendar'
+  await ensureCalendarWorkspaceMounted()
+  if (date) calendarWorkspaceRef.value?.setSelectedDate?.(date)
+}
+
+async function editEntryFromSimpleList(row) {
+  const entry = row?.entry
+  if (!entry?.id || hidden.value) return
+  if (ledgerEntryCapabilities(entry).editMode !== 'FULL') {
+    await viewTravelLedgerEntryDate(entry)
+    setFeedback(MANAGE_ONLY_NOTICE)
+    return
+  }
+  setFeedback()
+  if (row.splitCount > 1) {
+    await handleSheetEdit({ ...entry, splitGroupId: row.splitGroupId })
+    return
+  }
+  await fillEntryFormAndScroll(entry)
+}
+
+function cancelEntryEdit() {
+  if (!editingEntryId.value) return
+  resetEntryForm({ entryDate: entryForm.entryDate })
+  setFeedback('수정을 그만두었습니다. 새 거래를 입력할 수 있습니다.')
+  nextTick(() => simpleEntryWorkspaceRef.value?.afterSave?.())
+}
+
+function openReceiptOcrFromSimpleEntry() {
+  receiptReturnTab = SIMPLE_ENTRY_TAB
+  householdTab.value = 'calendar'
+  openReceiptOcrModal()
+}
+
+watch(() => receiptOcr.isOpen, async (open) => {
+  if (open || !receiptReturnTab) return
+  const tab = receiptReturnTab
+  receiptReturnTab = ''
+  if (!isSeparateEntryLayout.value || householdTab.value !== 'calendar') return
+  householdTab.value = tab
+  await nextTick()
+  simpleEntryWorkspaceRef.value?.focusReceiptTrigger?.()
+})
+
+watch(householdTab, (tab) => { if (tab !== 'calendar') receiptReturnTab = '' })
+
 async function moveEntryFromSearch(entry) {
+  if (isSeparateEntryLayout.value && !hidden.value && ledgerEntryCapabilities(entry).editMode === 'FULL') {
+    calendarAnchorDate.value = entry.entryDate
+    await fillEntryFormAndScroll(entry)
+    return
+  }
   householdTab.value = 'calendar'
   calendarAnchorDate.value = entry.entryDate
   await ensureCalendarWorkspaceMounted()
@@ -5383,7 +5523,9 @@ async function saveEntryFromSearch({ entry, payload }) {
   try {
     const rollbackPayload = buildEntryPayloadFromEntry(entry)
     const rollbackSnapshot = buildEntryFormSnapshotFromEntry(entry)
-    await updateEntry(entry.id, payload)
+    const updated = await updateEntry(entry.id, payload)
+    // 달력에 불러온 달 밖의 줄은 다시 읽지 않으므로 응답으로 바로 바꾼다.
+    recentSessionEntries.value = reconcileSessionEntries(recentSessionEntries.value, { entries: [updated] })
     undoableEntryAction.value = rollbackPayload
       ? {
           type: 'update',
@@ -5401,6 +5543,16 @@ async function saveEntryFromSearch({ entry, payload }) {
     isSubmitting.value = false
     activeSubmit.value = ''
   }
+}
+
+// 일괄 변경한 줄은 새로 읽은 거래로 바꾸고, 새로 읽지 못한 줄은 옛 값으로 두지 않고 뺀다.
+function syncSessionEntriesAfterBulkUpdate(entryIds, staleEntries) {
+  const targetIds = new Set(entryIds.map(String))
+  const freshEntries = [...searchResults.value, ...monthEntries.value]
+    .filter((item) => targetIds.has(String(item.id)) && !staleEntries.has(item))
+  const freshIds = new Set(freshEntries.map((item) => String(item.id)))
+  recentSessionEntries.value = reconcileSessionEntries(recentSessionEntries.value, { entries: freshEntries })
+    .filter((row) => !targetIds.has(String(row.id)) || freshIds.has(String(row.id)))
 }
 
 async function bulkUpdateSearchEntries(payload) {
@@ -5422,7 +5574,13 @@ async function bulkUpdateSearchEntries(payload) {
   setFeedback()
   try {
     const response = await bulkUpdateEntries(payload)
-    await refreshLedgerViews()
+    // 응답에는 건수만 있다. 다시 읽기 전의 객체를 기억해 두고, 새로 읽힌 것만 '방금 입력한 내역' 에 반영한다.
+    const staleEntries = new Set([...searchResults.value, ...monthEntries.value])
+    try {
+      await refreshLedgerViews()
+    } finally {
+      syncSessionEntriesAfterBulkUpdate(entryIds, staleEntries)
+    }
     await refreshOpenLedgerChangeHistory()
     setFeedback(`선택한 ${response.updatedCount ?? entryIds.length}건의 거래를 일괄 변경했습니다.`)
   } catch (error) {
@@ -5487,6 +5645,10 @@ async function removeEntry(payload) {
   setFeedback()
   try {
     await deleteEntry(entry.id)
+    recentSessionEntries.value = removeSessionEntry(recentSessionEntries.value, entry.id)
+    // 분할 묶음 줄은 첫 거래의 id 만 갖는다. 다른 수단을 지워도 옛 건수와 합계가 남지 않게 줄을 뺀다.
+    const deletedSplitGroupId = String(entry.splitPaymentGroupId || '')
+    if (deletedSplitGroupId) recentSessionEntries.value = recentSessionEntries.value.filter((row) => row.splitGroupId !== deletedSplitGroupId)
     const removedWithEntry = (item) => item.id === entry.id || (item.adjustmentType && String(item.adjustmentOriginId) === String(entry.id))
     monthEntries.value = monthEntries.value.filter((item) => !removedWithEntry(item))
     statsEntries.value = statsEntries.value.filter((item) => !removedWithEntry(item))
@@ -5897,10 +6059,10 @@ async function activatePayment(paymentId) {
     <LedgerAdjustmentHistoryDialog v-if="adjustmentHistory.entry && !hidden" :entry="adjustmentHistory.entry" :items="adjustmentHistory.items"
       :loading="adjustmentHistory.loading" :busy="adjustmentDialog.busy" :error="adjustmentHistory.error"
       @close="adjustmentHistory.entry = null" @reload="loadAdjustmentHistory()" @revert="undoLedgerAdjustment" />
-    <div v-if="feedback" class="feedback feedback--success feedback--actionable">
+    <div v-if="feedback && householdTab !== 'simple-entry'" class="feedback feedback--success feedback--actionable">
       <span>{{ feedback }}</span>
     </div>
-    <div v-if="errorMessage" class="feedback feedback--error">{{ errorMessage }}</div>
+    <div v-if="errorMessage && householdTab !== 'simple-entry'" class="feedback feedback--error">{{ errorMessage }}</div>
 
     <section class="panel">
       <div class="panel__header">
@@ -5926,6 +6088,7 @@ async function activatePayment(paymentId) {
       <div class="scope-toggle scope-toggle--wrap household-primary-tabs">
         <button v-if="isHouseholdMenuVisible('dashboard')" class="button" :class="{ 'button--primary': householdTab === 'dashboard' }" @click="setHouseholdTab('dashboard')">대시보드</button>
         <button v-if="isHouseholdMenuVisible('calendar')" class="button" :class="{ 'button--primary': householdTab === 'calendar' }" @click="setHouseholdTab('calendar')">달력 가계부</button>
+        <button v-if="isSeparateEntryLayout && isHouseholdMenuVisible('simple-entry')" class="button" :class="{ 'button--primary': householdTab === 'simple-entry' }" @click="setHouseholdTab('simple-entry')">간단 입력</button>
         <button v-if="isHouseholdMenuVisible('recurring-ledger')" class="button" :class="{ 'button--primary': householdTab === 'recurring-ledger' }" @click="setHouseholdTab('recurring-ledger')">정기결제</button>
         <button v-if="isHouseholdMenuVisible('record-shares')" class="button" :class="{ 'button--primary': householdTab === 'record-shares' }" @click="setHouseholdTab('record-shares')">기록 공유<span v-if="shareCounts.ledger" class="record-share-badge" :aria-label="`승인 대기 ${shareCounts.ledger}건`">{{ shareCounts.ledger }}</span></button>
         <button v-if="isHouseholdMenuVisible('travel-ledger')" class="button" :class="{ 'button--primary': householdTab === 'travel-ledger' }" @click="setHouseholdTab('travel-ledger')">여행 가계부</button>
@@ -5978,7 +6141,10 @@ async function activatePayment(paymentId) {
         <button v-if="isHouseholdMenuVisible('scroll-bottom')" class="button button--ghost" type="button" @click="scrollHouseholdToBottom">아래로</button>
         <button v-if="isHouseholdMenuVisible('history')" class="button button--ghost" type="button" @click="openLedgerChangeHistoryModal">변경 이력</button>
       </nav>
-      <HouseholdMenuSettings @change="hiddenHouseholdMenus = $event" />
+      <div class="household-top-settings">
+        <HouseholdMenuSettings :separate-entry-layout="isSeparateEntryLayout" @change="hiddenHouseholdMenus = $event" />
+        <LedgerEntryLayoutSwitch :user-id="props.currentUser?.id ?? null" @change="applyEntryLayout" />
+      </div>
     </section>
 
     <PaletteContainer
@@ -6042,6 +6208,8 @@ async function activatePayment(paymentId) {
       :format-time="formatTime"
       :can-undo-last-entry-action="canUndoLastEntryAction"
       :undo-entry-action-label="undoEntryActionLabel"
+      :separate-entry-layout="isSeparateEntryLayout"
+      @open-simple-entry="openSimpleEntryFromCalendar"
       @open-receipt-ocr="openReceiptOcrModal"
       @close-receipt-ocr="closeReceiptOcrModal"
       @set-receipt-document-type="setReceiptOcrDocumentType"
@@ -6097,6 +6265,55 @@ async function activatePayment(paymentId) {
       @change-anchor-month="handleChangeCalendarMonth"
       @personalization-saved="applySavedPersonalization"
       @preview-aggregate-widget-configs="previewAggregatePreferences"
+    />
+
+    <LedgerSimpleEntryWorkspace
+      ref="simpleEntryWorkspaceRef"
+      v-else-if="householdTab === 'simple-entry'"
+      :ready="calendarReady"
+      :is-loading="isLoading"
+      :feedback="feedback"
+      :error-message="errorMessage"
+      :recent-rows="recentSessionEntries"
+      :last-saved-entry-id="lastSavedSessionEntryId"
+      :undoable-entry-id="undoableEntryAction?.entryId ?? null"
+      :entry-form="entryForm"
+      :entry-date-limit="entryTravelPlanDateLimit"
+      :is-editing-entry="isEditingEntry"
+      :is-submitting="isSubmitting"
+      :active-submit="activeSubmit"
+      :available-groups="availableGroups"
+      :available-details="availableDetails"
+      :payment-methods="paymentMethods"
+      :entry-suggestions="entrySuggestions"
+      :amount-input="amountInput"
+      :amount-preview="amountPreview"
+      :is-time-enabled="isEntryTimeEnabled"
+      :quick-amount-buttons="quickAmountButtons"
+      :foreign-currency-options="foreignCurrencyOptions"
+      :foreign-exchange-state="foreignExchangeState"
+      :receipt-ocr="receiptOcr"
+      :format-amount-shortcut="formatAmountShortcut"
+      :format-currency="formatCurrency"
+      :format-short-date="formatShortDate"
+      :format-time="formatTime"
+      :can-undo-last-entry-action="canUndoLastEntryAction"
+      :undo-entry-action-label="undoEntryActionLabel"
+      @update:amount-input="handleAmountInput"
+      @update:time-enabled="updateTimeEnabled"
+      @fill-amount="fillAmount"
+      @add-amount="addAmount"
+      @open-receipt-ocr="openReceiptOcrFromSimpleEntry"
+      @submit-entry="submitEntry()"
+      @submit-entry-share="submitEntry(true)"
+      @register-recurring="openRecurringLedgerFromEntry"
+      @undo-entry-action="undoLastEntryAction"
+      @apply-title-suggestion="applyEntryTitleSuggestion"
+      @edit-recent-entry="editEntryFromSimpleList"
+      @delete-recent-entry="removeEntry"
+      @view-recent-entry="viewTravelLedgerEntryDate"
+      @cancel-edit="cancelEntryEdit"
+      @open-calendar="openCalendarFromSimpleEntry"
     />
 
     <HouseholdTravelLedgerWorkspace

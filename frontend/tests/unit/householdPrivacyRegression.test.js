@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { compile, createSSRApp, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 
-const calendarSource = await readFile(new URL('../../src/components/CalendarWorkspace.vue', import.meta.url), 'utf8')
+const entryEditorSource = await readFile(new URL('../../src/components/LedgerEntryEditor.vue', import.meta.url), 'utf8')
 const householdSource = await readFile(new URL('../../src/components/HouseholdWorkspace.vue', import.meta.url), 'utf8')
 
 function renderTemplate(template, state) {
@@ -13,7 +13,7 @@ function renderTemplate(template, state) {
 }
 
 test('privacy disables recurring conversion for a new draft and reenables it when shown', async () => {
-  const button = calendarSource.match(/<button\b[^>]*class="button button--secondary entry-recurring-inline-button"[^>]*>[^<]*<\/button>/)?.[0]
+  const button = entryEditorSource.match(/<button\b[^>]*class="button button--secondary entry-recurring-inline-button"[^>]*>[^<]*<\/button>/)?.[0]
   assert.ok(button, 'recurring conversion button exists')
   const hidden = ref(true)
   const state = { hidden, blockQuickEntry: false, isSubmitting: false, requestRecurringLedgerRegistration() { throw new Error('unexpected conversion') } }

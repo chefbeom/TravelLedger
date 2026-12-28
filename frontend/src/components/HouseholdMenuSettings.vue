@@ -1,18 +1,21 @@
 <script setup>
-import { onMounted, ref, useId } from 'vue'
+import { computed, onMounted, ref, useId } from 'vue'
 import { fetchLayoutSetting, saveLayoutSetting } from '../lib/api'
 
+const props = defineProps({ separateEntryLayout: { type: Boolean, default: false } })
 const emit = defineEmits(['change'])
 const scope = 'household-menu-visibility'
-const groups = [
+const groups = computed(() => [
   { label: '가계부 메뉴', items: [
-    ['dashboard', '대시보드'], ['calendar', '달력 가계부'], ['recurring-ledger', '정기결제'],
+    ['dashboard', '대시보드'], ['calendar', '달력 가계부'],
+    ...(props.separateEntryLayout ? [['simple-entry', '간단 입력']] : []),
+    ['recurring-ledger', '정기결제'],
     ['record-shares', '기록 공유'], ['travel-ledger', '여행 가계부'], ['ledger-analysis', '가계부 분석'],
     ['stats-search', '검색'], ['stats-trash', '휴지통'], ['import', 'Data'], ['management', '분류 관리'],
   ] },
   { label: '빠른 이동', items: [['scroll-top', '위로'], ['scroll-bottom', '아래로'], ['history', '변경 이력']] },
-]
-const known = new Set(groups.flatMap(group => group.items.map(([key]) => key)))
+])
+const known = computed(() => new Set(groups.value.flatMap(group => group.items.map(([key]) => key))))
 const dialog = ref(null), trigger = ref(null), titleId = useId()
 const loading = ref(true), busy = ref(false), error = ref(''), loadFailed = ref(false)
 const hidden = ref([]), draft = ref([])
@@ -45,7 +48,7 @@ function setChecked(key, checked) {
   draft.value = checked ? draft.value.filter(item => item !== key) : [...new Set([...draft.value, key])]
 }
 function showAll() {
-  draft.value = draft.value.filter(key => !known.has(key))
+  draft.value = draft.value.filter(key => !known.value.has(key))
 }
 async function save() {
   if (busy.value || loading.value || loadFailed.value) return

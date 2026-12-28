@@ -1,0 +1,615 @@
+/* 간단 입력 화면. 입력 폼의 모양은 quickEntry.css 가 .calendar-dashboard 아래에만 두어서 여기서 다시 쓴다.
+   전역 !important 규칙을 이기도록 색·모서리·테두리에는 같은 접두와 !important 를 쓴다. */
+
+/* 상단 패널: "메뉴 표시 설정" 과 "입력 화면 구성" 을 한 줄에 놓는다. */
+.household-top-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+html body .app-shell.app-shell .ledger-simple-entry {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  container: ledger-simple-entry / inline-size;
+}
+
+/* 머리글 */
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding-inline: 16px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro p {
+  margin: 4px 0 0;
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro .ledger-simple-entry__keys {
+  font-size: 0.8rem;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header-tools > .button {
+  min-height: 44px;
+  border-radius: 10px !important;
+}
+
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__placeholder {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 14px !important;
+  background: var(--ledger-surface) !important;
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+
+/* 폼과 목록: 기본 1열, 넓으면 2열 */
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__form,
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__recent {
+  min-width: 0;
+}
+@container ledger-simple-entry (min-width: 1024px) {
+  html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__layout {
+    grid-template-columns: minmax(360px, 520px) minmax(0, 1fr);
+  }
+}
+
+/* 입력 폼 패널. overflow 를 풀어야 휴대폰의 저장 막대(sticky)가 화면에 붙는다. */
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel {
+  min-width: 0;
+  overflow: visible !important;
+  /* PC 배치의 상단 바(75px)는 스크롤해도 붙어 있다. 그 아래에 폼 머리글이 오게 한다. */
+  scroll-margin-top: 88px;
+}
+/* 휴대폰 배치의 상단 바는 화면에 붙지 않고 함께 올라간다. 여백만 조금 남긴다. */
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel {
+  scroll-margin-top: calc(8px + env(safe-area-inset-top, 0px));
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel.panel {
+  padding: 16px;
+  border-color: var(--ledger-border) !important;
+  border-radius: 18px !important;
+  background: var(--ledger-inner) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel__content {
+  width: 100%;
+  min-width: 0;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel__header {
+  display: flex;
+  flex-direction: row !important;
+  flex-wrap: wrap;
+  align-items: center !important;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 0;
+  background: transparent !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel__header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel__date-badge {
+  flex: none;
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: nowrap !important;
+  border-radius: 999px !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel__editing {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-entry-panel__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-entry-panel__tools > button {
+  flex: 1 1 128px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 6px 9px;
+  white-space: normal;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel__receipt-status {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* 금액 영역과 입력 영역은 상자를 나누지 않고 한 폼으로 보인다. */
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor {
+  gap: 14px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__amount,
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__fields {
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__amount {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__fields {
+  gap: 12px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__amount-controls {
+  justify-content: space-between;
+  gap: 6px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__currency-row {
+  align-items: center;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__amount-controls .entry-type-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-type-toggle,
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-currency-toggle {
+  gap: 4px;
+  padding: 4px;
+  border: 0 !important;
+  border-radius: 12px !important;
+  background: var(--ledger-control) !important;
+}
+/* 다크(toss) 테마의 버튼 규칙은 :not() 을 여러 겹 써서 클래스만으로는 못 이긴다. 그러면 선택한 쪽이
+   구분되지 않는다. 그래서 여기서만 :not(#id) 로 우선순위를 올린다. */
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__amount-controls .toggle-chip:not(#quick-entry-won-amount) {
+  min-height: 40px;
+  padding-inline: 10px;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__amount-controls .toggle-chip.toggle-chip--active[aria-pressed='true']:not(#quick-entry-won-amount) {
+  border-color: var(--ledger-accent) !important;
+  background: var(--ledger-inner) !important;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ledger-text) 10%, transparent) !important;
+  color: var(--ledger-accent) !important;
+  -webkit-text-fill-color: var(--ledger-accent) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .toggle-chip:disabled {
+  opacity: 0.55;
+}
+
+/* 금액 칸과 금액 단축 버튼 */
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .amount-input {
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 11px !important;
+  background: var(--ledger-control) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .amount-input input:is(#quick-entry-won-amount, input) {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  font-size: clamp(1.2rem, 3vw, 1.85rem);
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .amount-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .amount-shortcuts__button {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 6px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .amount-shortcuts__button--increment {
+  border-color: var(--ledger-accent) !important;
+  background: var(--ledger-status) !important;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel :is(.button, input:not([type='checkbox']), select, .entry-date-control__step) {
+  border-radius: 11px !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .payment-options {
+  grid-column: 1 / -1;
+  border-color: var(--ledger-border) !important;
+  border-radius: 11px !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .payment-options > summary {
+  border-radius: 8px !important;
+  background: transparent !important;
+}
+
+/* 날짜와 시간 */
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__field-row--date-time {
+  grid-template-columns: minmax(0, 1.6fr) minmax(90px, 1fr);
+  align-items: start;
+  gap: 8px 12px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__field-row--date-time > .field {
+  align-content: start;
+  gap: 6px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-field__label,
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-time-field__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-time-toggle {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-time-toggle input {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-control input,
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-time-selectors input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding-block: 8px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-control__step {
+  min-height: 44px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-time-hint {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-field__today {
+  min-height: 24px;
+  padding-inline: 10px;
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 9px !important;
+}
+
+/* 버튼 줄 */
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions {
+  margin-top: 10px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions .button {
+  min-height: 44px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions .button--primary {
+  min-height: 50px;
+  border-color: var(--ledger-accent) !important;
+  background: var(--ledger-accent) !important;
+  color: var(--ledger-accent-text) !important;
+  -webkit-text-fill-color: var(--ledger-accent-text) !important;
+}
+/* 상태 줄: 문구가 없어도 한 줄을 잡아 폼이 밀리지 않게 한다. */
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__status {
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: 1.5em;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__status.ledger-simple-entry__status--error {
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--ledger-expense) !important;
+  font-weight: 800;
+  color: var(--ledger-expense) !important;
+  -webkit-text-fill-color: var(--ledger-expense) !important;
+}
+
+/* 방금 입력한 내역 */
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__recent {
+  padding: 16px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__recent > .panel__header {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__recent > .panel__header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__recent > .panel__header .panel__badge {
+  flex: none;
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 999px !important;
+  background: var(--ledger-status) !important;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'main amount'
+    'meta amount'
+    'actions actions';
+  align-items: start;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 12px !important;
+  background: var(--ledger-inner) !important;
+}
+/* 방금 저장한 줄은 테두리 굵기와 색을 함께 바꾼다. 안쪽 여백을 줄여 크기는 그대로다. */
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row[data-just-saved='true'] {
+  padding: 11px;
+  border: 2px solid var(--ledger-accent) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-main {
+  grid-area: main;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-main span {
+  font-size: 0.8rem;
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-main strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ledger-text) !important;
+  -webkit-text-fill-color: var(--ledger-text) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-main .ledger-simple-entry__split {
+  padding: 1px 8px;
+  white-space: nowrap;
+  border: 1px solid var(--ledger-border) !important;
+  border-radius: 999px !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-meta {
+  grid-area: meta;
+  min-width: 0;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-amount {
+  grid-area: amount;
+  align-self: center;
+  text-align: right;
+  white-space: nowrap;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row[data-entry-type='EXPENSE'] .ledger-simple-entry__row-amount {
+  color: var(--ledger-expense) !important;
+  -webkit-text-fill-color: var(--ledger-expense) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row[data-entry-type='INCOME'] .ledger-simple-entry__row-amount {
+  color: var(--ledger-income) !important;
+  -webkit-text-fill-color: var(--ledger-income) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-actions:empty {
+  display: none;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-actions .button {
+  min-height: 40px;
+  margin-top: 4px;
+  padding-inline: 12px;
+  border-radius: 9px !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__empty {
+  margin: 0;
+  padding: 16px 8px;
+  text-align: center;
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+html body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__hint {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--ledger-muted) !important;
+  -webkit-text-fill-color: var(--ledger-muted) !important;
+}
+
+/* 휴대폰 배치: 한 열, 누르는 곳 44px 이상, 화면 아래 저장 막대 */
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* 제목과 금액 숨김 버튼은 첫 줄, "달력에서 보기" 는 설명 아래에 둔다. */
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding-inline: 14px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro,
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header-tools {
+  display: contents;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro h2 {
+  grid-area: 1 / 1;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header-tools > .amount-privacy-slot {
+  grid-area: 1 / 2;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro p {
+  grid-column: 1 / -1;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__intro .ledger-simple-entry__keys {
+  display: none;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__header-tools > .button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: 4px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel.panel,
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__recent {
+  padding: 14px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .household-entry-panel__tools > button {
+  flex-basis: 100%;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel :is(.entry-editor__fields, .entry-editor__field-row--date-time, .entry-editor__field-row--classification, .entry-editor__category-grid) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel :is(.foreign-amount-panel__row, .payment-options__fields) {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .amount-shortcuts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* 금액 칸(.amount-input)은 원래 높이가 더 커서 여기서 뺀다. */
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel :is(.entry-editor__fields input:not([type='checkbox']), select, .foreign-amount-panel input, .payment-options .button) {
+  min-height: 44px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel :is(.toggle-chip, .household-time-toggle, .payment-options > summary) {
+  min-height: 44px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .payment-options > summary {
+  padding-block: 10px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-control {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-control__step {
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-date-field__today {
+  min-width: 44px;
+  min-height: 44px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: auto;
+  margin: 10px -8px 0;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--ledger-border) !important;
+  background: var(--ledger-surface) !important;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions .button {
+  flex: 1 1 7rem;
+  width: auto;
+  min-width: 0;
+  padding-inline: 8px;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions .button--primary {
+  flex: 0 0 100%;
+  width: 100%;
+}
+html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .ledger-simple-entry__row-actions .button {
+  min-height: 44px;
+}
+
+/* body 와 .app-shell 의 overflow-x: hidden 은 둘을 스크롤 상자로 만들어 저장 막대가 화면에 붙지 않는다.
+   이 화면이 휴대폰 배치로 떠 있는 동안에만 가로는 잘라 내기(clip)로 바꿔 스크롤 상자를 없앤다. */
+@media (min-height: 521px) {
+  html[data-layout-mode='mobile'] body:has(.ledger-simple-entry),
+  html[data-layout-mode='mobile'] body:has(.ledger-simple-entry) .app-shell.app-shell {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+  }
+  /* 포커스가 옮겨 간 칸이 저장 막대(약 150px) 뒤에 숨지 않게 그만큼 더 올려 스크롤한다. */
+  html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor > div :is(input, select, summary) {
+    scroll-margin-bottom: 164px;
+  }
+  /* 위의 변경으로 상단 바(약 155px)가 새로 화면에 붙지 않게, 다른 화면처럼 함께 올라가게 둔다. */
+  html[data-layout-mode='mobile'] body:has(.ledger-simple-entry) .app-shell.app-shell .main-shell--standalone > .topbar {
+    position: relative !important;
+  }
+}
+
+/* 높이가 낮으면(가로로 눕힌 휴대폰, 키보드) 막대를 붙이지 않는다. */
+@media (max-height: 520px) {
+  html[data-layout-mode='mobile'] body .app-shell.app-shell .ledger-simple-entry .household-entry-panel .entry-editor__actions {
+    position: static;
+  }
+}
+
+/* 한 열 폼에는 펫이 가리지 않을 자리가 없다. */
+@media (max-width: 960px) {
+  body:has(.ledger-simple-entry) .pet-companion__dock { display: none; }
+}

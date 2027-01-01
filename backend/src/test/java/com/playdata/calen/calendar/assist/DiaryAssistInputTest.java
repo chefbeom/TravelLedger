@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -41,9 +42,23 @@ class DiaryAssistInputTest {
     }
 
     @Test
-    void rejectsNoKeywords() {
-        assertInvalid(request(null), "keywords");
-        assertInvalid(request(List.of()), "keywords");
+    void requiresNotesOrKeyword() {
+        for (List<DiaryAssistRequest.Keyword> none : Arrays.asList(null, List.<DiaryAssistRequest.Keyword>of())) {
+            for (String notes : Arrays.asList(null, "", "  \n\t ")) {
+                assertInvalid(new DiaryAssistRequest(null, none, notes, null, null, null, null, null), "notes");
+            }
+        }
+        assertThatThrownBy(() -> DiaryAssistInput.from(request(List.of()), LIMITS))
+                .hasMessage("전체 메모나 키워드 중 하나는 입력해 주세요.");
+    }
+
+    @Test
+    void acceptsNotesWithoutKeywords() {
+        for (List<DiaryAssistRequest.Keyword> none : Arrays.asList(null, List.<DiaryAssistRequest.Keyword>of())) {
+            DiaryAssistInput input = DiaryAssistInput.from(new DiaryAssistRequest(null, none, " 산책을 했다. ", null, null, null, null, null), LIMITS);
+            assertThat(input.keywords()).isEmpty();
+            assertThat(input.notes()).isEqualTo("산책을 했다.");
+        }
     }
 
     @Test
@@ -72,8 +87,16 @@ class DiaryAssistInputTest {
     }
 
     @Test
-    void rejectsNotesOver1000() {
-        assertInvalid(new DiaryAssistRequest(null, one(), "n".repeat(1001), null, null, null, null, null), "notes");
+    void rejectsNotesOver4000() {
+        assertThat(DiaryAssistInput.from(notesOnly("n".repeat(4000)), LIMITS).notes()).hasSize(4000);
+        assertThat(DiaryAssistInput.count(DiaryAssistInput.from(notesOnly("😀".repeat(4000)), LIMITS).notes())).isEqualTo(4000);
+        assertInvalid(notesOnly("n".repeat(4001)), "notes");
+        assertThatThrownBy(() -> DiaryAssistInput.from(notesOnly("n".repeat(4001)), LIMITS))
+                .hasMessage("전체 메모는 4,000자까지 입력할 수 있습니다.");
+    }
+
+    private static DiaryAssistRequest notesOnly(String notes) {
+        return new DiaryAssistRequest(null, null, notes, null, null, null, null, null);
     }
 
     @Test

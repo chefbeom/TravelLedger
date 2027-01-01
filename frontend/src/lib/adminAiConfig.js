@@ -17,7 +17,18 @@ export const AI_FEATURES = [
     label: '일기 도움',
     configKey: 'diaryAssist',
     statusKey: 'diaryAiServer',
-    hint: '켜면 사용자가 ‘초안 만들기’를 누를 때 키워드와 고른 기록이 이 서버로 전송됩니다.',
+    startsOff: true,
+    hint: '켜면 사용자가 ‘초안 만들기’를 누를 때 메모, 키워드와 고른 기록이 이 서버로 전송됩니다.',
+  },
+  {
+    key: 'diary-intense',
+    label: '일기 도움 · 진하게 전용',
+    configKey: 'diaryAssistIntense',
+    statusKey: 'diaryIntenseAiServer',
+    startsOff: true,
+    // An older server has no field for this feature and rejects its key on save.
+    optionalOnServer: true,
+    hint: '분위기가 ‘진하게’인 초안만 이 서버로 보냅니다. 연결하지 않거나 끄면 ‘진하게’도 ‘일기 도움’ 서버를 씁니다. 켠 뒤 이 서버에서 오류가 나면 다른 서버로 넘기지 않고 오류를 알립니다.',
   },
 ]
 
@@ -158,7 +169,11 @@ export function createAiConfigDraft(snapshot) {
       features[feature.key] = { source: 'NONE', serverKey: null, model: '', enabled: false }
     }
   }
+  const notOnServer = AI_FEATURES
+    .filter((feature) => feature.optionalOnServer && !featureConfigFor(snapshot, feature.key))
+    .map((feature) => feature.key)
   return {
+    notOnServer,
     shared: {
       enabled: ai.enabled !== false,
       enforceProviderUrlAllowlist: ai.enforceProviderUrlAllowlist !== false,
@@ -335,6 +350,7 @@ export function buildAiConfigPayload(draft) {
   for (const feature of AI_FEATURES) {
     const value = draft.features[feature.key]
     const none = value.source === 'NONE'
+    if (none && draft.notOnServer?.includes(feature.key)) continue
     features[feature.key] = {
       source: value.source,
       serverKey: value.source === 'SERVER' ? value.serverKey : null,
@@ -445,6 +461,15 @@ export function featureStatus(featureKey, baseFeature, draftFeature, snapshot) {
   if (!config.enabled) return { kind: 'off', label: '○ 꺼짐', title: '' }
   if (config.configured) return { kind: 'ok', label: '● 연결됨', title: '' }
   return { kind: 'warn', label: '⚠ 설정 확인 필요', title: text(config.statusMessage) }
+}
+
+/** A connection that is switched on but not used right now. '' when there is nothing to say. */
+export function featureNotice(featureKey, draft) {
+  if (featureKey !== 'diary-intense') return ''
+  const own = draft?.features?.['diary-intense']
+  const base = draft?.features?.diary
+  if (!own || own.source === 'NONE' || !own.enabled) return ''
+  return base && base.source !== 'NONE' && base.enabled ? '' : '‘일기 도움’이 꺼져 있어 이 연결은 쓰이지 않습니다. ‘일기 도움’을 먼저 켜 주세요.'
 }
 
 export function sharedSummary(shared) {

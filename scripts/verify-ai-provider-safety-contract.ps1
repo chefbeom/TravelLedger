@@ -55,6 +55,7 @@ $outputContract = Read-RepoFile 'backend/src/main/java/com/playdata/calen/ledger
 $diaryAiClient = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistAiClient.java'
 $diaryOutputPolicy = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistOutputPolicy.java'
 $diaryPromptBuilder = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistPromptBuilder.java'
+$diaryConnection = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryAssistConnection.java'
 $placeOutputPolicy = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryPlaceOutputPolicy.java'
 $placePromptBuilder = Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryPlacePromptBuilder.java'
 $frontendApi = Read-RepoFile 'frontend/src/lib/api.js'
@@ -98,13 +99,14 @@ Assert-ContainsAll 'Ledger AI output contract' $outputContract @('final class Le
 Assert-ContainsAll 'Ledger AI frontend wrapper' $frontendApi @('function withLedgerAiClientRequestId(payload = {})', 'crypto.randomUUID', 'clientRequestId: source.clientRequestId || requestId', 'JSON.stringify(withLedgerAiClientRequestId(payload))')
 Assert-ContainsAll 'Statistics advisory UI' $statisticsWorkspace @('advisory:', 'openAiResultModal', 'AI 분석 결과는 참고용 조언입니다.')
 
-Assert-ContainsAll 'Diary assist provider client' $diaryAiClient @('properties.featureConfig(LedgerAiFeature.DIARY_ASSIST)', 'requestQueue.execute(', 'Authorization', 'Bearer ', '"diary-assist"')
+Assert-ContainsAll 'Diary assist provider client' $diaryAiClient @('properties.featureConfig(LedgerAiFeature.DIARY_ASSIST)', 'requestQueue.execute(', 'Authorization', 'Bearer ', '"diary-assist"', '"diary-assist-intense"')
 Assert-ContainsAll 'Diary place suggestion provider client' $diaryAiClient @('"diary-places"')
 Assert-ContainsAll 'Diary place lookups' (Read-RepoFile 'backend/src/main/java/com/playdata/calen/calendar/assist/DiaryPlaceSuggestService.java') @('lookupNames(', '"SEARCH"')
 Assert-ContainsAll 'Diary place suggestion output policy' $placeOutputPolicy @('containsUnsafeText', '<think>')
 Assert-ContainsAll 'Diary place suggestion prompt builder' $placePromptBuilder @('<diary_input>', 'clean(')
 Assert-ContainsAll 'Diary assist output policy' $diaryOutputPolicy @('containsUnsafeText', 'MAX_OUTPUT_LENGTH = 6000', '<think>')
-Assert-ContainsAll 'Diary assist prompt builder' $diaryPromptBuilder @('<diary_input>', 'redactSensitiveText')
-Assert-ContainsAll 'Diary assist contract document' $contract @('AI-PROV-13', 'AI-PROV-14')
+Assert-ContainsAll 'Diary assist prompt builder' $diaryPromptBuilder @('<diary_input>', 'redactSensitiveText', '미성년자가 관련된 성적인 내용')
+Assert-ContainsAll 'Diary assist connection choice' $diaryConnection @('Tone.INTENSE', 'LedgerAiFeature.DIARY_ASSIST_INTENSE')
+Assert-ContainsAll 'Diary assist contract document' $contract @('AI-PROV-13', 'AI-PROV-14', 'AI-PROV-15')
 
 Write-Host 'AI provider safety contract verified.'

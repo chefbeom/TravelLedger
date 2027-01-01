@@ -34,6 +34,7 @@ public record AdminAiControlResponse(
         boolean routingConfigured,
         AdminAiFeatureConfigResponse diaryAssist,
         Map<String, String> featureModels,
-        Map<String, Boolean> featureEnabled
+        Map<String, Boolean> featureEnabled,
+        AdminAiFeatureConfigResponse diaryAssistIntense
 ) {
 }

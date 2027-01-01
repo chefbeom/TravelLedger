@@ -889,9 +889,22 @@ function aiFeatureServerStatusFor(feature, control = state.opsControl) {
   return control?.[key]
 }
 
+// A switched-off connection is not a broken one. A loaded snapshot without a config
+// for a feature comes from a server that does not have it, so it is not in use either.
+function isAiFeatureOff(feature) {
+  const config = aiFeatureConfigFor(feature)
+  return config ? config.enabled === false : Boolean(state.opsControl?.ai)
+}
+
+function usedAiFeatureCount() {
+  return AI_FEATURE_KEYS
+    .filter((feature) => !isAiFeatureOff(feature))
+    .length
+}
+
 function reachableAiFeatureCount() {
   return AI_FEATURE_KEYS
-    .filter((feature) => aiFeatureServerStatusFor(feature)?.reachable)
+    .filter((feature) => !isAiFeatureOff(feature) && aiFeatureServerStatusFor(feature)?.reachable)
     .length
 }
 
@@ -899,6 +912,7 @@ function aiFeatureLabel(feature) {
   if (feature === 'image') return '이미지 분석 / OCR'
   if (feature === 'excel') return 'AI 엑셀 추출'
   if (feature === 'diary') return '일기 도움'
+  if (feature === 'diary-intense') return '일기 도움 · 진하게 전용'
   return '가계부 AI 분석'
 }
 
@@ -927,6 +941,7 @@ async function loadOpsControl() {
 function aiFeatureServerStateLabel(feature) {
   const status = aiFeatureServerStatusFor(feature)
   if (!status) return '점검 전'
+  if (isAiFeatureOff(feature)) return '꺼짐'
   return status.reachable ? '정상 연결' : '확인 필요'
 }
 
@@ -1503,12 +1518,12 @@ onBeforeUnmount(() => {
                 <article class="summary-card admin-ops-status-card">
                   <span class="admin-ops-status-card__label">AI 기능</span>
                   <strong class="admin-ops-status-card__value">{{ state.opsControl?.ai?.enabled ? '켜짐' : '꺼짐' }}</strong>
-                  <small class="admin-ops-status-card__hint">가계부, 이미지/OCR, 엑셀 추출, 일기 도움 기능별 서버를 별도 점검합니다.</small>
+                  <small class="admin-ops-status-card__hint">가계부, 이미지/OCR, 엑셀 추출, 일기 도움(진하게 전용 포함) 기능별 서버를 별도 점검합니다.</small>
                 </article>
                 <article class="summary-card admin-ops-status-card">
                   <span class="admin-ops-status-card__label">AI 서버 연결</span>
-                  <strong class="admin-ops-status-card__value">{{ reachableAiFeatureCount() }} / 4 정상</strong>
-                  <small class="admin-ops-status-card__hint">가계부: {{ aiFeatureServerStateLabel('ledger') }}<br>이미지/OCR: {{ aiFeatureServerStateLabel('image') }}<br>엑셀: {{ aiFeatureServerStateLabel('excel') }}<br>일기 도움: {{ aiFeatureServerStateLabel('diary') }}</small>
+                  <strong class="admin-ops-status-card__value">{{ reachableAiFeatureCount() }} / {{ usedAiFeatureCount() }} 정상</strong>
+                  <small class="admin-ops-status-card__hint">가계부: {{ aiFeatureServerStateLabel('ledger') }}<br>이미지/OCR: {{ aiFeatureServerStateLabel('image') }}<br>엑셀: {{ aiFeatureServerStateLabel('excel') }}<br>일기 도움: {{ aiFeatureServerStateLabel('diary') }}<br>진하게 전용: {{ aiFeatureServerStateLabel('diary-intense') }}</small>
                 </article>
                 <article class="summary-card admin-ops-status-card">
                   <span class="admin-ops-status-card__label">DB 서버</span>
@@ -1525,9 +1540,16 @@ onBeforeUnmount(() => {
                 <article v-for="feature in AI_FEATURE_KEYS" :key="feature" class="admin-ai-feature-status-card">
                   <span>{{ aiFeatureLabel(feature) }}</span>
                   <strong>{{ aiFeatureServerStateLabel(feature) }}</strong>
-                  <small>{{ aiFeatureProviderLabel(feature) }} · {{ aiFeatureConfigFor(feature)?.model || '모델 미설정' }}</small>
-                  <small>{{ aiFeatureServerStatusFor(feature)?.baseUrl || aiFeatureConfigFor(feature)?.baseUrl || '서버 주소 미설정' }}</small>
-                  <small>{{ aiFeatureServerStatusFor(feature)?.message || '테스트 연결 전' }}</small>
+                  <!-- The server reports its global default address for a switched-off feature, so show none of it. -->
+                  <template v-if="isAiFeatureOff(feature)">
+                    <small>-</small>
+                    <small>사용하지 않는 연결입니다.</small>
+                  </template>
+                  <template v-else>
+                    <small>{{ aiFeatureProviderLabel(feature) }} · {{ aiFeatureConfigFor(feature)?.model || '모델 미설정' }}</small>
+                    <small>{{ aiFeatureServerStatusFor(feature)?.baseUrl || aiFeatureConfigFor(feature)?.baseUrl || '서버 주소 미설정' }}</small>
+                    <small>{{ aiFeatureServerStatusFor(feature)?.message || '테스트 연결 전' }}</small>
+                  </template>
                 </article>
               </div>
 
@@ -1545,8 +1567,14 @@ onBeforeUnmount(() => {
                     <tr v-for="feature in AI_FEATURE_KEYS" :key="feature">
                       <td>{{ aiFeatureLabel(feature) }} 서버</td>
                       <td>{{ aiFeatureServerStateLabel(feature) }}</td>
-                      <td>{{ aiFeatureServerStatusFor(feature)?.baseUrl || aiFeatureConfigFor(feature)?.baseUrl || '-' }} {{ aiFeatureServerStatusFor(feature)?.modelsPath || aiFeatureConfigFor(feature)?.modelsPath || '' }}</td>
-                      <td>{{ aiFeatureServerStatusFor(feature)?.latencyMillis || 0 }} ms / {{ formatAiServerModelList(aiFeatureServerStatusFor(feature)?.models) }}</td>
+                      <template v-if="isAiFeatureOff(feature)">
+                        <td>-</td>
+                        <td>-</td>
+                      </template>
+                      <template v-else>
+                        <td>{{ aiFeatureServerStatusFor(feature)?.baseUrl || aiFeatureConfigFor(feature)?.baseUrl || '-' }} {{ aiFeatureServerStatusFor(feature)?.modelsPath || aiFeatureConfigFor(feature)?.modelsPath || '' }}</td>
+                        <td>{{ aiFeatureServerStatusFor(feature)?.latencyMillis || 0 }} ms / {{ formatAiServerModelList(aiFeatureServerStatusFor(feature)?.models) }}</td>
+                      </template>
                     </tr>
                     <tr>
                       <td>DB 서버</td>

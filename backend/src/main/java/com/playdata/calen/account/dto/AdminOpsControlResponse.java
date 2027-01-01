@@ -7,6 +7,7 @@ public record AdminOpsControlResponse(
         AdminAiServerStatusResponse excelAiServer,
         AdminDataServerStatusResponse dataServer,
         String persistenceMessage,
-        AdminAiServerStatusResponse diaryAiServer
+        AdminAiServerStatusResponse diaryAiServer,
+        AdminAiServerStatusResponse diaryIntenseAiServer
 ) {
 }

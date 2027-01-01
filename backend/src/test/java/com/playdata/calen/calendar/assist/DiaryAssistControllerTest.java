@@ -46,16 +46,30 @@ class DiaryAssistControllerTest {
     @MockitoBean DiaryAssistAiClient client;
 
     private LedgerAiFeatureSettings original;
+    private String allowedHosts;
 
     @BeforeEach void remember() {
         original = new LedgerAiFeatureSettings();
         var diary = properties.getDiary();
         original.setEnabled(diary.isEnabled());
+        allowedHosts = properties.getAllowedProviderHosts();
     }
 
     @AfterEach void restore() {
         properties.setDiary(LedgerAiFeatureSettings.disabledByDefault());
+        properties.setDiaryIntense(LedgerAiFeatureSettings.disabledByDefault());
         properties.setEnabled(true);
+        properties.setAllowedProviderHosts(allowedHosts);
+    }
+
+    private void connectIntense(String baseUrl) {
+        properties.setAllowedProviderHosts("127.0.0.1,intense.example.test");
+        var intense = properties.getDiaryIntense();
+        intense.setEnabled(true);
+        intense.setProvider("lmstudio");
+        intense.setBaseUrl(baseUrl);
+        intense.setModel("intense-model");
+        intense.setApiKey("test-key");
     }
 
     private void connect() {
@@ -98,9 +112,46 @@ class DiaryAssistControllerTest {
         JsonNode node = json.readTree(body);
         var names = new java.util.ArrayList<String>();
         node.fieldNames().forEachRemaining(names::add);
-        assertThat(names).containsExactlyInAnyOrder("available", "reason", "canConfigure", "limits");
+        assertThat(names).containsExactlyInAnyOrder("available", "reason", "canConfigure", "limits", "unavailableTones");
+        assertThat(node.path("unavailableTones")).isEmpty();
+        assertThat(node.path("limits").path("minKeywordRows").asInt()).isZero();
+        assertThat(node.path("limits").path("notesMaxLength").asInt()).isEqualTo(4000);
         assertThat(node.path("limits").path("maxKeywords").asInt()).isEqualTo(12);
         assertThat(body).doesNotContain("http").doesNotContain("127.0.0.1").doesNotContain("secret-model-x").doesNotContain("test-key").doesNotContain("lmstudio");
+    }
+
+    @Test
+    void dedicatedConnectionExposesNoProviderDetails() throws Exception {
+        connect();
+        RequestPostProcessor who = member();
+        connectIntense("https://intense.example.test");
+        String ready = mvc.perform(get("/api/integrated-calendar/diary/assist/status").with(who))
+                .andExpect(jsonPath("$.unavailableTones").isEmpty())
+                .andReturn().getResponse().getContentAsString();
+
+        connectIntense("http://not-allowed.example.test");
+        String blocked = mvc.perform(get("/api/integrated-calendar/diary/assist/status").with(who))
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.unavailableTones[0]").value("INTENSE"))
+                .andReturn().getResponse().getContentAsString();
+        String refused = generate(who, "{\"notes\":\"산책을 했다.\",\"tone\":\"INTENSE\"}")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("DIARY_ASSIST_NOT_CONNECTED"))
+                .andExpect(jsonPath("$.field").value("tone"))
+                .andExpect(jsonPath("$.message").value("고른 분위기는 지금 쓸 수 없습니다. 다른 분위기를 골라 주세요."))
+                .andReturn().getResponse().getContentAsString();
+
+        for (String body : java.util.List.of(ready, blocked, refused)) {
+            assertThat(body).doesNotContain("http").doesNotContain("example.test").doesNotContain("127.0.0.1")
+                    .doesNotContain("intense-model").doesNotContain("secret-model-x").doesNotContain("test-key").doesNotContain("lmstudio");
+        }
+    }
+
+    @Test
+    void notesAloneAreEnough() throws Exception {
+        connect();
+        when(client.generate(any(), any())).thenReturn(BODY);
+        generate(member(), "{\"notes\":\"동네 빵집에 들렀다.\"}").andExpect(status().isOk()).andExpect(jsonPath("$.text").value(BODY));
     }
 
     @Test
@@ -126,7 +177,7 @@ class DiaryAssistControllerTest {
     @Test
     void generateReturnsTextNoStore() throws Exception {
         connect();
-        when(client.generate(any())).thenReturn(BODY);
+        when(client.generate(any(), any())).thenReturn(BODY);
         generate(member(), VALID).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(jsonPath("$.text").value(BODY)).andExpect(jsonPath("$.usedItemCount").value(0));
@@ -138,7 +189,7 @@ class DiaryAssistControllerTest {
         generate(member(), "{\"keywords\":[]}").andExpect(status().isBadRequest())
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(jsonPath("$.status").value(400)).andExpect(jsonPath("$.code").value("DIARY_ASSIST_INVALID"))
-                .andExpect(jsonPath("$.field").value("keywords")).andExpect(jsonPath("$.message").isNotEmpty());
+                .andExpect(jsonPath("$.field").value("notes")).andExpect(jsonPath("$.message").value("전체 메모나 키워드 중 하나는 입력해 주세요."));
     }
 
     @Test
@@ -156,7 +207,7 @@ class DiaryAssistControllerTest {
     @Test
     void rateLimitedReturns429WithRetryAfterHeader() throws Exception {
         connect();
-        when(client.generate(any())).thenReturn(BODY);
+        when(client.generate(any(), any())).thenReturn(BODY);
         RequestPostProcessor who = member();
         for (int i = 0; i < 5; i++) generate(who, VALID).andExpect(status().isOk());
         generate(who, VALID).andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("DIARY_ASSIST_RATE_LIMITED"))
@@ -166,7 +217,7 @@ class DiaryAssistControllerTest {
     @Test
     void queueFullReturns429() throws Exception {
         connect();
-        when(client.generate(any())).thenThrow(new TooManyRequestsException("AI 서버의 대기 작업이 많습니다.", 30));
+        when(client.generate(any(), any())).thenThrow(new TooManyRequestsException("AI 서버의 대기 작업이 많습니다.", 30));
         generate(member(), VALID).andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("DIARY_ASSIST_QUEUE_FULL"))
                 .andExpect(jsonPath("$.retryAfterSeconds").value(30)).andExpect(header().string("Retry-After", "30"));
     }
@@ -174,14 +225,14 @@ class DiaryAssistControllerTest {
     @Test
     void timeoutReturns504() throws Exception {
         connect();
-        when(client.generate(any())).thenThrow(DiaryAssistException.timeout());
+        when(client.generate(any(), any())).thenThrow(DiaryAssistException.timeout());
         generate(member(), VALID).andExpect(status().isGatewayTimeout()).andExpect(jsonPath("$.code").value("DIARY_ASSIST_TIMEOUT"));
     }
 
     @Test
     void providerErrorDoesNotLeakBody() throws Exception {
         connect();
-        when(client.generate(any())).thenThrow(DiaryAssistException.providerError());
+        when(client.generate(any(), any())).thenThrow(DiaryAssistException.providerError());
         String body = generate(member(), VALID).andExpect(status().isBadGateway()).andExpect(jsonPath("$.code").value("DIARY_ASSIST_PROVIDER_ERROR"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("secret").doesNotContain("127.0.0.1").doesNotContain("test-key");

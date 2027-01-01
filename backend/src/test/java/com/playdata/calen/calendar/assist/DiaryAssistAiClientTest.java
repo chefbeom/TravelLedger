@@ -18,6 +18,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.playdata.calen.calendar.assist.DiaryAssistPromptBuilder.Prompt;
 import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
+import com.playdata.calen.ledger.ai.LedgerAiFeature;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureConfig;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureSettings;
 import com.playdata.calen.ledger.ai.LedgerAiProvider;
@@ -27,6 +28,8 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -42,12 +45,17 @@ class DiaryAssistAiClientTest {
     private static final String OLLAMA_OK = "{\"message\":{\"content\":\"{\\\"ok\\\":true,\\\"diary\\\":\\\"" + BODY + "\\\"}\"}}";
     private static final Prompt PROMPT = new Prompt("system-text", "user-text");
     private static final String CHAT = "http://127.0.0.1:1234/v1/chat/completions";
+    private static final String INTENSE_URL = "https://intense.example.test";
+    private static final String INTENSE_CHAT = INTENSE_URL + "/v1/chat/completions";
+    private static final LedgerAiFeature BASE = LedgerAiFeature.DIARY_ASSIST;
+    private static final LedgerAiFeature INTENSE = LedgerAiFeature.DIARY_ASSIST_INTENSE;
 
     private final LedgerAiAnalysisProperties properties = new LedgerAiAnalysisProperties();
     private final DiaryAssistProperties diaryProperties = new DiaryAssistProperties();
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private Consumer<MockRestServiceServer> expectations = server -> { };
     private MockRestServiceServer server;
+    private final List<String> connectedTo = new ArrayList<>();
 
     private DiaryAssistAiClient client(String provider, String model, String key, Integer maxTokens) {
         LedgerAiFeatureSettings settings = properties.getDiary();
@@ -64,6 +72,7 @@ class DiaryAssistAiClientTest {
         DiaryAssistAiClient client = new DiaryAssistAiClient(properties, diaryProperties, new LedgerAiRequestQueue(), new ObjectMapper()) {
             @Override
             protected RestClient createClient(LedgerAiFeatureConfig config) {
+                connectedTo.add(config.baseUrl());
                 RestClient.Builder builder = RestClient.builder().baseUrl(config.baseUrl());
                 server = MockRestServiceServer.bindTo(builder).build();
                 expectations.accept(server);
@@ -72,6 +81,22 @@ class DiaryAssistAiClientTest {
         };
         client.setMeterRegistry(meters);
         return client;
+    }
+
+    /** Base connection on 127.0.0.1 plus a dedicated connection for the intense tone. */
+    private DiaryAssistAiClient intenseClient() {
+        DiaryAssistAiClient client = client("lmstudio", "qwen-test", "", 2000);
+        LedgerAiFeatureSettings intense = properties.getDiaryIntense();
+        intense.setEnabled(true);
+        intense.setProvider("lmstudio");
+        intense.setModel("intense-model");
+        intense.setBaseUrl(INTENSE_URL);
+        intense.setApiKey("test-key");
+        return client;
+    }
+
+    private double requests(String workflow, String status) {
+        return meters.find("calen.external.workflow.requests").tag("workflow", workflow).tag("status", status).counter().count();
     }
 
     private static void assertCode(Runnable action, String code) {
@@ -96,12 +121,12 @@ class DiaryAssistAiClientTest {
                 .andExpect(jsonPath("$.response_format.json_schema.strict").value(true))
                 .andExpect(jsonPath("$.response_format.json_schema.schema.required[0]").value("ok"))
                 .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
-        assertThat(client("lmstudio", "qwen-test", "", 4096).generate(PROMPT)).isEqualTo(BODY);
+        assertThat(client("lmstudio", "qwen-test", "", 4096).generate(BASE, PROMPT)).isEqualTo(BODY);
         server.verify();
 
         expectations = s -> s.expect(once(), requestTo(CHAT)).andExpect(jsonPath("$.max_tokens").value(1024))
                 .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
-        client("lmstudio", "qwen-test", "", 512).generate(PROMPT);
+        client("lmstudio", "qwen-test", "", 512).generate(BASE, PROMPT);
         server.verify();
     }
 
@@ -118,7 +143,7 @@ class DiaryAssistAiClientTest {
                     .andExpect(jsonPath("$.reasoning_budget").value(0))
                     .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
         };
-        assertThat(client("lmstudio", "qwen-test", "", 2000).generate(PROMPT)).isEqualTo(BODY);
+        assertThat(client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT)).isEqualTo(BODY);
         server.verify();
     }
 
@@ -130,7 +155,7 @@ class DiaryAssistAiClientTest {
             s.expect(once(), requestTo(CHAT)).andExpect(jsonPath("$.model").value("first-model"))
                     .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
         };
-        assertThat(client("lmstudio", "auto", "", 2000).generate(PROMPT)).isEqualTo(BODY);
+        assertThat(client("lmstudio", "auto", "", 2000).generate(BASE, PROMPT)).isEqualTo(BODY);
         server.verify();
     }
 
@@ -138,7 +163,7 @@ class DiaryAssistAiClientTest {
     void emptyModelListIsProviderError() {
         expectations = s -> s.expect(once(), requestTo("http://127.0.0.1:1234/v1/models"))
                 .andRespond(withSuccess("{\"data\":[]}", MediaType.APPLICATION_JSON));
-        assertCode(() -> client("lmstudio", "", "", 2000).generate(PROMPT), "DIARY_ASSIST_PROVIDER_ERROR");
+        assertCode(() -> client("lmstudio", "", "", 2000).generate(BASE, PROMPT), "DIARY_ASSIST_PROVIDER_ERROR");
     }
 
     @Test
@@ -154,7 +179,7 @@ class DiaryAssistAiClientTest {
                 .andExpect(jsonPath("$.chat_template_kwargs").doesNotExist())
                 .andExpect(jsonPath("$.reasoning_budget").doesNotExist())
                 .andRespond(withSuccess(OLLAMA_OK, MediaType.APPLICATION_JSON));
-        assertThat(client("ollama", "llama-test", "", 2000).generate(PROMPT)).isEqualTo(BODY);
+        assertThat(client("ollama", "llama-test", "", 2000).generate(BASE, PROMPT)).isEqualTo(BODY);
         server.verify();
     }
 
@@ -164,12 +189,12 @@ class DiaryAssistAiClientTest {
                 .andExpect(jsonPath("$.chat_template_kwargs").doesNotExist())
                 .andExpect(jsonPath("$.reasoning_budget").doesNotExist())
                 .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
-        client("openai", "gpt-test", "test-key", 2000).generate(PROMPT);
+        client("openai", "gpt-test", "test-key", 2000).generate(BASE, PROMPT);
         server.verify();
 
         expectations = s -> s.expect(once(), requestTo(CHAT)).andExpect(headerDoesNotExist("Authorization"))
                 .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
-        client("lmstudio", "qwen-test", "", 2000).generate(PROMPT);
+        client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT);
         server.verify();
     }
 
@@ -177,21 +202,21 @@ class DiaryAssistAiClientTest {
     void okFalseIsBadOutput() {
         String bad = "{\"choices\":[{\"message\":{\"content\":\"{\\\"ok\\\":false,\\\"diary\\\":\\\"\\\"}\"}}]}";
         expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(withSuccess(bad, MediaType.APPLICATION_JSON));
-        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(PROMPT), "DIARY_ASSIST_BAD_OUTPUT");
+        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT), "DIARY_ASSIST_BAD_OUTPUT");
         assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-assist").tag("status", "failure").counter().count()).isEqualTo(1.0);
     }
 
     @Test
     void unusableEnvelopeIsBadOutput() {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(withSuccess("{\"unexpected\":true}", MediaType.APPLICATION_JSON));
-        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(PROMPT), "DIARY_ASSIST_BAD_OUTPUT");
+        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT), "DIARY_ASSIST_BAD_OUTPUT");
     }
 
     @Test
     void httpErrorMapsToProviderErrorWithoutBody() {
         expectations = s -> s.expect(once(), requestTo(CHAT))
                 .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"secret-xyz\"}"));
-        assertThatThrownBy(() -> client("lmstudio", "qwen-test", "", 2000).generate(PROMPT))
+        assertThatThrownBy(() -> client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT))
                 .isInstanceOfSatisfying(DiaryAssistException.class, e -> {
                     assertThat(e.code()).isEqualTo("DIARY_ASSIST_PROVIDER_ERROR");
                     assertThat(e.getMessage()).doesNotContain("secret-xyz");
@@ -202,14 +227,14 @@ class DiaryAssistAiClientTest {
     @Test
     void readTimeoutMapsToTimeout() {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(request -> { throw new SocketTimeoutException("read timed out"); });
-        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(PROMPT), "DIARY_ASSIST_TIMEOUT");
+        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT), "DIARY_ASSIST_TIMEOUT");
         assertThat(meters.find("calen.external.workflow.requests").tag("status", "timeout").counter().count()).isEqualTo(1.0);
     }
 
     @Test
     void connectionRefusedMapsToUnreachable() {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(request -> { throw new ConnectException("Connection refused"); });
-        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(PROMPT), "DIARY_ASSIST_PROVIDER_UNREACHABLE");
+        assertCode(() -> client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT), "DIARY_ASSIST_PROVIDER_UNREACHABLE");
     }
 
     @Test
@@ -224,7 +249,7 @@ class DiaryAssistAiClientTest {
     @Test
     void recordsMetrics() {
         expectations = s -> s.expect(once(), requestTo(CHAT)).andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
-        client("lmstudio", "qwen-test", "", 2000).generate(PROMPT);
+        client("lmstudio", "qwen-test", "", 2000).generate(BASE, PROMPT);
         assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-assist").tag("status", "success").counter().count()).isEqualTo(1.0);
         assertThat(meters.find("calen.external.workflow.request").tag("workflow", "diary-assist").tag("status", "success").timer().count()).isEqualTo(1L);
     }
@@ -237,7 +262,7 @@ class DiaryAssistAiClientTest {
         properties.getDiary().setProvider("ollama");
         properties.getDiary().setBaseUrl("http://127.0.0.1:1234");
         var client = new DiaryAssistAiClient(properties, diaryProperties, queue, new ObjectMapper());
-        assertThat(client.generate(PROMPT)).isEqualTo(BODY);
+        assertThat(client.generate(BASE, PROMPT)).isEqualTo(BODY);
         var captor = org.mockito.ArgumentCaptor.forClass(LedgerAiFeatureConfig.class);
         verify(queue).execute(captor.capture(), any());
         assertThat(captor.getValue().provider()).isEqualTo(LedgerAiProvider.OLLAMA);
@@ -263,6 +288,75 @@ class DiaryAssistAiClientTest {
         assertThat(content).isEqualTo("{\"places\":[]}");
         assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-places").tag("status", "success").counter().count()).isEqualTo(1.0);
         assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-assist").counter()).isNull();
+    }
+
+    @Test
+    void intenseConnectionGetsTheFullSystemPrompt() {
+        var prompt = new Prompt(DiaryAssistPromptBuilder.SYSTEM_PROMPT, "user-text");
+        expectations = s -> s.expect(once(), requestTo(INTENSE_CHAT)).andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", "Bearer test-key"))
+                .andExpect(jsonPath("$.model").value("intense-model"))
+                .andExpect(jsonPath("$.messages[0].role").value("system"))
+                .andExpect(jsonPath("$.messages[0].content").value(DiaryAssistPromptBuilder.SYSTEM_PROMPT))
+                .andExpect(jsonPath("$.messages[1].content").value("user-text"))
+                .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
+        assertThat(intenseClient().generate(INTENSE, prompt)).isEqualTo(BODY);
+        server.verify();
+        assertThat(connectedTo).containsExactly(INTENSE_URL);
+    }
+
+    @Test
+    void intenseRefusalIsBadOutputAndNeverFallsBack() {
+        for (String diary : List.of("", BODY)) {
+            String refusal = "{\"choices\":[{\"message\":{\"content\":\"{\\\"ok\\\":false,\\\"diary\\\":\\\"" + diary + "\\\"}\"}}]}";
+            expectations = s -> s.expect(once(), requestTo(INTENSE_CHAT)).andRespond(withSuccess(refusal, MediaType.APPLICATION_JSON));
+            connectedTo.clear();
+            var client = intenseClient();
+            assertCode(() -> client.generate(INTENSE, PROMPT), "DIARY_ASSIST_BAD_OUTPUT");
+            server.verify();
+            assertThat(connectedTo).containsExactly(INTENSE_URL);
+        }
+        assertThat(requests("diary-assist-intense", "failure")).isEqualTo(2.0);
+    }
+
+    @Test
+    void intenseFailuresDoNotCallTheBaseConnection() {
+        expectations = s -> s.expect(once(), requestTo(INTENSE_CHAT))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"boom\"}"));
+        var failing = intenseClient();
+        assertCode(() -> failing.generate(INTENSE, PROMPT), "DIARY_ASSIST_PROVIDER_ERROR");
+        server.verify();
+        assertThat(connectedTo).containsExactly(INTENSE_URL);
+
+        expectations = s -> s.expect(once(), requestTo(INTENSE_CHAT))
+                .andRespond(request -> { throw new SocketTimeoutException("read timed out"); });
+        connectedTo.clear();
+        var slow = intenseClient();
+        assertCode(() -> slow.generate(INTENSE, PROMPT), "DIARY_ASSIST_TIMEOUT");
+        server.verify();
+        assertThat(connectedTo).containsExactly(INTENSE_URL);
+        assertThat(requests("diary-assist-intense", "timeout")).isEqualTo(1.0);
+        assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-assist").counter()).isNull();
+    }
+
+    @Test
+    void recordsIntenseWorkflowTag() {
+        expectations = s -> s.expect(once(), requestTo(INTENSE_CHAT)).andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
+        intenseClient().generate(INTENSE, PROMPT);
+        assertThat(requests("diary-assist-intense", "success")).isEqualTo(1.0);
+        assertThat(meters.find("calen.external.workflow.request").tag("workflow", "diary-assist-intense").tag("status", "success").timer().count()).isEqualTo(1L);
+        assertThat(meters.find("calen.external.workflow.requests").tag("workflow", "diary-assist").counter()).isNull();
+    }
+
+    @Test
+    void completeStaysOnTheBaseConnection() {
+        expectations = s -> s.expect(once(), requestTo(CHAT)).andExpect(jsonPath("$.model").value("qwen-test"))
+                .andRespond(withSuccess(OPENAI_OK, MediaType.APPLICATION_JSON));
+        var spec = new DiaryAssistAiClient.ChatSpec(DiaryAssistAiClient.PLACE_WORKFLOW, "diary_places",
+                DiaryPlaceOutputPolicy.schema(new ObjectMapper()), 0.1, null, 512, 1536);
+        intenseClient().complete(PROMPT, spec, raw -> raw);
+        server.verify();
+        assertThat(connectedTo).containsExactly("http://127.0.0.1:1234");
     }
 
     @Test

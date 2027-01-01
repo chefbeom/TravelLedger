@@ -70,7 +70,8 @@ public class AdminOpsControlService {
             LedgerAiFeature.LEDGER_ANALYSIS,
             LedgerAiFeature.IMAGE_ANALYSIS,
             LedgerAiFeature.EXCEL_IMPORT,
-            LedgerAiFeature.DIARY_ASSIST
+            LedgerAiFeature.DIARY_ASSIST,
+            LedgerAiFeature.DIARY_ASSIST_INTENSE
     );
 
     private final LedgerAiAnalysisProperties aiProperties;
@@ -101,7 +102,8 @@ public class AdminOpsControlService {
                 probeAiServer(LedgerAiFeature.EXCEL_IMPORT, probed),
                 probeDataServer(),
                 persistenceMessage,
-                probeAiServer(LedgerAiFeature.DIARY_ASSIST, probed)
+                probeAiServer(LedgerAiFeature.DIARY_ASSIST, probed),
+                probeAiServer(LedgerAiFeature.DIARY_ASSIST_INTENSE, probed)
         );
     }
 
@@ -780,12 +782,7 @@ public class AdminOpsControlService {
         }
         applySharedAiSafetySettings(request);
         LedgerAiProvider provider = normalizeFeatureProvider(request.provider());
-        LedgerAiFeatureSettings settings = switch (feature) {
-            case LEDGER_ANALYSIS -> aiProperties.getLedger();
-            case IMAGE_ANALYSIS -> aiProperties.getImage();
-            case EXCEL_IMPORT -> aiProperties.getExcel();
-            case DIARY_ASSIST -> aiProperties.getDiary();
-        };
+        LedgerAiFeatureSettings settings = aiProperties.featureSettings(feature);
         settings.setEnabled(true);
         settings.setProvider(provider.name().toLowerCase(java.util.Locale.ROOT));
         if (request.model() != null) {
@@ -1108,10 +1105,12 @@ public class AdminOpsControlService {
         return result;
     }
 
-    /** All four connectable features, including diary assist; the legacy three-feature view is kept above. */
+    /** Every connectable feature, including both diary connections; the legacy three-feature view is kept above. */
     private Map<String, String> allRoutingConnections() {
         Map<String, String> result = routingConnections();
-        result.put(LedgerAiFeature.DIARY_ASSIST.settingKey(), readSetting(routingConnectionSettingKey(LedgerAiFeature.DIARY_ASSIST)).orElse(""));
+        for (LedgerAiFeature feature : List.of(LedgerAiFeature.DIARY_ASSIST, LedgerAiFeature.DIARY_ASSIST_INTENSE)) {
+            result.put(feature.settingKey(), readSetting(routingConnectionSettingKey(feature)).orElse(""));
+        }
         return result;
     }
 
@@ -1227,7 +1226,8 @@ public class AdminOpsControlService {
                 routingConfigured(),
                 featureAiControl(LedgerAiFeature.DIARY_ASSIST),
                 featureModelOverrides(),
-                featureEnabledFlags()
+                featureEnabledFlags(),
+                featureAiControl(LedgerAiFeature.DIARY_ASSIST_INTENSE)
         );
     }
 
@@ -1257,6 +1257,7 @@ public class AdminOpsControlService {
             case IMAGE_ANALYSIS -> "Image analysis";
             case EXCEL_IMPORT -> "Excel AI import";
             case DIARY_ASSIST -> "Diary assist";
+            case DIARY_ASSIST_INTENSE -> "Diary assist (intense)";
         };
     }
     private AdminAiServerStatusResponse probeAiServer(LedgerAiFeature feature, Map<String, ProbeResult> probed) {
@@ -1436,6 +1437,7 @@ public class AdminOpsControlService {
         restoreFeatureSettings(settings, LedgerAiFeature.IMAGE_ANALYSIS, aiProperties.getImage());
         restoreFeatureSettings(settings, LedgerAiFeature.EXCEL_IMPORT, aiProperties.getExcel());
         restoreFeatureSettings(settings, LedgerAiFeature.DIARY_ASSIST, aiProperties.getDiary());
+        restoreFeatureSettings(settings, LedgerAiFeature.DIARY_ASSIST_INTENSE, aiProperties.getDiaryIntense());
         applyLong(settings, "minio.storage-capacity-bytes", minioProperties::setStorageCapacityBytes);
     }
 
@@ -1498,6 +1500,7 @@ public class AdminOpsControlService {
             persistFeatureSettings(LedgerAiFeature.IMAGE_ANALYSIS, aiProperties.getImage());
             persistFeatureSettings(LedgerAiFeature.EXCEL_IMPORT, aiProperties.getExcel());
             persistFeatureSettings(LedgerAiFeature.DIARY_ASSIST, aiProperties.getDiary());
+            persistFeatureSettings(LedgerAiFeature.DIARY_ASSIST_INTENSE, aiProperties.getDiaryIntense());
             persistPresetSecrets(presetKey);
             persistSetting("minio.storage-capacity-bytes", Long.toString(minioProperties.getStorageCapacityBytes()));
             persistenceMessage = "설정이 저장되었습니다.";

@@ -41,7 +41,10 @@ public record DiaryAssistInput(
 
         String notes = request.notes() == null ? "" : request.notes().trim();
         if (count(notes) > limits.notesMaxLength()) {
-            throw DiaryAssistException.invalid("notes", "전체 메모는 1,000자까지 입력할 수 있습니다.");
+            throw DiaryAssistException.invalid("notes", "전체 메모는 4,000자까지 입력할 수 있습니다.");
+        }
+        if (keywords.isEmpty() && notes.isEmpty()) {
+            throw DiaryAssistException.invalid("notes", "전체 메모나 키워드 중 하나는 입력해 주세요.");
         }
 
         List<Item> items = items(request.items(), limits);
@@ -62,7 +65,7 @@ public record DiaryAssistInput(
 
     private static List<Keyword> keywords(List<DiaryAssistRequest.Keyword> requested, DiaryAssistLimits limits) {
         if (requested == null || requested.isEmpty()) {
-            throw DiaryAssistException.invalid("keywords", "키워드를 하나 이상 입력해 주세요.");
+            return List.of();
         }
         if (requested.size() > limits.maxKeywords()) {
             throw DiaryAssistException.invalid("keywords", "키워드는 12개까지 넣을 수 있습니다.");

@@ -6,7 +6,8 @@ public enum LedgerAiFeature {
     LEDGER_ANALYSIS("ledger"),
     IMAGE_ANALYSIS("image"),
     EXCEL_IMPORT("excel"),
-    DIARY_ASSIST("diary");
+    DIARY_ASSIST("diary"),
+    DIARY_ASSIST_INTENSE("diary-intense");
 
     private final String settingKey;
 
@@ -26,6 +27,7 @@ public enum LedgerAiFeature {
             case "image", "image-analysis", "ocr", "receipt" -> IMAGE_ANALYSIS;
             case "excel", "excel-import", "spreadsheet" -> EXCEL_IMPORT;
             case "diary", "diary-assist" -> DIARY_ASSIST;
+            case "diary-intense", "diary-assist-intense" -> DIARY_ASSIST_INTENSE;
             default -> LEDGER_ANALYSIS;
         };
     }

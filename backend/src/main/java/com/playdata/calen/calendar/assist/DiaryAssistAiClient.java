@@ -34,6 +34,7 @@ import org.springframework.web.client.RestClientResponseException;
 public class DiaryAssistAiClient {
 
     private static final String WORKFLOW = "diary-assist";
+    static final String INTENSE_WORKFLOW = "diary-assist-intense";
     static final String PLACE_WORKFLOW = "diary-places";
 
     /** Per-call request shape: JSON schema, sampling temperature, optional top_p (null = not sent) and token window. */
@@ -63,9 +64,9 @@ public class DiaryAssistAiClient {
         this.meterRegistry = meterRegistry;
     }
 
-    /** Returns validated plain diary text. */
-    public String generate(Prompt prompt) {
-        return complete(prompt, diarySpec(), DiaryAssistOutputPolicy::requireUsable);
+    /** Returns validated plain diary text from the given connection. A failure is never retried on another connection. */
+    public String generate(LedgerAiFeature connection, Prompt prompt) {
+        return execute(properties.featureConfig(connection), prompt, diarySpec(connection), DiaryAssistOutputPolicy::requireUsable);
     }
 
     /**
@@ -73,11 +74,14 @@ public class DiaryAssistAiClient {
      * {@code parse}. Parsing happens inside the metered call so unusable output counts as a failure.
      */
     public <T> T complete(Prompt prompt, ChatSpec spec, Function<String, T> parse) {
-        LedgerAiFeatureConfig config = properties.featureConfig(LedgerAiFeature.DIARY_ASSIST);
+        return execute(properties.featureConfig(LedgerAiFeature.DIARY_ASSIST), prompt, spec, parse);
+    }
+
+    private <T> T execute(LedgerAiFeatureConfig config, Prompt prompt, ChatSpec spec, Function<String, T> parse) {
         return requestQueue.execute(config, () -> call(config, prompt, spec, parse));
     }
 
-    private ChatSpec diarySpec() {
+    private ChatSpec diarySpec(LedgerAiFeature connection) {
         ObjectNode definition = objectMapper.createObjectNode();
         definition.put("type", "object");
         definition.put("additionalProperties", false);
@@ -87,7 +91,8 @@ public class DiaryAssistAiClient {
         ObjectNode schemaProperties = definition.putObject("properties");
         schemaProperties.putObject("ok").put("type", "boolean");
         schemaProperties.putObject("diary").put("type", "string");
-        return new ChatSpec(WORKFLOW, "diary_draft", definition, diaryProperties.getTemperature(), diaryProperties.getTopP(),
+        String workflow = connection == LedgerAiFeature.DIARY_ASSIST_INTENSE ? INTENSE_WORKFLOW : WORKFLOW;
+        return new ChatSpec(workflow, "diary_draft", definition, diaryProperties.getTemperature(), diaryProperties.getTopP(),
                 diaryProperties.getMinMaxTokens(), diaryProperties.getMaxMaxTokens());
     }
 

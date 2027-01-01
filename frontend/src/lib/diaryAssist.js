@@ -1,13 +1,13 @@
 // Pure helpers and Korean copy for the diary AI helper panel. No DOM access.
 import { DIARY_MAX_LENGTH } from './calendarDiary.js'
 
-export const DIARY_ASSIST_LIMITS = Object.freeze({ minRows: 2, maxRows: 12, keywordMax: 40, detailMax: 300, notesMax: 1000, maxItems: 30, draftKeepMax: 6000 })
+export const DIARY_ASSIST_LIMITS = Object.freeze({ maxRows: 12, keywordMax: 40, detailMax: 300, notesMax: 4000, maxItems: 30, draftKeepMax: 6000 })
 export const ASSIST_CLIENT_TIMEOUT_MS = 120000
 export const ASSIST_STATUS_TTL_MS = 60000
 export const ASSIST_STORAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 export const ASSIST_STORAGE_PREFIX = 'calen:diary-assist:'
 
-export const ASSIST_NOTICE = '‘초안 만들기’를 누르면 입력한 키워드, 메모, 고른 기록이 관리자가 연결한 AI 서버로 전송됩니다. 초안은 확인한 뒤에만 일기에 들어갑니다. 입력한 키워드는 이 브라우저에만 임시 보관됩니다.'
+export const ASSIST_NOTICE = '‘초안 만들기’를 누르면 메모, 키워드, 고른 기록이 관리자가 연결한 AI 서버로 전송됩니다.'
 
 export const ASSIST_MODES = Object.freeze([{ value: 'NEW', label: '새로 쓰기' }, { value: 'CONTINUE', label: '이어 쓰기' }])
 export const ASSIST_TONES = Object.freeze([{ value: 'PLAIN', label: '담백하게' }, { value: 'WARM', label: '따뜻하게' }, { value: 'REFLECTIVE', label: '돌아보며' }, { value: 'INTENSE', label: '진하게' }])
@@ -20,7 +20,6 @@ export const ASSIST_LENGTHS = Object.freeze([
 export const ASSIST_COPY = Object.freeze({
   toggle: 'AI로 쓰기',
   title: 'AI 일기 도움',
-  intro: '오늘 있었던 일을 순서대로 적어 주세요.',
   closeWide: 'AI 도움 닫기',
   closeStep: '일기로',
   keywordPlaceholder: '예: 동네 빵집',
@@ -28,10 +27,13 @@ export const ASSIST_COPY = Object.freeze({
   keywordListLabel: '키워드 (일어난 순서)',
   addKeyword: '키워드 추가',
   rowLimit: '키워드는 12개까지 넣을 수 있습니다.',
-  rowMinimum: '최소 2줄은 남겨 둡니다.',
-  notesLabel: '전체 메모 (선택)',
-  notesPlaceholder: '날씨, 기분, 함께한 사람 등',
-  optionsSummary: '방식·분위기·분량',
+  notesLabel: '전체 메모',
+  notesHint: '적은 순서를 따라 일기로 정리합니다.',
+  notesPlaceholder: '예: 아침에 동네 빵집에 들렀다. 오후에는 비가 와서 집에서 책을 읽었다. 조금 피곤했지만 마음은 편했다.',
+  keywordsSummary: '키워드 (선택)',
+  keywordsEmpty: '꼭 들어갈 낱말이 있을 때',
+  keywordsCount: count => `${count}개`,
+  optionsSummary: '방식·분량',
   modeLabel: '방식',
   toneLabel: '분위기',
   lengthLabel: '분량',
@@ -65,6 +67,10 @@ export const ASSIST_COPY = Object.freeze({
   notConnected: '일기 AI 도움에 연결된 AI 서버가 없습니다.',
   misconfigured: 'AI 서버 설정을 확인해야 합니다.',
   adminHint: '관리자 페이지 › AI 및 서버 제어판 › AI 연결에서 ‘일기 도움’을 서버에 연결하고 켜 주세요.',
+  toneUnavailable: label => `‘${label}’는 지금 쓸 수 없습니다. 다른 분위기를 골라 주세요.`,
+  toneAdminHint: '관리자 페이지 › AI 및 서버 제어판 › AI 연결에서 ‘일기 도움 · 진하게 전용’의 서버 설정을 확인하거나 꺼 주세요.',
+  toneRefused: '고른 분위기는 지금 쓸 수 없습니다. 다른 분위기를 골라 주세요.',
+  keepNotice: '초안은 확인한 뒤에만 일기에 들어갑니다. 입력한 내용은 이 브라우저에만 임시 보관됩니다.',
   storageFailed: '이 브라우저에 입력을 보관하지 못했습니다.',
   blockedByConflict: '먼저 위의 저장 충돌을 해결해 주세요.',
   appendTooLong: '일기는 16,000자까지 쓸 수 있습니다. 초안을 줄이거나 ‘전체 바꾸기’를 사용해 주세요.',
@@ -79,7 +85,7 @@ export const ASSIST_COPY = Object.freeze({
   confirmTitle: '일기 전체를 바꿀까요?',
   confirmLabel: '전체 바꾸기',
   confirmMessage: (chars, linkCount) => `지금 쓴 일기 ${chars.toLocaleString('ko-KR')}자를 AI 초안으로 바꿉니다.${linkCount > 0 ? ` 연결된 기록 ${linkCount}개도 해제됩니다.` : ''} 바꾼 직후에는 ‘되돌리기’로 되돌릴 수 있습니다.`,
-  errKeywordNeeded: '키워드를 하나 이상 입력해 주세요.',
+  errInputNeeded: '전체 메모나 키워드 중 하나는 입력해 주세요.',
   errKeywordFirst: '키워드를 먼저 입력해 주세요.',
   retryWait: seconds => `${formatRetryAfter(seconds)} 뒤에 다시 시도할 수 있습니다.`,
   moved: (from, to) => `키워드 ${from}${josaEulReul(from)} ${to}번째로 옮겼습니다.`,
@@ -121,7 +127,7 @@ const newRow = (text = '', detail = '') => ({ id: ++rowSeq, text, detail })
 
 export function createAssistForm() {
   return {
-    keywords: Array.from({ length: DIARY_ASSIST_LIMITS.minRows }, () => newRow()),
+    keywords: [],
     notes: '', mode: 'NEW', tone: 'PLAIN', length: 'MEDIUM',
     includeItems: false, selectedItemKeys: [], includeAmounts: false, includeExistingText: false,
   }
@@ -131,7 +137,7 @@ export function addKeywordRow(form) {
   return { ...form, keywords: [...form.keywords, newRow()] }
 }
 export function removeKeywordRow(form, index) {
-  if (form.keywords.length <= DIARY_ASSIST_LIMITS.minRows || index < 0 || index >= form.keywords.length) return form
+  if (index < 0 || index >= form.keywords.length) return form
   return { ...form, keywords: form.keywords.filter((_, i) => i !== index) }
 }
 export function moveKeywordRow(form, index, delta) {
@@ -151,7 +157,8 @@ export function validateAssistForm(form, { editorText = '' } = {}) {
     if (hasText) filled++
     else if (hasDetail) errors[`keywords.${index}.text`] = ASSIST_COPY.errKeywordFirst
   })
-  if (!filled && !Object.keys(errors).length) errors['keywords.0.text'] = ASSIST_COPY.errKeywordNeeded
+  // The memo or one keyword is enough; a detail without its keyword is reported on that row first.
+  if (!filled && !Object.keys(errors).length && !String(form.notes ?? '').trim()) errors.notes = ASSIST_COPY.errInputNeeded
   if (form.mode === 'CONTINUE' && !String(editorText ?? '').trim()) errors.mode = ASSIST_COPY.continueNeedsText
   return { ok: !Object.keys(errors).length, errors, firstErrorKey: Object.keys(errors)[0] ?? null }
 }
@@ -236,9 +243,11 @@ export function parseAssistState(raw) {
   try { value = JSON.parse(raw) } catch { return null }
   if (!value || typeof value !== 'object' || value.v !== 1 || !Array.isArray(value.keywords)) return null
   const pick = (candidate, list, fallback) => list.some(item => item.value === candidate) ? candidate : fallback
-  const keywords = value.keywords.slice(0, DIARY_ASSIST_LIMITS.maxRows)
+  // Blank rows are not kept (earlier versions always saved at least two); a row with only a detail is.
+  const keywords = value.keywords
+    .filter(row => String(row?.text ?? '').trim() || String(row?.detail ?? '').trim())
+    .slice(0, DIARY_ASSIST_LIMITS.maxRows)
     .map(row => newRow(clip(row?.text, DIARY_ASSIST_LIMITS.keywordMax), clip(row?.detail, DIARY_ASSIST_LIMITS.detailMax)))
-  while (keywords.length < DIARY_ASSIST_LIMITS.minRows) keywords.push(newRow())
   return {
     savedAt: Number(value.savedAt) || 0,
     lastDraft: typeof value.lastDraft === 'string' ? clip(value.lastDraft, DIARY_ASSIST_LIMITS.draftKeepMax) : '',
@@ -300,6 +309,8 @@ export function assistErrorMessage(error, { timedOut = false } = {}) {
     const serverMessage = typeof details.message === 'string' && details.message.trim() ? details.message.trim() : ''
     return { message: serverMessage || ASSIST_ERROR_COPY[code], retryAfterSeconds: null, code, field }
   }
+  // Only the chosen tone is refused: the other tones still work.
+  if (code === 'DIARY_ASSIST_NOT_CONNECTED' && field === 'tone') return { message: ASSIST_COPY.toneRefused, retryAfterSeconds, code, field }
   return { message: render(ASSIST_ERROR_COPY[code]), retryAfterSeconds, code, field }
 }
 
@@ -309,7 +320,7 @@ export function assistFieldToErrorKey(field, rowIndexes = null) {
   if (typeof field !== 'string' || !field) return null
   const keyword = /^keywords\[(\d+)\]\.(text|detail)$/.exec(field)
   if (keyword) return `keywords.${rowIndexes ? rowIndexes[Number(keyword[1])] ?? keyword[1] : keyword[1]}.${keyword[2]}`
-  if (field === 'keywords') return 'keywords.0.text'
+  if (field === 'keywords') return null // there may be no row at all: the alert alone reports it
   if (field === 'notes' || field === 'mode') return field
   if (field === 'existingText') return 'mode'
   return null

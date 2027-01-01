@@ -10,5 +10,5 @@ public record DiaryAssistLimits(
         int maxItems,
         int existingTextMaxLength
 ) {
-    public static final DiaryAssistLimits DEFAULT = new DiaryAssistLimits(2, 12, 40, 300, 1000, 30, 16000);
+    public static final DiaryAssistLimits DEFAULT = new DiaryAssistLimits(0, 12, 40, 300, 4000, 30, 16000);
 }

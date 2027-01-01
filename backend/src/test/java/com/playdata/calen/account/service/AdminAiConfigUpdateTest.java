@@ -331,6 +331,83 @@ class AdminAiConfigUpdateTest {
     }
 
     @Test
+    void savesAndReloadsIntenseConnection() {
+        setUp();
+        var base = server(KEY_A, "A", "lmstudio", "base-model", "http://127.0.0.1:1");
+        var dedicated = withKey(server(KEY_B, "B", "lmstudio", "auto", "http://127.0.0.1:2"), "test-key", false);
+        var requested = features(null, null, null, server(KEY_A, "", true));
+        requested.put("diary-intense", server(KEY_B, "intense-model", true));
+        int connected = service.updateAiConfig(new AdminAiConfigUpdateRequest(shared(true, "127.0.0.1"), List.of(base, dedicated), requested));
+
+        assertThat(connected).isEqualTo(2);
+        assertThat(setting("ai.routing.connection.diary")).isEqualTo(KEY_A);
+        assertThat(setting("ai.routing.connection.diary-intense")).isEqualTo(KEY_B);
+        assertThat(setting("ai.routing.model.diary-intense")).isEqualTo("intense-model");
+        assertThat(setting("ai.routing.enabled.diary-intense")).isEqualTo("true");
+        assertThat(setting("ai.feature.diary-intense.base-url")).isEqualTo("http://127.0.0.1:2");
+        assertThat(setting("ai.feature.diary-intense.model")).isEqualTo("intense-model");
+        assertThat(setting("ai.feature.diary-intense.enabled")).isEqualTo("true");
+        assertThat(setting("ai.feature.diary.base-url")).isEqualTo("http://127.0.0.1:1");
+        assertThat(properties.featureConfig(LedgerAiFeature.DIARY_ASSIST).model()).isEqualTo("base-model");
+
+        var snapshot = service.getSnapshot();
+        assertThat(snapshot.ai().diaryAssistIntense().enabled()).isTrue();
+        assertThat(snapshot.ai().diaryAssistIntense().model()).isEqualTo("intense-model");
+        assertThat(snapshot.ai().diaryAssistIntense().baseUrl()).isEqualTo("http://127.0.0.1:2");
+        assertThat(snapshot.ai().diaryAssist().baseUrl()).isEqualTo("http://127.0.0.1:1");
+        assertThat(snapshot.ai().featureConnections()).containsEntry("diary", KEY_A).containsEntry("diary-intense", KEY_B);
+        assertThat(snapshot.ai().featureModels()).containsEntry("diary-intense", "intense-model");
+        assertThat(snapshot.ai().featureEnabled()).containsEntry("diary-intense", true);
+        assertThat(snapshot.diaryIntenseAiServer().baseUrl()).isEqualTo("http://127.0.0.1:2");
+
+        // survives a restart
+        var reloaded = new LedgerAiAnalysisProperties();
+        create(jdbc, reloaded).initializePersistedSettings();
+        var config = reloaded.featureConfig(LedgerAiFeature.DIARY_ASSIST_INTENSE);
+        assertThat(reloaded.getDiaryIntense().isEnabled()).isTrue();
+        assertThat(config.baseUrl()).isEqualTo("http://127.0.0.1:2");
+        assertThat(config.model()).isEqualTo("intense-model");
+        assertThat(config.apiKey()).isEqualTo("test-key");
+        assertThat(reloaded.featureConfig(LedgerAiFeature.DIARY_ASSIST).baseUrl()).isEqualTo("http://127.0.0.1:1");
+    }
+
+    @Test
+    void oldSettingsLoadWithIntenseOff() {
+        setUp();
+        Map.of("ai.feature.diary.provider", "lmstudio", "ai.feature.diary.base-url", "http://127.0.0.1:1",
+                        "ai.feature.diary.model", "base-model", "ai.feature.diary.enabled", "true")
+                .forEach((key, value) -> jdbc.update("insert into admin_ops_control_settings (setting_key, setting_value) values (?, ?)", key, value));
+        var reloaded = new LedgerAiAnalysisProperties();
+        var restarted = create(jdbc, reloaded);
+        restarted.initializePersistedSettings();
+
+        assertThat(reloaded.getDiary().isEnabled()).isTrue();
+        assertThat(reloaded.getDiaryIntense().isEnabled()).isFalse();
+        var snapshot = restarted.getSnapshot();
+        assertThat(snapshot.ai().diaryAssistIntense().enabled()).isFalse();
+        assertThat(snapshot.ai().featureConnections()).containsEntry("diary-intense", "");
+        assertThat(snapshot.ai().featureEnabled()).containsEntry("diary-intense", false).containsEntry("diary", true);
+        assertThat(snapshot.diaryIntenseAiServer().reachable()).isFalse();
+    }
+
+    @Test
+    void legacyFeatureEndpointAcceptsIntense() {
+        setUp();
+        var request = new com.playdata.calen.account.dto.AdminAiControlUpdateRequest(
+                null, "lmstudio", "intense-model", null, null, null, null,
+                "http://127.0.0.1:1", "/v1/chat/completions", "/v1/models", null, null,
+                null, null, null, null, null,
+                null, null, null, null, null,
+                "diary-intense", null, null, null, null, null, null, null, null);
+        service.updateAi(request);
+        assertThat(properties.getDiaryIntense().isEnabled()).isTrue();
+        assertThat(properties.getDiaryIntense().getModel()).isEqualTo("intense-model");
+        assertThat(setting("ai.feature.diary-intense.model")).isEqualTo("intense-model");
+        assertThat(properties.getDiary().isEnabled()).isFalse();
+        assertThat(LedgerAiFeature.from("diary-assist-intense")).isEqualTo(LedgerAiFeature.DIARY_ASSIST_INTENSE);
+    }
+
+    @Test
     void probeRefusesDisallowedHostWithoutNetwork() {
         setUp();
         var result = service.probeAiCandidate(new AdminAiProbeRequest(null, "lmstudio", "http://other.example.test:1234", "/v1/models", null, true, "localhost"));
@@ -415,13 +492,16 @@ class AdminAiConfigUpdateTest {
         http.start();
         try {
             var s = server(KEY_A, "A", "lmstudio", "m1", "http://127.0.0.1:" + http.getAddress().getPort());
-            service.updateAiConfig(new AdminAiConfigUpdateRequest(shared(true, "127.0.0.1"), List.of(s),
-                    features(server(KEY_A, "", true), server(KEY_A, "", true), server(KEY_A, "", true), server(KEY_A, "", true))));
+            var requested = features(server(KEY_A, "", true), server(KEY_A, "", true), server(KEY_A, "", true), server(KEY_A, "", true));
+            requested.put("diary-intense", server(KEY_A, "", true));
+            service.updateAiConfig(new AdminAiConfigUpdateRequest(shared(true, "127.0.0.1"), List.of(s), requested));
             var snapshot = service.getSnapshot();
             assertThat(hits).hasValue(1);
             assertThat(snapshot.aiServer().reachable()).isTrue();
             assertThat(snapshot.diaryAiServer().reachable()).isTrue();
-            assertThat(snapshot.diaryAiServer().message()).contains("Diary assist").doesNotContain("Ledger AI analysis");
+            assertThat(snapshot.diaryAiServer().message()).contains("Diary assist").doesNotContain("Ledger AI analysis").doesNotContain("(intense)");
+            assertThat(snapshot.diaryIntenseAiServer().reachable()).isTrue();
+            assertThat(snapshot.diaryIntenseAiServer().message()).startsWith("Diary assist (intense) server").doesNotContain("Ledger AI analysis");
             assertThat(snapshot.imageAiServer().message()).contains("Image analysis");
             assertThat(snapshot.excelAiServer().models()).containsExactly("m1");
         } finally {

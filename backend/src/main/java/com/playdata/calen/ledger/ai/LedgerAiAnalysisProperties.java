@@ -36,6 +36,7 @@ public class LedgerAiAnalysisProperties {
     private LedgerAiFeatureSettings image = new LedgerAiFeatureSettings();
     private LedgerAiFeatureSettings excel = new LedgerAiFeatureSettings();
     private LedgerAiFeatureSettings diary = LedgerAiFeatureSettings.disabledByDefault();
+    private LedgerAiFeatureSettings diaryIntense = LedgerAiFeatureSettings.disabledByDefault();
 
     public boolean isEnabled() {
         return enabled;
@@ -269,6 +270,14 @@ public class LedgerAiAnalysisProperties {
         this.diary = diary == null ? LedgerAiFeatureSettings.disabledByDefault() : diary;
     }
 
+    public LedgerAiFeatureSettings getDiaryIntense() {
+        return diaryIntense;
+    }
+
+    public void setDiaryIntense(LedgerAiFeatureSettings diaryIntense) {
+        this.diaryIntense = diaryIntense == null ? LedgerAiFeatureSettings.disabledByDefault() : diaryIntense;
+    }
+
     /**
      * Feature profiles fall back to the legacy global properties so existing
      * deployments keep working until an administrator saves a feature profile.
@@ -279,6 +288,7 @@ public class LedgerAiAnalysisProperties {
             case IMAGE_ANALYSIS -> image;
             case EXCEL_IMPORT -> excel;
             case DIARY_ASSIST -> diary;
+            case DIARY_ASSIST_INTENSE -> diaryIntense;
         };
     }
 
@@ -320,6 +330,7 @@ public class LedgerAiAnalysisProperties {
             case IMAGE_ANALYSIS -> "Image analysis";
             case EXCEL_IMPORT -> "Excel AI import";
             case DIARY_ASSIST -> "Diary assist";
+            case DIARY_ASSIST_INTENSE -> "Diary assist (intense)";
         };
         if (!enabled) {
             return label + " is disabled.";

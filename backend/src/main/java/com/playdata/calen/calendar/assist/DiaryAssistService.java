@@ -7,6 +7,7 @@ import com.playdata.calen.ledger.ai.LedgerAiFeature;
 import com.playdata.calen.ledger.ai.LedgerAiFeatureConfig;
 import com.playdata.calen.ledger.ai.LedgerAiProvider;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,18 +47,30 @@ public class DiaryAssistService {
 
     public DiaryAssistStatusResponse status(boolean admin) {
         String reason = reason();
-        return new DiaryAssistStatusResponse(READY.equals(reason), reason, admin, DiaryAssistLimits.DEFAULT);
+        boolean available = READY.equals(reason);
+        List<String> unavailableTones = available
+                ? Arrays.stream(DiaryAssistInput.Tone.values())
+                        .filter(tone -> !READY.equals(reason(DiaryAssistConnection.forTone(tone, aiProperties))))
+                        .map(Enum::name)
+                        .toList()
+                : List.of();
+        return new DiaryAssistStatusResponse(available, reason, admin, DiaryAssistLimits.DEFAULT, unavailableTones);
     }
 
+    /** State of the base diary-assist connection; diary assist as a whole (place suggestions too) depends on it. */
     String reason() {
-        if (!aiProperties.isEnabled() || !aiProperties.featureSettings(LedgerAiFeature.DIARY_ASSIST).isEnabled()) {
+        return reason(LedgerAiFeature.DIARY_ASSIST);
+    }
+
+    private String reason(LedgerAiFeature feature) {
+        if (!aiProperties.isEnabled() || !aiProperties.featureSettings(feature).isEnabled()) {
             return DISABLED;
         }
-        LedgerAiFeatureConfig config = aiProperties.featureConfig(LedgerAiFeature.DIARY_ASSIST);
+        LedgerAiFeatureConfig config = aiProperties.featureConfig(feature);
         if (config.provider() == LedgerAiProvider.N8N || config.baseUrl() == null || config.baseUrl().isBlank()) {
             return NOT_CONNECTED;
         }
-        if (!aiProperties.isFeatureConfigured(LedgerAiFeature.DIARY_ASSIST)) {
+        if (!aiProperties.isFeatureConfigured(feature)) {
             return MISCONFIGURED;
         }
         return READY;
@@ -73,10 +86,14 @@ public class DiaryAssistService {
         if (!READY.equals(reason)) {
             throw DiaryAssistException.notConnected();
         }
+        LedgerAiFeature connection = DiaryAssistConnection.forTone(input.tone(), aiProperties);
+        if (!READY.equals(reason(connection))) {
+            throw DiaryAssistException.toneUnavailable();
+        }
         try (DiaryAssistRateLimiter.Admission ignored = rateLimiter.acquire(owner)) {
             List<ContextItem> items = contextLoader.load(owner, date, input.items(), input.includeAmounts());
             Prompt prompt = promptBuilder.build(date, input, items);
-            String text = aiClient.generate(prompt);
+            String text = aiClient.generate(connection, prompt);
             return new DiaryAssistResponse(text, items.size());
         }
     }

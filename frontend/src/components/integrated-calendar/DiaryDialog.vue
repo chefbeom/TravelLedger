@@ -527,8 +527,8 @@ html body .app-shell .integrated-calendar .diary-banner:not(#ic-diary-boost) { b
 .diary__workspace { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .diary__workspace[data-layout='editor'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'main'; }
 .diary__workspace[data-layout='map-editor'] { grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr); grid-template-areas: 'map main'; }
-.diary__workspace[data-layout='editor-assist'] { grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); grid-template-areas: 'main assist'; }
-.diary__workspace[data-layout='map-editor-assist'] { grid-template-columns: minmax(18rem, 22rem) minmax(24rem, 1fr) minmax(20rem, 24rem); grid-template-areas: 'map main assist'; }
+.diary__workspace[data-layout='editor-assist'] { grid-template-columns: minmax(0, 1fr) minmax(22rem, 30rem); grid-template-areas: 'main assist'; }
+.diary__workspace[data-layout='map-editor-assist'] { grid-template-columns: minmax(18rem, 22rem) minmax(24rem, 1fr) minmax(20rem, 28rem); grid-template-areas: 'map main assist'; }
 .diary__workspace[data-layout='step-map'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'map'; }
 .diary__workspace[data-layout='step-assist'] { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'assist'; }
 .diary__body { grid-area: main; }

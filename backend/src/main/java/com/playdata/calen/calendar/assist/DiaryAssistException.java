@@ -33,6 +33,11 @@ public class DiaryAssistException extends RuntimeException {
         return new DiaryAssistException(HttpStatus.SERVICE_UNAVAILABLE, "DIARY_ASSIST_NOT_CONNECTED", "일기 AI 도움에 연결된 AI 서버가 없습니다.", null, null);
     }
 
+    /** The base connection is ready but the one this tone needs is not. */
+    public static DiaryAssistException toneUnavailable() {
+        return new DiaryAssistException(HttpStatus.SERVICE_UNAVAILABLE, "DIARY_ASSIST_NOT_CONNECTED", "고른 분위기는 지금 쓸 수 없습니다. 다른 분위기를 골라 주세요.", null, "tone");
+    }
+
     public static DiaryAssistException rateLimited(int retryAfterSeconds) {
         return new DiaryAssistException(HttpStatus.TOO_MANY_REQUESTS, "DIARY_ASSIST_RATE_LIMITED", "요청이 많습니다. 잠시 후 다시 시도해 주세요.", retryAfterSeconds, null);
     }

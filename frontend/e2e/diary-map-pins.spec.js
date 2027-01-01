@@ -541,7 +541,7 @@ test('inserting an AI draft offers a place search', async ({ page }, info) => {
   const dialog = await openDiary(page)
   await assistToggle(dialog).click()
   const panel = assistPanel(dialog)
-  await panel.getByRole('textbox', { name: '키워드 1', exact: true }).fill('동네 빵집')
+  await panel.getByRole('textbox', { name: '전체 메모', exact: true }).fill('동네 빵집')
   await panel.getByRole('button', { name: '초안 만들기' }).click()
   await panel.getByRole('button', { name: '일기에 넣기' }).click()
   const applied = dialog.locator('.diary-assist-applied')

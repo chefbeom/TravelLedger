@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   AI_FEATURES, AI_SERVER_LIMIT, LEGACY_CANDIDATES_STORAGE_KEY, LEGACY_PRESETS_STORAGE_KEY,
   appendAllowedHost, buildAiConfigPayload, buildProbePayload, clearLegacyPresetStorage, createAiConfigDraft, createServerDraft,
-  diffAiConfig, featureStatus, formatProbeResult, hostOf, keepOptionFor, mapServerFieldErrors, mergeLegacyImports, parseHosts,
+  diffAiConfig, featureNotice, featureStatus, formatProbeResult, hostOf, keepOptionFor, mapServerFieldErrors, mergeLegacyImports, parseHosts,
   pendingLegacyImports, providerChangePatch, readLegacyLocalPresets, serverErrorKeyToDraftKey, validateAiConfig,
 } from '../../src/lib/adminAiConfig.js'
 
@@ -32,15 +32,23 @@ function snapshot(overrides = {}) {
       readTimeoutSeconds: 600,
       routingConfigured: true,
       candidateServers: [candidate],
-      featureConnections: { ledger: 'existing', image: '', excel: '', diary: '' },
+      featureConnections: { ledger: 'existing', image: '', excel: '', diary: '', 'diary-intense': '' },
       featureModels: {},
       featureEnabled: {},
       imageAnalysis: { enabled: true, configured: true, provider: 'lmstudio', model: 'auto' },
       excelImport: { enabled: false, configured: false },
       diaryAssist: { enabled: false, configured: false },
+      diaryAssistIntense: { enabled: false, configured: false },
       ...overrides,
     },
   }
+}
+
+/** What a server without the dedicated diary connection sends. */
+function olderSnapshot(overrides = {}) {
+  const value = snapshot({ featureConnections: { ledger: 'existing', image: '', excel: '', diary: '' }, ...overrides })
+  delete value.ai.diaryAssistIntense
+  return value
 }
 
 function validDraft() {
@@ -58,6 +66,7 @@ test('createAiConfigDraft follows the documented example', () => {
   assert.deepEqual(draft.features.image, { source: 'KEEP', serverKey: null, model: '', enabled: true })
   assert.deepEqual(draft.features.excel, { source: 'NONE', serverKey: null, model: '', enabled: false })
   assert.deepEqual(draft.features.diary, { source: 'NONE', serverKey: null, model: '', enabled: false })
+  assert.deepEqual(draft.features['diary-intense'], { source: 'NONE', serverKey: null, model: '', enabled: false })
   assert.equal(draft.shared.connectTimeoutSeconds, 3)
 })
 
@@ -75,9 +84,10 @@ test('createAiConfigDraft keeps legacy deployments connected through KEEP', () =
     },
   }
   const draft = createAiConfigDraft(legacy)
-  assert.deepEqual(['ledger', 'image', 'excel', 'diary'].map((key) => draft.features[key].source), ['KEEP', 'KEEP', 'KEEP', 'NONE'])
+  assert.deepEqual(['ledger', 'image', 'excel', 'diary', 'diary-intense'].map((key) => draft.features[key].source), ['KEEP', 'KEEP', 'KEEP', 'NONE', 'NONE'])
   assert.equal(keepOptionFor('ledger', legacy).label, '기존 설정 유지 (LM Studio · qwen)')
   assert.equal(keepOptionFor('diary', legacy), null)
+  assert.equal(keepOptionFor('diary-intense', legacy), null)
   assert.equal(keepOptionFor('ledger', snapshot()), null)
 })
 
@@ -178,7 +188,7 @@ test('validateAiConfig checks feature connections', () => {
   assert.equal(Object.keys(errors)[0].startsWith('features.'), true, 'feature errors come first (document order)')
 })
 
-test('buildAiConfigPayload trims, nulls blank keys and always sends four features', () => {
+test('buildAiConfigPayload trims, nulls blank keys and always sends five features', () => {
   const draft = validDraft()
   draft.servers[0].apiKey = '  '
   draft.servers[0].title = ' 기존 서버 '
@@ -190,7 +200,8 @@ test('buildAiConfigPayload trims, nulls blank keys and always sends four feature
   assert.equal(payload.servers[0].title, '기존 서버')
   assert.equal(payload.servers[0].clearApiKey, false)
   assert.equal(payload.shared.allowedProviderHosts, 'localhost,old.example.test')
-  assert.deepEqual(Object.keys(payload.features), ['ledger', 'image', 'excel', 'diary'])
+  assert.deepEqual(Object.keys(payload.features), ['ledger', 'image', 'excel', 'diary', 'diary-intense'])
+  assert.deepEqual(payload.features['diary-intense'], { source: 'NONE', serverKey: null, model: '', enabled: false })
   assert.deepEqual(payload.features.diary, { source: 'SERVER', serverKey: 'existing', model: 'qwen', enabled: true })
   assert.deepEqual(payload.features.excel, { source: 'NONE', serverKey: null, model: '', enabled: false })
   assert.deepEqual(payload.features.image, { source: 'KEEP', serverKey: null, model: '', enabled: true })
@@ -199,7 +210,53 @@ test('buildAiConfigPayload trims, nulls blank keys and always sends four feature
   draft.servers[0].clearApiKey = true
   assert.equal(buildAiConfigPayload(draft).servers[0].apiKey, null)
   assert.equal(buildAiConfigPayload(draft).servers[0].clearApiKey, true)
-  assert.equal(AI_FEATURES.length, 4)
+  assert.equal(AI_FEATURES.length, 5)
+})
+
+test('both diary connections start off and the other three do not', () => {
+  assert.deepEqual(AI_FEATURES.filter((feature) => feature.startsOff).map((feature) => feature.key), ['diary', 'diary-intense'])
+})
+
+test('changing another feature leaves the dedicated diary connection as saved', () => {
+  const saved = snapshot({
+    featureConnections: { ledger: 'existing', image: '', excel: '', diary: '', 'diary-intense': 'existing' },
+    featureModels: { 'diary-intense': 'intense-model' },
+    featureEnabled: { 'diary-intense': true },
+    diaryAssistIntense: { enabled: true, configured: true },
+  })
+  const base = createAiConfigDraft(saved)
+  const draft = structuredClone(base)
+  draft.features.ledger.model = 'model-b'
+  assert.deepEqual([...diffAiConfig(base, draft).changedFeatures], ['ledger'])
+  assert.deepEqual(buildAiConfigPayload(draft).features['diary-intense'], { source: 'SERVER', serverKey: 'existing', model: 'intense-model', enabled: true })
+})
+
+test('a snapshot from an older server loads and saves without the dedicated diary key', () => {
+  const base = createAiConfigDraft(olderSnapshot())
+  assert.deepEqual(base.features['diary-intense'], { source: 'NONE', serverKey: null, model: '', enabled: false })
+  assert.deepEqual(base.features.ledger, { source: 'SERVER', serverKey: 'existing', model: '', enabled: true })
+  const draft = structuredClone(base)
+  draft.features.ledger.model = 'model-b'
+  assert.equal(diffAiConfig(base, draft).count, 1)
+  assert.deepEqual(Object.keys(buildAiConfigPayload(draft).features), ['ledger', 'image', 'excel', 'diary'])
+  // A connection the admin did choose is sent, so the server can say it does not support it.
+  draft.features['diary-intense'] = { source: 'SERVER', serverKey: 'existing', model: '', enabled: false }
+  assert.equal(buildAiConfigPayload(draft).features['diary-intense'].source, 'SERVER')
+})
+
+test('featureNotice speaks up only when the dedicated connection is on without the diary connection', () => {
+  const on = { source: 'SERVER', serverKey: 'existing', model: '', enabled: true }
+  const off = { ...on, enabled: false }
+  const none = { source: 'NONE', serverKey: null, model: '', enabled: false }
+  const notice = '‘일기 도움’이 꺼져 있어 이 연결은 쓰이지 않습니다. ‘일기 도움’을 먼저 켜 주세요.'
+  const draft = (diary, intense) => ({ features: { diary, 'diary-intense': intense } })
+  assert.equal(featureNotice('diary-intense', draft(off, on)), notice)
+  assert.equal(featureNotice('diary-intense', draft(none, on)), notice)
+  assert.equal(featureNotice('diary-intense', draft(on, on)), '')
+  assert.equal(featureNotice('diary-intense', draft({ ...on, source: 'KEEP', serverKey: null }, on)), '')
+  assert.equal(featureNotice('diary-intense', draft(off, off)), '')
+  assert.equal(featureNotice('diary-intense', draft(off, none)), '')
+  assert.equal(featureNotice('diary', draft(off, on)), '')
 })
 
 test('buildProbePayload sends the draft endpoint and shared allowlist, never the saved key', () => {

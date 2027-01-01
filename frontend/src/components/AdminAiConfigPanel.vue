@@ -14,6 +14,7 @@ import {
   createServerDraft,
   diffAiConfig,
   featureConfigFor,
+  featureNotice,
   featureStatus,
   formatProbeResult,
   hostOf,
@@ -213,8 +214,8 @@ function setFeatureServer(featureKey, value) {
     feature.source = 'SERVER'
     feature.serverKey = value
     if (changedServer) feature.model = ''
-    // Diary assist sends private text, so only the admin's own click turns it on.
-    if (was !== 'SERVER') feature.enabled = featureKey !== 'diary'
+    // The diary connections send private text, so only the admin's own click turns them on.
+    if (was !== 'SERVER') feature.enabled = !AI_FEATURES.find((item) => item.key === featureKey)?.startsOff
   }
 }
 
@@ -629,6 +630,7 @@ const mobileEditing = computed(() => isMobile.value && editingIndex.value >= 0)
                     <p v-if="featureError(feature.key, 'serverKey')" class="admin-ai-error">{{ featureError(feature.key, 'serverKey') }}</p>
                     <p v-if="featureError(feature.key, 'model')" class="admin-ai-error">{{ featureError(feature.key, 'model') }}</p>
                     <p v-if="featureProbe(feature.key)" class="admin-ai-probe" :data-tone="featureProbe(feature.key).ui?.tone" role="status">{{ featureProbe(feature.key).state === 'loading' ? '테스트 중…' : featureProbe(feature.key).ui?.text }}</p>
+                    <p v-if="featureNotice(feature.key, draft)" class="admin-ai-probe" data-tone="warn">{{ featureNotice(feature.key, draft) }}</p>
                     <p v-if="feature.hint" class="admin-ai-config__hint">{{ feature.hint }}</p>
                   </td>
                 </tr>
@@ -694,6 +696,7 @@ const mobileEditing = computed(() => isMobile.value && editingIndex.value >= 0)
               <p v-if="featureError(feature.key, 'serverKey')" class="admin-ai-error">{{ featureError(feature.key, 'serverKey') }}</p>
               <p v-if="featureError(feature.key, 'model')" class="admin-ai-error">{{ featureError(feature.key, 'model') }}</p>
               <p v-if="featureProbe(feature.key)" class="admin-ai-probe" :data-tone="featureProbe(feature.key).ui?.tone" role="status">{{ featureProbe(feature.key).state === 'loading' ? '테스트 중…' : featureProbe(feature.key).ui?.text }}</p>
+              <p v-if="featureNotice(feature.key, draft)" class="admin-ai-probe" data-tone="warn">{{ featureNotice(feature.key, draft) }}</p>
               <p v-if="feature.hint" class="admin-ai-config__hint">{{ feature.hint }}</p>
             </li>
           </ul>
@@ -817,7 +820,7 @@ const mobileEditing = computed(() => isMobile.value && editingIndex.value >= 0)
 
 <style scoped>
 .admin-ai-config { --admin-ai-warn: #b45309; --admin-ai-on: #ffffff; display: grid; gap: 1.25rem; min-width: 0; align-content: start; }
-:global(:root[data-theme='toss']) .admin-ai-config { --admin-ai-warn: #fbbf24; --admin-ai-on: #06210f; }
+:global(:root[data-theme='toss'] .admin-ai-config) { --admin-ai-warn: #fbbf24; --admin-ai-on: #06210f; }
 .admin-ai-config h3 { margin: 0; font-size: 1.05rem; }
 .admin-ai-config__section { display: grid; gap: 0.75rem; min-width: 0; }
 .admin-ai-config__section-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
@@ -838,7 +841,7 @@ const mobileEditing = computed(() => isMobile.value && editingIndex.value >= 0)
 .admin-ai-config__table th:nth-child(5) { width: 9.5rem; }
 .admin-ai-config__table th:nth-child(6) { width: 7rem; }
 .admin-ai-config__table td .button { white-space: nowrap; padding-inline: 0.6rem; width: 100%; }
-.admin-ai-config__feature-name { font-weight: 700; }
+.admin-ai-config__feature-name { font-weight: 700; word-break: keep-all; }
 .admin-ai-config__table select, .admin-ai-config__table input[type='text'], .admin-ai-config__card select, .admin-ai-config__card input[type='text'],
 .admin-ai-config__shared textarea, .admin-ai-config__shared input[type='number'] { width: 100%; box-sizing: border-box; min-height: 2.75rem; min-width: 0; }
 .admin-ai-config__row-extra td { padding-top: 0; padding-bottom: 0.6rem; }

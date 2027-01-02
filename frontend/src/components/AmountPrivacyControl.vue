@@ -18,8 +18,9 @@ const covering = ref(false)
 // The phone condition of styles/mobileUsability.css. Wider screens keep the button floating as it was.
 const PHONE_QUERY = '(max-width: 760px), (max-width: 1100px) and (max-height: 500px), (max-width: 1100px) and (pointer: coarse)'
 const modalSelector = 'dialog:modal, [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
-// The admin and drive dialogs carry the shared class but no dialog role.
-const phoneModalSelector = `${modalSelector}, .travel-modal__dialog`
+// The admin and drive dialogs carry the shared class but no dialog role. The widget editor of the ledger
+// is not modal, but on a phone it fills the bottom of the screen, where the button lay on its last button.
+const phoneModalSelector = `${modalSelector}, .travel-modal__dialog, .calendar-inline-editor`
 const isModalMutation = createModalMutationFilter(`dialog, ${phoneModalSelector}`)
 let observer
 let sizeObserver

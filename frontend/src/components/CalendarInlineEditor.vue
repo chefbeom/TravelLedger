@@ -41,7 +41,7 @@ function place() {
 function outside(event) {
   if (props.editor && !root.value?.contains(event.target) && !props.editor.anchor?.contains(event.target) && !event.target.closest?.('[data-inline-editor-trigger]')) emit('close')
 }
-watch(() => props.editor, async value => { if (value) { await nextTick(); place(); root.value?.querySelector('input, select, button')?.focus() } })
+watch(() => props.editor, async value => { if (value) { await nextTick(); place(); root.value?.querySelector('header > .button')?.focus() } })
 watch(() => [props.widget?.cardColumns, props.widget?.cardRows, props.widget?.kind, props.mobile], () => nextTick(place))
 onMounted(() => { window.addEventListener('resize', place); window.addEventListener('scroll', place, true); document.addEventListener('pointerdown', outside, true) })
 onBeforeUnmount(() => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); document.removeEventListener('pointerdown', outside, true) })

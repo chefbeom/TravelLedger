@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { expectTextContrast } from './fixtures/contrast.js'
 import { setTheme } from './fixtures/screenMode.js'
 
 const canvas = page => page.locator('.calendar-dashboard')
@@ -130,6 +131,7 @@ test('direct content controls update payment totals, goals and graph series, whi
   await inspector.getByLabel('지난 기간 비교선', { exact: true }).check()
   await expect(widget(page, 0).locator('polyline.household-aggregate-chart__line--income')).toHaveCount(0)
   await expect(widget(page, 0).locator('polyline.household-aggregate-chart__line--expense')).toHaveCount(2)
+  await expectTextContrast(inspector.getByRole('button', { name: '삭제', exact: true }), 3)
   await inspector.getByRole('button', { name: '편집 계속하기' }).click()
   const title = widget(page, 0).getByRole('textbox', { name: '위젯 제목 직접 수정', exact: true })
   await title.fill('직접 타이핑한 제목')

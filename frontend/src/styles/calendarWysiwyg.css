@@ -204,6 +204,8 @@ html body .app-shell.app-shell .calendar-dashboard .household-aggregate-panel[da
 .calendar-inline-editor .button--primary { border-color: var(--brand-readable-strong); background: var(--brand-readable-strong); color: var(--interactive-contrast-text); }
 .calendar-inline-editor .button--primary:is(:hover, :focus-visible) { border-color: var(--brand-readable-strong); background: var(--brand-readable-strong); color: var(--interactive-contrast-text); }
 .calendar-inline-editor .button--danger { color: var(--danger); border-color: var(--danger); background: var(--surface-panel); }
+/* The shared red buttons force white text, which disappeared on this light one. */
+html body .calendar-inline-editor .button.button--danger { color: var(--danger) !important; -webkit-text-fill-color: currentColor !important; text-shadow: none !important; }
 .calendar-inline-editor .button--danger:is(:hover, :focus-visible) { color: var(--danger); border-color: var(--danger); background: var(--surface-panel); }
 .calendar-inline-editor .button:disabled { opacity: .45; cursor: not-allowed; }
 .calendar-inline-editor :focus-visible { outline: 2px solid var(--brand-readable-strong); outline-offset: 2px; }

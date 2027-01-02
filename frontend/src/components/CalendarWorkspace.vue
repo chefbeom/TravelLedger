@@ -2512,7 +2512,12 @@ function updateAggregateGridMeasurements() {
     if (card.classList.contains('household-aggregate-card--chart')) {
       // The chart is in the other column; its flexible preview must not drive
       // the measurement, but leave enough room for the graph and its legend.
-      contentHeight = Math.max(contentHeight, naturalHeight(legend) + 32)
+      // The text column is stretched to the card, so measure from its first to its last line:
+      // its own height would keep a card tall for good once a screen change had made it grow.
+      const textHeight = copy?.firstElementChild
+        ? copy.lastElementChild.getBoundingClientRect().bottom - copy.firstElementChild.getBoundingClientRect().top
+        : 0
+      contentHeight = Math.max(textHeight, naturalHeight(legend) + 32)
     }
     const rows = Math.ceil((contentHeight + verticalPadding + 8 - 0.5) / aggregateCellHeight.value)
     minimumRows[index] = Math.max(1, Math.min(12, rows))

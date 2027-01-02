@@ -46,7 +46,8 @@ public record LedgerEntryResponse(
         String splitPaymentGroupId,
         Integer splitPaymentIndex,
         Integer splitPaymentCount,
-        String installmentInterestType
+        String installmentInterestType,
+        Long receiptAnalysisId
 ) {
     /** Compatibility for existing internal callers and legacy share snapshots. */
     public LedgerEntryResponse(Long id, LocalDate entryDate, LocalTime entryTime, String title, String memo,
@@ -59,6 +60,6 @@ public record LedgerEntryResponse(
                 exchangeRateDate, exchangeRateProvider, entryType, categoryGroupId, categoryGroupName,
                 categoryDetailId, categoryDetailName, paymentMethodId, paymentMethodName, paymentMethodKind,
                 travelPlanId, travelRecordId, false, null, BigDecimal.ZERO, false, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
     }
 }

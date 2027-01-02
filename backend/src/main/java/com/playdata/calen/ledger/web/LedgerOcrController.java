@@ -3,10 +3,14 @@ package com.playdata.calen.ledger.web;
 import com.playdata.calen.account.security.AppUserPrincipal;
 import com.playdata.calen.ledger.dto.LedgerImageAnalysisHistoryResponse;
 import com.playdata.calen.ledger.dto.LedgerImageAnalysisHistoryDeleteResponse;
+import com.playdata.calen.ledger.dto.LedgerEntryRequest;
+import com.playdata.calen.ledger.dto.LedgerImageEntryApprovalResponse;
 import com.playdata.calen.ledger.dto.LedgerImageReviewSummaryResponse;
 import com.playdata.calen.ledger.dto.LedgerOcrAnalyzeResponse;
 import com.playdata.calen.ledger.domain.model.LedgerImageStorageData;
+import com.playdata.calen.ledger.ocr.LedgerImageEntryApprovalService;
 import com.playdata.calen.ledger.ocr.LedgerOcrService;
+import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -33,6 +38,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class LedgerOcrController {
 
     private final LedgerOcrService ledgerOcrService;
+    private final LedgerImageEntryApprovalService entryApprovals;
 
     @PostMapping(value = "/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public LedgerOcrAnalyzeResponse analyzeReceipt(
@@ -145,6 +151,18 @@ public class LedgerOcrController {
     ) {
         return ledgerOcrService.markHistoryEntryApproved(currentUser.userId(), historyId, entryIndex, entryId);
     }
+
+    /** Saves the reviewed entry and marks it approved in one step. Repeating the call does not save it twice. */
+    @PostMapping("/history/{historyId}/entries/{entryIndex}/ledger-entry")
+    public LedgerImageEntryApprovalResponse approveEntry(
+            @AuthenticationPrincipal AppUserPrincipal currentUser,
+            @PathVariable Long historyId,
+            @PathVariable int entryIndex,
+            @Valid @RequestBody LedgerEntryRequest request
+    ) {
+        return entryApprovals.approve(currentUser.userId(), historyId, entryIndex, request);
+    }
+
     @PostMapping("/history/{historyId}/cancel")
     public LedgerImageAnalysisHistoryResponse cancelHistory(
             @AuthenticationPrincipal AppUserPrincipal currentUser,

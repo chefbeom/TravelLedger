@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
+import { withScreenModeButtons } from './fixtures/screenMode.js'
 
 const screenshotDir = path.resolve('artifacts/login-redesign-20261029')
 const mockTile = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
@@ -143,8 +144,8 @@ test('view and theme controls remain available after sign-in', async ({ page }) 
   await page.getByLabel('비밀번호', { exact: true }).fill('not-a-real-password')
   for (const digit of '12345678') await page.getByRole('button', { name: `2차 비밀번호 ${digit}`, exact: true }).click()
   await page.getByRole('button', { name: '로그인', exact: true }).click()
-  await expect(page.locator('.theme-switcher')).toBeVisible()
-  await expect(page.getByRole('button', { name: '다크 테마', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '프로필', exact: true })).toBeVisible()
+  await withScreenModeButtons(page, () => expect(page.getByRole('button', { name: '다크 테마', exact: true })).toBeVisible())
 })
 
 test('short and zoom-equivalent viewports scroll without clipping, including Kakao and dark theme', async ({ page }, testInfo) => {

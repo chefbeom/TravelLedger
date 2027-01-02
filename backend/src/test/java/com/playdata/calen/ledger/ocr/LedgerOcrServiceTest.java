@@ -29,6 +29,8 @@ import com.playdata.calen.ledger.domain.CategoryDetail;
 import com.playdata.calen.ledger.domain.CategoryGroup;
 import com.playdata.calen.ledger.domain.EntryType;
 import com.playdata.calen.ledger.domain.LedgerImageAnalysisRequest;
+import com.playdata.calen.ledger.domain.PaymentMethod;
+import com.playdata.calen.ledger.domain.PaymentMethodKind;
 import com.playdata.calen.ledger.dto.LedgerOcrEntrySuggestionResponse;
 import com.playdata.calen.ledger.dto.LedgerOcrAnalyzeResponse;
 import com.playdata.calen.ledger.domain.model.LedgerImageData.ImageExtraction;
@@ -39,6 +41,7 @@ import com.playdata.calen.ledger.repository.CategoryGroupRepository;
 import com.playdata.calen.ledger.repository.LedgerImageAnalysisRequestRepository;
 import com.playdata.calen.ledger.repository.LedgerEntryRepository;
 import com.playdata.calen.ledger.repository.LedgerEntryRepository.ExistingEntryStyleAggregate;
+import com.playdata.calen.ledger.repository.PaymentMethodRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -92,6 +95,9 @@ class LedgerOcrServiceTest {
     @Mock
     private LedgerEntryRepository ledgerEntryRepository;
 
+    @Mock
+    private PaymentMethodRepository paymentMethodRepository;
+
     private LedgerOcrService service;
 
     @BeforeEach
@@ -122,6 +128,7 @@ class LedgerOcrServiceTest {
                 categoryDetailRepository,
                 new LedgerOcrCategoryWriteFence(appUserService),
                 ledgerEntryRepository,
+                paymentMethodRepository,
                 new ObjectMapper().findAndRegisterModules(),
                 new com.playdata.calen.ledger.application.service.FinalizeLedgerAiJobService(
                         new com.playdata.calen.ledger.adapter.out.persistence.JpaLedgerAiJobStateAdapter(null, imageAnalysisRequestRepository, null)),
@@ -744,6 +751,53 @@ class LedgerOcrServiceTest {
         assertThat(suggestion.entryTime()).isEqualTo(LocalTime.of(15, 15));
         assertThat(suggestion.memo()).contains("Lost Ark 80,000 Royal Crystal", "80,000");
     }
+
+    @Test
+    void analyzePreselectsTheRegisteredPaymentMethodPrintedOnTheReceipt() {
+        stubUser();
+        stubHistoryPersistence(140L);
+        MockMultipartFile file = validJpeg("card-receipt.jpg");
+        PaymentMethod card = new PaymentMethod();
+        card.setId(31L);
+        card.setName("신한 체크카드");
+        card.setKind(PaymentMethodKind.CARD);
+        PaymentMethod cash = new PaymentMethod();
+        cash.setId(32L);
+        cash.setName("현금");
+        cash.setKind(PaymentMethodKind.CASH);
+        when(paymentMethodRepository.findAllByOwnerIdAndActiveTrueOrderByDisplayOrderAscIdAsc(USER_ID))
+                .thenReturn(List.of(card, cash));
+        ParsedImageEntry paidByCard = receiptEntry(EntryType.EXPENSE, "신한카드 1234-****");
+        ParsedImageEntry unknownCard = receiptEntry(EntryType.EXPENSE, "삼성카드");
+        ParsedImageEntry income = receiptEntry(EntryType.INCOME, "현금");
+        when(remoteClient.analyze(new MultipartLedgerImageContent(file), "RECEIPT", null))
+                .thenReturn(new ImageExtraction(true, null, "RECEIPT", "영수증", paidByCard,
+                        List.of(paidByCard, unknownCard, income), Map.of()));
+
+        List<LedgerOcrEntrySuggestionResponse> suggestions = service.analyze(USER_ID, file, "RECEIPT", "card-receipt", null)
+                .suggestedEntries();
+
+        assertThat(suggestions).extracting(LedgerOcrEntrySuggestionResponse::paymentMethodId).containsExactly(31L, null, null);
+        assertThat(suggestions.get(0).paymentMethodName()).isEqualTo("신한 체크카드");
+    }
+
+    @Test
+    void disabledImageAnalysisTellsTheUserWhatToDoInKorean() {
+        stubUser();
+        LedgerAiAnalysisProperties disabled = new LedgerAiAnalysisProperties();
+        disabled.setEnabled(false);
+        ReflectionTestUtils.setField(service, "aiProperties", disabled);
+
+        assertThatThrownBy(() -> service.startAnalyze(USER_ID, validJpeg("receipt.jpg"), "RECEIPT", null, null, false))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("지금은 AI 이미지 분석을 쓸 수 없습니다. 거래를 직접 입력하거나 관리자에게 문의해 주세요.");
+    }
+
+    private ParsedImageEntry receiptEntry(EntryType type, String paymentMethodText) {
+        return new ParsedImageEntry(LocalDate.of(2026, 10, 20), LocalTime.of(12, 30), type, "동네식당", "점심",
+                new BigDecimal("12000"), "동네식당", paymentMethodText, "", "", "", List.of(), 0.9, List.of());
+    }
+
     private ParsedImageEntry naverPayEntry(
             String title,
             String memo,
@@ -860,7 +914,7 @@ class LedgerOcrServiceTest {
         history.setImageObjectKey("fixture/input");
         when(imageAnalysisRequestRepository.findByIdAndOwnerId(42L,USER_ID)).thenReturn(Optional.of(history));
         var storage=org.mockito.Mockito.mock(LedgerImageStoragePort.class); installStorage(storage);
-        assertThatThrownBy(() -> service.deleteHistory(USER_ID,42L)).isInstanceOf(BadRequestException.class).hasMessageContaining("Cancel it first");
+        assertThatThrownBy(() -> service.deleteHistory(USER_ID,42L)).isInstanceOf(BadRequestException.class).hasMessageContaining("분석 중인 기록은 삭제할 수 없습니다");
         org.mockito.Mockito.verifyNoInteractions(storage); verify(imageAnalysisRequestRepository,never()).delete(any(LedgerImageAnalysisRequest.class));
     }
 

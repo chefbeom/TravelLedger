@@ -7,10 +7,12 @@ const image = { name: 'same-name.png', mimeType: 'image/png', buffer: Buffer.fro
 
 async function setup(page, { entryCount = 1, holdFourth = false, initialHistories = [], landing = false,
   holdRequests = [], failRequests = [], holdFinalRefresh = 0, failRefreshOnce = false, holdInitialSummary = false, brokenImages = [],
-  asyncResponses = false, holdHistoryIds = [], distinctResults = false, maxConcurrent = 6, failSettings = false, admin = false, failReruns = [] } = {}) {
+  asyncResponses = false, holdHistoryIds = [], distinctResults = false, maxConcurrent = 6, failSettings = false, admin = false, failReruns = [],
+  paymentMethodId = 103, dropPolls = 0, loseApprovals = 0 } = {}) {
   await serveCalendarStaticBuild(page)
   const policy = { maxConcurrent, fail: failSettings }
-  const requests = [], reruns = [], histories = [...initialHistories], errors = [], reads = [], imageReads = []
+  const requests = [], reruns = [], histories = [...initialHistories], errors = [], reads = [], imageReads = [], approvals = [], saved = []
+  let droppedPolls = 0
   const requestGates = new Map(holdRequests.map(number => {
     let release
     const promise = new Promise(resolve => { release = resolve })
@@ -49,11 +51,28 @@ async function setup(page, { entryCount = 1, holdFourth = false, initialHistorie
         return route.fulfill({ status: 500, json: { message: '검증용 이미지 실패' } })
       }
       const result = {
-        analysisId: number, clientRequestId, analysisStatus: 'COMPLETED', documentType: 'AUTO', rawText: '검증용 추출문',
-        suggestedEntries: Array.from({ length: entryCount }, (_, index) => ({ title: distinctResults ? `결과 ${fileName}` : `거래 ${index + 1}`, amount: 1000 + index, entryType: 'EXPENSE', entryDate: '2026-10-21', entryTime: '12:00', categoryGroupId: 101, categoryDetailId: 102, paymentMethodId: 103 })),
+        analysisId: number, clientRequestId, analysisStatus: 'COMPLETED', documentType: 'AUTO', rawText: '검증용 추출문', paymentMethodText: '가나카드 1234',
+        suggestedEntries: Array.from({ length: entryCount }, (_, index) => ({ title: distinctResults ? `결과 ${fileName}` : `거래 ${index + 1}`, amount: 1000 + index, entryType: 'EXPENSE', entryDate: '2026-10-21', entryTime: '12:00', categoryGroupId: 101, categoryDetailId: 102, paymentMethodId })),
       }
       histories.push({ id: number, clientRequestId, status: 'COMPLETED', createdAt: '2026-10-21T12:00:00', fileName, imageAvailable: true, result })
       return route.fulfill({ json: asyncResponses || number === 3 ? { analysisId: number, analysisStatus: 'PROCESSING' } : result })
+    }
+    if (/\/image-analysis\/history\/\d+\/entries\/\d+\/ledger-entry$/.test(path)) {
+      // Same contract as the server: the same suggestion is stored only once.
+      const [id, , entryIndex] = path.split('/').slice(-4, -1).map(Number)
+      const history = histories.find(item => item.id === id)
+      const payload = route.request().postDataJSON()
+      const stored = history.result.approvedEntryIndexes ||= []
+      const ids = history.result.approvedEntryIds ||= []
+      const alreadyApproved = stored.includes(entryIndex)
+      if (!alreadyApproved) {
+        saved.push({ id: 900 + saved.length, ...payload })
+        stored.push(entryIndex)
+        ids.push(saved.at(-1).id)
+      }
+      approvals.push({ id, entryIndex, payload, alreadyApproved })
+      if (approvals.length <= loseApprovals) return route.abort('internetdisconnected')
+      return route.fulfill({ json: { alreadyApproved, entry: alreadyApproved ? null : saved.at(-1), history } })
     }
     if (/\/image-analysis\/history\/client\/[^/]+$/.test(path)) {
       const clientRequestId = decodeURIComponent(path.split('/').at(-1))
@@ -122,6 +141,10 @@ async function setup(page, { entryCount = 1, holdFourth = false, initialHistorie
         json = { deleted: true }
       } else {
         const id = Number(path.split('/').at(-1))
+        if (droppedPolls < dropPolls) {
+          droppedPolls += 1
+          return route.abort('internetdisconnected')
+        }
         if (historyGates.has(id)) await historyGates.get(id).promise
         json = histories[index]
       }
@@ -133,7 +156,7 @@ async function setup(page, { entryCount = 1, holdFourth = false, initialHistorie
   await page.getByRole('button', { name: '영수증·거래내역 인식', exact: true }).click()
   const modal = page.getByRole('dialog', { name: '이미지 분석 및 검수', exact: true })
   if (!landing) await modal.getByRole('button', { name: '이미지 분석하기', exact: true }).click()
-  return { modal, requests, reruns, histories, policy, errors, reads, imageReads, releaseFourth, releaseRefresh, releaseInitialSummary,
+  return { modal, requests, reruns, histories, policy, errors, reads, imageReads, approvals, saved, releaseFourth, releaseRefresh, releaseInitialSummary,
     releaseRequest: number => requestGates.get(number)?.release(), releaseHistory: id => historyGates.get(id)?.release() }
 }
 
@@ -224,7 +247,7 @@ test('twelve images send sequential 5/5/2 groups using the configured concurrenc
     releaseRequest(3)
     await expect.poll(() => requests.length).toBe(7)
     await expect(panel).toContainText('2 / 3묶음 · 이번 묶음 5건')
-    await expect(modal.locator('.receipt-ocr-review-card__status', { hasText: '분석 중' })).toHaveCount(2)
+    await expect(modal.locator('.receipt-ocr-review-card__status', { hasText: /올리는 중|분석 중/ })).toHaveCount(2)
     for (let id = 6; id <= 12; id++) releaseRequest(id)
     await expect(panel).toContainText('새로고침했습니다')
     expect(requests).toHaveLength(12)
@@ -320,7 +343,7 @@ test('an administrator concurrency of two is respected even when more images are
     await modal.locator('input[type=file][multiple]').setInputFiles([image, image, image, image])
     await modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
     await expect.poll(() => requests.length).toBe(2)
-    await expect(modal.locator('.receipt-ocr-review-card__status', { hasText: '분석 중' })).toHaveCount(2)
+    await expect(modal.locator('.receipt-ocr-review-card__status', { hasText: /올리는 중|분석 중/ })).toHaveCount(2)
     await expect(modal.locator('.receipt-ocr-review-card__status', { hasText: '대기 중' })).toHaveCount(2)
     for (let id = 1; id <= 4; id++) releaseRequest(id)
     await expect(modal.locator('.receipt-ocr-batch-progress')).toContainText('새로고침했습니다')
@@ -449,6 +472,66 @@ test('cancelling one active image aborts only its polling and leaves other resul
     expect(requests).toHaveLength(3)
     expect(errors).toEqual([])
   } finally { for (let id = 1; id <= 3; id++) releaseHistory(id) }
+})
+
+test('a lost connection while waiting keeps the request and shows the finished result', async ({ page }) => {
+  const state = await setup(page, { asyncResponses: true, dropPolls: 2 })
+  await page.locator('.receipt-ocr-panel__file').first().setInputFiles(image)
+  await state.modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
+  await expect(state.modal.getByText('인터넷 연결을 기다리고 있습니다.', { exact: false })).toBeVisible()
+  await expect(state.modal.locator('.receipt-ocr-review-card--error')).toHaveCount(0)
+  await expect(state.modal.locator('.receipt-ocr-review-card--done')).toHaveCount(1)
+  expect(state.requests).toHaveLength(1)
+  expect(state.errors).toEqual([])
+})
+
+for (const viewport of [{ width: 360, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+  test(`a phone screen of ${viewport.width}x${viewport.height} shows the result and saves it once`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport)
+    const state = await setup(page, { paymentMethodId: null })
+    const { modal } = state
+    await page.locator('.receipt-ocr-panel__file').first().setInputFiles(image)
+    await modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
+    const approve = modal.getByRole('button', { name: '승인 후 기입', exact: true })
+    await expect(approve).toBeInViewport({ ratio: 1 })
+    await expect(modal.getByRole('button', { name: '닫기', exact: true })).toBeInViewport({ ratio: 1 })
+    await testInfo.attach('result', { body: await page.screenshot(), contentType: 'image/png' })
+
+    const payment = modal.locator('.receipt-ocr-review-entry__field--payment')
+    await expect(payment.getByText('영수증에 적힌 결제수단: 가나카드 1234')).toBeVisible()
+    await approve.click()
+    await expect(payment.getByText('결제수단을 골라야 저장할 수 있습니다.')).toBeInViewport({ ratio: 1 })
+    await expect(payment.locator('select')).toBeFocused()
+    expect(state.saved).toHaveLength(0)
+    await testInfo.attach('missing-payment', { body: await page.screenshot(), contentType: 'image/png' })
+
+    await payment.locator('select').selectOption('103')
+    await expect(payment.getByText('결제수단을 골라야 저장할 수 있습니다.')).toHaveCount(0)
+    await expect(payment.getByText('영수증에 적힌 결제수단', { exact: false })).toHaveCount(0)
+    await modal.getByLabel('제목', { exact: true }).fill('고친 제목')
+    await approve.click()
+    await expect(modal.getByRole('status').filter({ hasText: '가계부에 저장했습니다.' })).toBeInViewport({ ratio: 1 })
+    await expect(modal.getByRole('button', { name: '기입 완료', exact: true })).toBeDisabled()
+    await expect(modal.getByLabel('제목', { exact: true })).toHaveValue('고친 제목')
+    await expect(payment.locator('select')).toHaveValue('103')
+    expect(state.saved.map(entry => entry.title)).toEqual(['고친 제목'])
+    await testInfo.attach('saved', { body: await page.screenshot(), contentType: 'image/png' })
+    expect(state.errors).toEqual([])
+  })
+}
+
+test('approving again after a lost answer does not store the entry twice', async ({ page }) => {
+  const state = await setup(page, { loseApprovals: 1 })
+  const { modal } = state
+  await page.locator('.receipt-ocr-panel__file').first().setInputFiles(image)
+  await modal.getByRole('button', { name: '분석 요청하기', exact: true }).click()
+  await modal.getByRole('button', { name: '승인 후 기입', exact: true }).click()
+  await expect(modal.getByRole('alert').filter({ hasText: '서버에 연결하지 못했습니다.' })).toBeVisible()
+  await modal.getByRole('button', { name: '승인 후 기입', exact: true }).click()
+  await expect(modal.getByText('이미 가계부에 저장된 거래라서 다시 저장하지 않았습니다.', { exact: false })).toBeVisible()
+  await expect(modal.getByRole('button', { name: '기입 완료', exact: true })).toBeDisabled()
+  expect(state.approvals.map(item => item.alreadyApproved)).toEqual([false, true])
+  expect(state.saved).toHaveLength(1)
 })
 
 test('removing a queued image counts cancellation without changing the original batch total', async ({ page }) => {

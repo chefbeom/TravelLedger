@@ -85,6 +85,15 @@ test('profile window falls back to the login ID when the name is empty', async (
   expect(state.outside).toEqual([])
 })
 
+// `capture` makes a phone open the camera at once and hides the photos already taken.
+test('profile picture can come from the album as well as the camera', async ({ page }) => {
+  const { dialog, state } = await openProfile(page)
+  state.releaseSettings()
+  const input = dialog.locator('input[type="file"]')
+  await expect(input).toHaveAttribute('accept', 'image/*')
+  await expect(input).not.toHaveAttribute('capture')
+})
+
 test('profile window still shows the picture the user uploaded', async ({ page }) => {
   const { dialog, state, small, large } = await openProfile(page, { profileImageUrl: OWN_PICTURE })
   const drawn = await shape(small)

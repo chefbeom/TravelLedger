@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 test('ledger pages share the reference design while recurring controls remain usable', async ({ page }, info) => {
   const mobile = info.project.name === 'chromium-mobile'
@@ -13,7 +14,7 @@ test('ledger pages share the reference design while recurring controls remain us
   await page.route('**/api/recurring-ledger/occurrences/pending', route => route.fulfill({ json: [] }))
   await page.route('**/api/record-shares?*', route => route.fulfill({ json: { items: [], totalElements: 0, totalPages: 0 } }))
   await page.route('**/api/record-shares/groups', route => route.fulfill({ json: [] }))
-  await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+  await setTheme(page, 'toss')
   await page.getByRole('button', { name: '정기결제', exact: true }).click()
   const recurring = page.getByTestId('recurring-ledger-workspace')
   const form = page.getByTestId('recurring-ledger-form')

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const panel = page => page.locator('.household-entry-panel')
 const palette = page => page.locator('[data-calendar-panel-id="quick-entry"]')
@@ -67,9 +68,7 @@ test('quick entry stays fully visible and fits its responsive palette in view an
   for (const width of [2560, 1920, 1600, 1366, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 1100 })
     for (const theme of ['default', 'toss']) {
-      if (((await page.locator('html').getAttribute('data-theme')) === 'toss') !== (theme === 'toss')) {
-        await page.getByRole('button', { name: theme === 'toss' ? '다크 테마' : '기본 테마', exact: true }).click()
-      }
+      await setTheme(page, theme)
       await expectVisibleContent(page)
       if (width === 1600 && info.project.name === 'chromium-desktop') {
         await expect.poll(() => palette(page).evaluate(element => Number(element.style.getPropertyValue('--calendar-panel-rows')))).toBe(7)
@@ -95,7 +94,7 @@ test('quick entry stays fully visible and fits its responsive palette in view an
 test('recognition button and type/currency selections retain their behavior in both themes', async ({ page }) => {
   const state = await mockPersonalization(page, { saved: settings() })
   for (const theme of ['default', 'toss']) {
-    if (theme === 'toss') await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+    await setTheme(page, theme)
     for (const [kind, currency] of [['지출', '원화'], ['수입', '원화'], ['수입', '외화'], ['지출', '외화']]) {
       const typeGroup = panel(page).getByRole('group', { name: '거래 구분', exact: true })
       const currencyGroup = panel(page).getByRole('group', { name: '통화 입력 방식', exact: true })

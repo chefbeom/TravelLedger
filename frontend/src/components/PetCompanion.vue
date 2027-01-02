@@ -144,6 +144,8 @@ function createDefaultSettings() {
     autoWalk: false,
     showSpeech: true,
     announceAloud: false,
+    // On phones the ledger keeps the pet in the top bar until the user takes it out.
+    ledgerExpanded: false,
     position: {
       x: null,
       y: null,
@@ -390,6 +392,16 @@ function togglePetVisibility() {
   isQuickOpen.value = false
 }
 
+function expandOnLedger() {
+  settings.ledgerExpanded = true
+  react('happy', getPetDialogue('interact', currentPet.value.greeting), 3000)
+}
+
+function foldOnLedger() {
+  settings.ledgerExpanded = false
+  isQuickOpen.value = false
+}
+
 function resetPosition() {
   settings.position.x = null
   settings.position.y = null
@@ -576,10 +588,17 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
 
 <template>
   <div class="pet-companion">
+    <!-- Only phones on the ledger show this: there the floating pet lay on menus and amount buttons. -->
+    <Teleport v-if="settings.enabled && !settings.ledgerExpanded" to=".main-shell--standalone > .topbar > .topbar__actions" defer>
+      <button class="pet-companion__tucked" type="button" :aria-label="`${currentPet.name} 펫 꺼내기`" @click="expandOnLedger">
+        <span v-if="currentPet.kind === 'sprite'" class="pet-companion__tucked-sprite" :style="{ backgroundImage: `url(${currentPet.asset})` }" aria-hidden="true" />
+        <img v-else :src="currentPet.asset" alt="" draggable="false" />
+      </button>
+    </Teleport>
     <div
       v-if="settings.enabled"
       ref="petElement"
-      :class="['pet-companion__dock', `pet-companion__dock--${reaction}`, { 'is-dragging': dragState.pointerId !== null && dragState.moved, 'is-facing-left': petFacing === 'left' }]"
+      :class="['pet-companion__dock', `pet-companion__dock--${reaction}`, { 'is-dragging': dragState.pointerId !== null && dragState.moved, 'is-facing-left': petFacing === 'left', 'is-tucked': !settings.ledgerExpanded }]"
       :style="petPositionStyle"
     >
       <div v-if="settings.showSpeech && speechVisible && !isQuickOpen" class="pet-companion__speech" :style="speechStyle" role="status" aria-live="polite">
@@ -612,6 +631,7 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
       <div v-if="isQuickOpen" id="pet-companion-actions" class="pet-companion__quick-actions" :style="quickActionsStyle">
         <button type="button" @click="isQuickOpen = false; startPetInteraction()">쓰다듬기</button>
         <button type="button" @click="openManager">펫 관리</button>
+        <button v-if="settings.ledgerExpanded" class="pet-companion__fold" type="button" @click="foldOnLedger">작게 접기</button>
         <button type="button" @click="togglePetVisibility">숨기기</button>
       </div>
     </div>
@@ -687,8 +707,22 @@ defineExpose({ announceAnalysisComplete, announceNavigation, openManager })
 .app-shell:has(.calendar-dashboard--editing) .pet-companion__dock { display: none; }
 /* On phones a map sheet takes the lower half of the screen. */
 @media (max-width: 760px) { body:has([data-map-sheet]) .pet-companion__dock { display: none; } }
+/* A short phone screen has no room beside the map's own buttons, where the pet lay on the full-screen button. */
+@media (max-width: 760px) and (max-height: 600px), (max-width: 1100px) and (max-height: 500px) { body:has(.record-map-home[data-active='true']) .pet-companion__dock { display: none; } }
+/* The open amount panel of a phone map hangs down to the pet's corner. */
+@media (max-width: 760px), (max-width: 1100px) and (max-height: 500px) { body:has(.amount-privacy-control[open]) .pet-companion__dock { display: none; } }
 /* The import table ends the page, so on compact screens its last column cannot be scrolled clear of the pet. */
-@media (max-width: 960px) { body:has(.ledger-import-table-wrap) .pet-companion__dock { display: none; } }
+@media (max-width: 960px) { body:has(.ledger-import-table-wrap) :is(.pet-companion__dock, .app-shell .pet-companion__tucked) { display: none !important; } }
+.pet-companion__tucked, .pet-companion__fold { display: none; }
+@media (max-width: 760px), (max-width: 1100px) and (max-height: 500px), (max-width: 1100px) and (pointer: coarse) {
+  .app-shell:has(.household-workspace) .pet-companion__tucked { display: inline-grid; place-items: center; flex: 0 0 44px; box-sizing: border-box; width: 44px; height: 44px; padding: 2px; border: 1px solid var(--field-border, var(--panel-border, #34455f)); background: transparent; cursor: pointer; }
+  .pet-companion__tucked :is(img, .pet-companion__tucked-sprite) { display: block; width: 38px; height: 38px; object-fit: contain; background-repeat: no-repeat; background-size: 800% 1100%; image-rendering: pixelated; }
+  /* A finished analysis or an error still brings the pet out with its message; taps go through it. */
+  .app-shell:has(.household-workspace) .pet-companion__dock.is-tucked:not(.pet-companion__dock--alert) { display: none; }
+  .app-shell:has(.household-workspace) .pet-companion__dock.is-tucked, .app-shell:has(.household-workspace) .pet-companion__dock.is-tucked .pet-companion__avatar { pointer-events: none; }
+  .app-shell:has(.household-workspace) .pet-companion__fold { display: block; }
+  .pet-companion__quick-actions button, .pet-manager-modal button, .pet-manager-modal .pet-manager-size select { min-height: 44px; }
+}
 .pet-companion__dock.is-dragging .pet-companion__avatar { cursor: grabbing; }
 .pet-companion__avatar { position: relative; display: grid; width: var(--pet-size); height: var(--pet-height); padding: 0; appearance: none; -webkit-appearance: none; border: 0 !important; background: transparent !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important; cursor: grab; touch-action: none; place-items: center; }
 .pet-companion__avatar > * { pointer-events: none; }

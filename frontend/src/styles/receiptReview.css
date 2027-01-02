@@ -30,7 +30,8 @@ html body .app-shell .receipt-ocr-modal__dialog {
 .receipt-ocr-welcome__pending { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 18px; border: 1px solid var(--modal-border); border-left: 4px solid #c43547; background: var(--modal-surface); }
 .receipt-ocr-welcome__pending > div { flex: 1 1 240px; min-width: 0; }
 .receipt-ocr-welcome__pending .button { min-height: 44px; }
-html body .app-shell .receipt-ocr-modal .receipt-ocr-review-badge {
+/* The dialog id outranks the shared dialog text colours, which painted the number dark on red. */
+html body .app-shell #receipt-analysis-dialog .receipt-ocr-review-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -49,6 +50,9 @@ html body .app-shell .receipt-ocr-modal .receipt-ocr-review-badge {
 }
 .receipt-ocr-review-dot { flex: 0 0 10px; height: 10px; width: 10px; border-radius: 50% !important; background: #c43547; }
 .receipt-ocr-welcome__error { color: var(--expense); }
+.receipt-ocr-unavailable { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--modal-border); border-left: 4px solid #c43547; background: var(--modal-surface); }
+.receipt-ocr-unavailable p { flex: 1 1 240px; min-width: 0; margin: 0; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
+.receipt-ocr-unavailable .button { min-height: 44px; }
 .receipt-ocr-history__request-group { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--modal-border); border-left: 3px solid var(--brand); background: var(--modal-surface-soft); }
 .receipt-ocr-history__request-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-width: 0; }
 .receipt-ocr-history__request-header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
@@ -174,7 +178,9 @@ html body .app-shell .receipt-ocr-modal__dialog--batch-progress {
   gap: 6px 12px;
 }
 .receipt-ocr-batch-progress__heading { font-size: 0.9rem; }
-.receipt-ocr-batch-progress progress {
+.receipt-ocr-upload { display: grid; gap: 8px; }
+.receipt-ocr-upload p { margin: 0; }
+.receipt-ocr-batch-progress progress, .receipt-ocr-upload progress {
   appearance: none;
   display: block;
   width: 100%;
@@ -183,9 +189,9 @@ html body .app-shell .receipt-ocr-modal__dialog--batch-progress {
   background: var(--modal-border);
   accent-color: var(--brand);
 }
-.receipt-ocr-batch-progress progress::-webkit-progress-bar { background: var(--modal-border); }
-.receipt-ocr-batch-progress progress::-webkit-progress-value { background: var(--brand); }
-.receipt-ocr-batch-progress progress::-moz-progress-bar { background: var(--brand); }
+.receipt-ocr-batch-progress progress::-webkit-progress-bar, .receipt-ocr-upload progress::-webkit-progress-bar { background: var(--modal-border); }
+.receipt-ocr-batch-progress progress::-webkit-progress-value, .receipt-ocr-upload progress::-webkit-progress-value { background: var(--brand); }
+.receipt-ocr-batch-progress progress::-moz-progress-bar, .receipt-ocr-upload progress::-moz-progress-bar { background: var(--brand); }
 .receipt-ocr-batch-progress p { margin: 0; font-size: 0.8rem; line-height: 1.5; }
 .receipt-ocr-batch-progress small { font-size: 0.75rem; line-height: 1.5; }
 .receipt-ocr-batch-progress__refresh .button { min-height: 36px; }
@@ -229,4 +235,63 @@ html body .app-shell .receipt-ocr-modal__dialog--batch-progress {
     line-height: 1.4;
   }
   .receipt-ocr-batch-progress { padding: 8px; gap: 4px; }
+}
+
+/* Messages about saving one entry, shown inside the dialog next to that entry. */
+#receipt-analysis-dialog { --receipt-error: #b4232f; }
+:root[data-theme='toss'] #receipt-analysis-dialog { --receipt-error: #ffb3ba; }
+.receipt-ocr-review-entry__notice {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--analysis-border);
+  border-left: 4px solid var(--analysis-accent);
+  border-radius: 8px;
+  background: var(--analysis-status);
+  color: var(--analysis-text);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.receipt-ocr-review-entry__notice--error { border-left-color: var(--receipt-error); background: var(--analysis-surface); }
+html body .app-shell #receipt-analysis-dialog .receipt-ocr-review-entry__field--error :is(input, select) {
+  border-color: var(--receipt-error) !important;
+  box-shadow: 0 0 0 1px var(--receipt-error) !important;
+}
+html body .app-shell #receipt-analysis-dialog :is(.receipt-ocr-review-entry__field-error, .receipt-ocr-review-entry__notice--error) {
+  color: var(--receipt-error) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+.receipt-ocr-review-entry__field-hint { font-size: 0.86rem; line-height: 1.4; overflow-wrap: anywhere; }
+.receipt-ocr-review-entry__field-error { font-size: 0.88rem; font-weight: 700; line-height: 1.4; }
+
+/* On phones and short windows the whole dialog scrolls. A list with its own scroll area
+   shrinks to nothing below the image tools, which hides the finished result. */
+@media (max-width: 900px), (max-height: 760px) {
+  .receipt-ocr-modal__header { flex-direction: row; align-items: center; }
+  html body .app-shell .receipt-ocr-modal__header > .button { flex: 0 0 auto; width: auto !important; }
+  .receipt-ocr-workspace--analyze { grid-template-rows: none !important; grid-auto-rows: max-content; overflow-y: auto; overscroll-behavior: contain; }
+  html body .app-shell .receipt-ocr-modal__dialog--review-list {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    padding-top: 0 !important;
+  }
+  html body .app-shell .receipt-ocr-modal__dialog--review-list > .receipt-ocr-modal__header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 12px 0 8px;
+    background: var(--analysis-surface);
+  }
+  html body .app-shell .receipt-ocr-modal__dialog--review-list > .receipt-ocr-modal__list {
+    flex: 0 0 auto;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  html body .app-shell .receipt-ocr-modal__dialog--history-detail > .receipt-ocr-workspace--history-detail {
+    max-height: none;
+    overflow: visible;
+  }
+  .receipt-ocr-review-card, .receipt-ocr-review-entry { scroll-margin-top: 76px; }
 }

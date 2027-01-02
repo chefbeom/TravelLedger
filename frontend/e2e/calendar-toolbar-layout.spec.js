@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const calendar = page => page.locator('[data-calendar-panel-id="calendar"]')
 const query = page => page.getByRole('region', { name: '달력 조회', exact: true })
@@ -24,7 +25,7 @@ test('one full-width query strip sits above calendar and quick entry, with ident
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
     for (const theme of ['default', 'toss']) {
-      if (((await page.locator('html').getAttribute('data-theme')) === 'toss') !== (theme === 'toss')) await page.getByRole('button', { name: theme === 'toss' ? '다크 테마' : '기본 테마', exact: true }).click()
+      await setTheme(page, theme)
       const settings = page.getByRole('region', { name: '대시보드 설정', exact: true })
       await expect(settings.getByRole('button', { name: '개인화 설정', exact: true })).toBeVisible()
       await expect(settings.getByRole('button', { name: '대시보드 편집', exact: true })).toBeVisible()

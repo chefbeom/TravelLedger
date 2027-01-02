@@ -1,3 +1,5 @@
+import { SECURITY_CHECK_ERROR_MESSAGE, fetchWithReadableError } from './networkError.js'
+
 const API_BASE = '/api'
 const CSRF_COOKIE_NAME = 'XSRF-TOKEN'
 const CSRF_HEADER_NAME = 'X-XSRF-TOKEN'
@@ -13,12 +15,12 @@ function getCookie(name) {
 }
 
 async function requestCsrfToken() {
-  const response = await fetch(`${API_BASE}/auth/csrf`, {
+  const response = await fetchWithReadableError(`${API_BASE}/auth/csrf`, {
     credentials: 'include',
   })
 
   if (!response.ok) {
-    throw new Error('CSRF token request failed.')
+    throw new Error(SECURITY_CHECK_ERROR_MESSAGE)
   }
 
   let responseToken = ''
@@ -31,7 +33,7 @@ async function requestCsrfToken() {
 
   const token = decodeURIComponent(getCookie(CSRF_COOKIE_NAME)) || responseToken
   if (!token) {
-    throw new Error('CSRF token is missing.')
+    throw new Error(SECURITY_CHECK_ERROR_MESSAGE)
   }
   return token
 }
@@ -74,7 +76,7 @@ async function request(path, options = {}) {
     ...(options.headers ?? {}),
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetchWithReadableError(`${API_BASE}${path}`, {
     credentials: 'include',
     ...options,
     headers,

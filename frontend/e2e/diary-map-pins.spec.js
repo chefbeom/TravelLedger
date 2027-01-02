@@ -475,6 +475,30 @@ test('pins survive a save conflict through the local draft', async ({ page }) =>
   expect(state.errors).toEqual([])
 })
 
+for (const [width, height] of [[360, 800], [390, 844], [412, 915], [844, 390], [1440, 900]]) {
+  test(`the buttons of the save conflict notice show without scrolling at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const state = await mockDiaryMap(page)
+    const dialog = await openDiary(page)
+    state.diaryConflict = true
+    await editorOf(dialog).fill('오늘은 카페에서 책을 읽었다.')
+    await page.clock.fastForward(701)
+    const notice = dialog.locator('.diary__banners')
+    await expect(notice.getByText(/다른 탭 또는 기기에서/)).toBeVisible()
+    expect(await notice.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+    const box = await notice.boundingBox()
+    const buttons = notice.getByRole('button')
+    await expect(buttons).toHaveCount(2)
+    for (const button of await buttons.all()) {
+      await expect(button).toBeInViewport({ ratio: 1 })
+      const own = await button.boundingBox()
+      expect(own.y).toBeGreaterThanOrEqual(box.y)
+      expect(own.y + own.height).toBeLessThanOrEqual(box.y + box.height + 1)
+    }
+    expect(state.errors).toEqual([])
+  })
+}
+
 test('phones reach the map with a toggle and go back', async ({ page }, info) => {
   test.skip(!isMobile(info), 'phone layout')
   const state = await mockDiaryMap(page)

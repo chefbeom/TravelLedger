@@ -3,6 +3,9 @@ package com.playdata.calen.ledger.web;
 import com.playdata.calen.account.security.AppUserPrincipal;
 import com.playdata.calen.account.service.AdminPageAccessService;
 import com.playdata.calen.account.service.LoginAuditLogService;
+import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
+import com.playdata.calen.ledger.ai.LedgerAiFeature;
+import com.playdata.calen.ledger.dto.LedgerImageAnalysisSettingsResponse;
 import com.playdata.calen.ledger.dto.LedgerImageConcurrencyResponse;
 import com.playdata.calen.ledger.dto.LedgerImageConcurrencyUpdateRequest;
 import com.playdata.calen.ledger.ocr.LedgerImageConcurrencyService;
@@ -19,11 +22,14 @@ public class LedgerImageConcurrencyController {
     private final LedgerImageConcurrencyService settings;
     private final AdminPageAccessService adminAccess;
     private final LoginAuditLogService audit;
+    private final LedgerAiAnalysisProperties ai;
 
     @GetMapping("/api/ledger/image-analysis/settings")
     @PreAuthorize("isAuthenticated()")
-    public LedgerImageConcurrencyResponse settings() {
-        return settings.getSettings();
+    public LedgerImageAnalysisSettingsResponse settings() {
+        LedgerImageConcurrencyResponse policy = settings.getSettings();
+        return new LedgerImageAnalysisSettingsResponse(policy.maxConcurrent(), policy.minAllowed(), policy.maxAllowed(),
+                ai.isFeatureConfigured(LedgerAiFeature.IMAGE_ANALYSIS));
     }
 
     @GetMapping("/api/admin/ops-control/image-analysis")

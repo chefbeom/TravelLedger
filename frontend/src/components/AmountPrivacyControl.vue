@@ -14,11 +14,25 @@ const control = ref(null)
 const panel = ref(null)
 const target = shallowRef('body')
 const docked = ref(false)
+const covering = ref(false)
+// The phone condition of styles/mobileUsability.css. Wider screens keep the button floating as it was.
+const PHONE_QUERY = '(max-width: 760px), (max-width: 1100px) and (max-height: 500px), (max-width: 1100px) and (pointer: coarse)'
 const modalSelector = 'dialog:modal, [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
-const isModalMutation = createModalMutationFilter(`dialog, ${modalSelector}`)
+// The admin and drive dialogs carry the shared class but no dialog role.
+const phoneModalSelector = `${modalSelector}, .travel-modal__dialog`
+const isModalMutation = createModalMutationFilter(`dialog, ${phoneModalSelector}`)
 let observer
+let sizeObserver
+let observedModal = null
 let frame
 let reopen = false
+
+const onPhone = () => Boolean(window.matchMedia?.(PHONE_QUERY).matches)
+const currentModalSelector = () => onPhone() ? phoneModalSelector : modalSelector
+
+const visible = element => element.isConnected && element.getClientRects().length > 0
+  && getComputedStyle(element).visibility !== 'hidden'
+  && (!element.matches('dialog') || element.open)
 
 // A docked panel hangs from a slot that can sit anywhere in a header, so pull it back inside
 // the dialog or screen when it would stick out. Panels that already fit are not moved.
@@ -28,7 +42,7 @@ function fitPanel() {
   element.style.right = element.style.maxWidth = ''
   if (!docked.value || !control.value?.open) return
   const viewportWidth = document.documentElement.clientWidth
-  const frame = control.value.closest(modalSelector)?.getBoundingClientRect()
+  const frame = control.value.closest(currentModalSelector())?.getBoundingClientRect()
   const left = Math.max(0, frame?.left ?? 0) + 8
   const right = Math.min(viewportWidth, frame?.right ?? viewportWidth) - 8
   element.style.maxWidth = `${right - left}px`
@@ -44,12 +58,48 @@ function onToggle() {
   fitPanel()
 }
 
-function syncTarget() {
+// Does the floating button lie on the dialog's card? Some dialogs are the full-screen backdrop
+// with the card as their only child; lying on that empty backdrop is fine.
+function coversDialog(modal) {
+  const box = modal.getBoundingClientRect()
+  const inside = [...modal.children].filter(element => element !== control.value)
+  const backdrop = inside.length === 1 && box.width >= document.documentElement.clientWidth && box.height >= window.innerHeight
+  const card = backdrop ? inside[0].getBoundingClientRect() : box
+  const button = control.value.getBoundingClientRect()
+  return button.left < card.right && button.right > card.left && button.top < card.bottom && button.bottom > card.top
+}
+
+// A dialog without its own slot gets one beside the close button of its title bar.
+function addHeaderSlot(modal) {
+  const close = [...modal.querySelectorAll('button')].find(button => {
+    const header = button.closest('header, [class*="header"]')
+    return header && header !== modal && modal.contains(header) && button.closest(phoneModalSelector) === modal && visible(button)
+      && (button.matches('[data-modal-close]') || /(^|\s)닫기$/.test((button.getAttribute('aria-label') || button.textContent || '').trim()))
+  })
+  if (!close) return null
+  const slot = document.createElement('span')
+  slot.className = 'amount-privacy-header-slot'
+  slot.dataset.amountPrivacySlot = ''
+  close.before(slot)
+  return slot
+}
+
+function moveTo(next, dock) {
+  // Moving to another place closes an open panel so it never lands on top of the new surface's controls.
+  // It is reopened when the control returns to the page body.
+  if (next !== target.value && control.value) {
+    if (next !== 'body' && control.value.open) { control.value.open = false; reopen = true }
+    else if (next === 'body' && reopen) { control.value.open = true; reopen = false }
+  }
+  docked.value = dock
+  target.value = next
+}
+
+async function syncTarget() {
   frame = null
-  const visible = element => element.isConnected && element.getClientRects().length > 0
-    && getComputedStyle(element).visibility !== 'hidden'
-    && (!element.matches('dialog') || element.open)
-  const modals = [...document.querySelectorAll(modalSelector)].filter(visible)
+  const phone = onPhone()
+  const selector = currentModalSelector()
+  const modals = [...document.querySelectorAll(selector)].filter(visible)
   // Native modal dialogs are in the browser top layer, above every z-index.
   const native = modals.filter(element => element.matches('dialog:modal')).at(-1)
   const candidates = native ? modals.filter(element => element === native || native.contains(element)) : modals
@@ -74,19 +124,31 @@ function syncTarget() {
   const modal = candidates.at(-1)
   // A modal may offer a docking slot so the control does not cover its own buttons.
   const slot = modal && [...modal.querySelectorAll('[data-amount-privacy-slot]')]
-    .find(element => element.closest(modalSelector) === modal && visible(element))
+    .find(element => element.closest(selector) === modal && visible(element) && (phone || !element.matches('.amount-privacy-header-slot')))
   // Without a modal, a page may reserve a place so the control does not float over its map buttons.
   const pageSlot = !modal && [...document.querySelectorAll('[data-amount-privacy-page-slot]')].find(visible)
-  const next = slot || modal || pageSlot || 'body'
-  // Moving to another place closes an open panel so it never lands on top of the new surface's controls.
-  // It is reopened when the control returns to the page body.
-  if (next !== target.value && control.value) {
-    if (next !== 'body' && control.value.open) { control.value.open = false; reopen = true }
-    else if (next === 'body' && reopen) { control.value.open = true; reopen = false }
+  covering.value = false
+  moveTo(slot || modal || pageSlot || 'body', Boolean(slot || pageSlot))
+  const floatsIn = phone && modal && !slot ? modal : null
+  if (observedModal !== floatsIn) {
+    sizeObserver?.disconnect()
+    observedModal = floatsIn
+    if (floatsIn) sizeObserver?.observe(floatsIn)
   }
-  docked.value = Boolean(slot || pageSlot)
-  target.value = next
-  nextTick(fitPanel)
+  await nextTick()
+  // A window widened with a dialog open gives the title bar back.
+  if (!phone) document.querySelectorAll('.amount-privacy-header-slot').forEach(element => element.remove())
+  // Measured before the next paint. With no title bar to sit in, the button waits until the dialog closes.
+  if (floatsIn && target.value === floatsIn && control.value && coversDialog(floatsIn)) {
+    const headerSlot = addHeaderSlot(floatsIn)
+    if (headerSlot) moveTo(headerSlot, true)
+    else {
+      if (control.value.open) { control.value.open = false; reopen = true }
+      covering.value = true
+    }
+    await nextTick()
+  }
+  fitPanel()
 }
 
 // Slots appear and disappear without touching any modal attribute, so they announce themselves.
@@ -95,16 +157,18 @@ function scheduleSync() {
 }
 
 onMounted(() => {
+  if (typeof ResizeObserver === 'function') sizeObserver = new ResizeObserver(scheduleSync)
   syncTarget()
   window.addEventListener(OVERLAY_LAYOUT_EVENT, scheduleSync)
-  window.addEventListener('resize', fitPanel)
+  window.addEventListener('resize', scheduleSync)
   observer = new MutationObserver(records => {
-    if (!isModalMutation(records) && !records.some(record => record.type === 'attributes' && record.attributeName === 'open' && record.target.matches('dialog'))) return
+    // A title bar that is redrawn takes its slot, and the control in it, out of the page.
+    if (control.value?.isConnected !== false && !isModalMutation(records) && !records.some(record => record.type === 'attributes' && record.attributeName === 'open' && record.target.matches('dialog'))) return
     scheduleSync()
   })
   observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'role', 'aria-modal', 'open'] })
 })
-onBeforeUnmount(() => { window.removeEventListener(OVERLAY_LAYOUT_EVENT, scheduleSync); window.removeEventListener('resize', fitPanel); observer?.disconnect(); if (frame != null) cancelAnimationFrame(frame) })
+onBeforeUnmount(() => { window.removeEventListener(OVERLAY_LAYOUT_EVENT, scheduleSync); window.removeEventListener('resize', scheduleSync); observer?.disconnect(); sizeObserver?.disconnect(); if (frame != null) cancelAnimationFrame(frame) })
 const status = computed(() => !hidden.value ? '표시 중' : expiresAt.value === null
   ? '숨김 중 · 무기한'
   : `숨김 중 · ${new Date(expiresAt.value).toLocaleString('ko-KR')}까지`)
@@ -128,7 +192,7 @@ function reveal() {
 
 <template>
   <Teleport :to="target">
-  <details ref="control" class="amount-privacy-control" @toggle="onToggle" :class="{ 'amount-privacy-control--docked': docked, 'amount-privacy-control--hidden': hidden }">
+  <details v-show="!covering" ref="control" class="amount-privacy-control" @toggle="onToggle" :class="{ 'amount-privacy-control--docked': docked, 'amount-privacy-control--hidden': hidden }">
     <summary :aria-label="`금액 숨김 설정, ${status}`"><CalendarIcon v-if="docked" class="amount-privacy-control__icon" :name="hidden ? 'eye-off' : 'eye'" :size="18" /><span :class="{ 'amount-privacy-control__label': docked }">금액 {{ hidden ? '숨김 중' : '표시 중' }}</span></summary>
     <div ref="panel" class="amount-privacy-control__panel">
       <strong>금액 숨김 설정</strong>
@@ -177,6 +241,7 @@ html body details.amount-privacy-control .amount-privacy-control__panel .amount-
 :global(:root[data-theme='toss'] body details.amount-privacy-control .amount-privacy-control__panel button:disabled) { background: #eef1f5 !important; color: #55606e !important; -webkit-text-fill-color: #55606e !important; opacity: 1 !important; }
 
 /* Docked: lives in a modal header slot, in normal flow. */
+:global(.amount-privacy-header-slot) { display: inline-flex; flex: 0 0 auto; align-self: center; min-width: 2.75rem; min-height: 2.75rem; margin-inline-start: auto; }
 html body details.amount-privacy-control.amount-privacy-control--docked { position: relative; right: auto; bottom: auto; z-index: 5; display: inline-block; flex: 0 0 auto; }
 html body details.amount-privacy-control--docked > summary { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; padding: 0; list-style: none; border-radius: .625rem !important; }
 html body details.amount-privacy-control--docked > summary::-webkit-details-marker { display: none; }

@@ -819,7 +819,7 @@ const mobileEditing = computed(() => isMobile.value && editingIndex.value >= 0)
 </template>
 
 <style scoped>
-.admin-ai-config { --admin-ai-warn: #b45309; --admin-ai-on: #ffffff; display: grid; gap: 1.25rem; min-width: 0; align-content: start; }
+.admin-ai-config { --admin-ai-warn: #92400e; --admin-ai-on: #ffffff; display: grid; gap: 1.25rem; min-width: 0; align-content: start; }
 :global(:root[data-theme='toss'] .admin-ai-config) { --admin-ai-warn: #fbbf24; --admin-ai-on: #06210f; }
 .admin-ai-config h3 { margin: 0; font-size: 1.05rem; }
 .admin-ai-config__section { display: grid; gap: 0.75rem; min-width: 0; }

@@ -11,12 +11,14 @@ import { searchErrorMessage } from '../lib/diaryPlaceSearch'
 import { extractPhotoMetadata } from '../lib/photoMetadata'
 import { photosHaveDistantLocations } from '../lib/recordMapPhotoLocation'
 import { buildThumbnailUrl } from '../lib/mediaPreview'
+import { useChosenPhotos } from '../lib/useChosenPhotos'
 import { todayIso } from '../lib/uiFormat'
 import TravelMyMapClusterPanel from './TravelMyMapClusterPanel.vue'
 import TravelMapPanel from './TravelMapPanel.vue'
 import RecordMapDialog from './RecordMapDialog.vue'
 import RecordMapSidebar from './RecordMapSidebar.vue'
 import PlaceCard from './record-map/PlaceCard.vue'
+import ChosenPhotosNotice from './ChosenPhotosNotice.vue'
 import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import { notifyOverlayLayout } from '../lib/overlayLayout'
 import { pushEscape } from '../lib/integratedCalendarEscape'
@@ -49,8 +51,13 @@ const rootClass = computed(() => ({
 const selectedPlaceId = ref(null), selectedPhotoId = ref(null), selectedMarkerId = ref(null)
 const mapRef = ref(null), focusTarget = ref(null), fitKey = ref(0)
 const modal = ref(''), dirty = ref(false), photoInput = ref(null)
-const recordNowTouched = ref(false), visitDateFromPhoto = ref(''), pendingPreviews = ref([])
-const photosPending = ref([]), selectedPhoto = ref(null), gpsLoading = ref(false), metadataLoading = ref(false)
+const recordNowTouched = ref(false), visitDateFromPhoto = ref('')
+const MAX_VISIT_PHOTOS = 20
+const { items: pendingPreviews, files: photosPending, refused: refusedPhotos, checking: checkingPhotos, add: addPendingPhotos, remove: removeFromPending, reset: resetPendingPhotos } = useChosenPhotos({
+  max: MAX_VISIT_PHOTOS, maxReason: `사진은 한 방문당 ${MAX_VISIT_PHOTOS}장까지 추가할 수 있습니다.` })
+// Photos that open the form are reported at its top; the photo field itself is far below on a phone.
+const photosOpenedForm = ref(false)
+const selectedPhoto = ref(null), gpsLoading = ref(false), metadataLoading = ref(false)
 const placeForm = reactive({ id: null, name: '', memo: '', country: '', region: '', latitude: '', longitude: '', visited: false, collectionIds: [], recordNow: false, sourceTravelRecordId: null })
 const visitForm = reactive({ id: null, placeId: null, title: '', memo: '', date: todayIso(), time: '' })
 const collectionForm = reactive({ id: null, name: '', memo: '', colorHex: '#009E8C' })
@@ -258,7 +265,7 @@ async function act(action) {
 function defaultCollections() { const id = props.embedded && props.initialCollectionId != null && props.initialCollectionId !== '' ? props.initialCollectionId : filters.collectionId; return id ? [Number(id)] : [] }
 function resetVisit(placeId = null) {
   Object.assign(visitForm, { id: null, placeId, title: '', memo: '', date: todayIso(), time: '' })
-  photosPending.value = []
+  resetPendingPhotos(); photosOpenedForm.value = false
 }
 function beginPlace(point = null, recordNow = false) {
   recordNowTouched.value = false; visitDateFromPhoto.value = ''
@@ -289,21 +296,27 @@ async function photoPicked(event) {
   if (!files.length) return
   beginPlace(props.embedded ? props.initialPoint : null, false)
   visitForm.date = ''
-  photosPending.value = files
+  photosOpenedForm.value = true
+  await addPendingPhotos(files, { onFirst: fillFromPhoto })
+}
+// The first usable photo names the place and fills in its position and date; typed values are kept.
+async function fillFromPhoto(file) {
   dirty.value = true
-  placeForm.name = files[0].name.replace(/\.[^.]+$/, '')
-  const originalName = placeForm.name, originalDate = visitForm.date, originalTime = visitForm.time
+  const originalName = placeForm.name || file.name.replace(/\.[^.]+$/, '')
+  const nameFromFile = !placeForm.name
+  placeForm.name = originalName
+  const originalDate = visitForm.date, originalTime = visitForm.time
   const sequence = ++metadataSequence
   metadataLoading.value = true
   try {
-    const metadata = await extractPhotoMetadata(files[0])
+    const metadata = await extractPhotoMetadata(file)
     if (sequence !== metadataSequence || modal.value !== 'place' || busy.value || placeForm.id || !metadata) return
     if (metadata.latitude != null && metadata.longitude != null) {
       if (placeForm.latitude === '' && placeForm.longitude === '') {
         placeForm.latitude = metadata.latitude; placeForm.longitude = metadata.longitude
         if (!placeForm.country) placeForm.country = metadata.country
         if (!placeForm.region) placeForm.region = metadata.region
-        if (metadata.placeName && placeForm.name === originalName) placeForm.name = metadata.placeName
+        if (metadata.placeName && nameFromFile && placeForm.name === originalName) placeForm.name = metadata.placeName
       }
     }
     if (metadata.date && visitForm.date === originalDate) {
@@ -318,15 +331,12 @@ function visitFilesPicked(event) {
   const files = [...(event.target.files || [])]
   event.target.value = ''
   if (!files.length) return
-  photosPending.value = [...photosPending.value, ...files]; dirty.value = true
+  photosOpenedForm.value = false
+  addPendingPhotos(files, { onFirst: () => { dirty.value = true } })
 }
-function removePendingPhoto(file) { photosPending.value = photosPending.value.filter(item => item !== file); dirty.value = true }
+function removePendingPhoto(file) { removeFromPending(file); dirty.value = true }
 // Turning the visit record on (the checkbox or a photo date) must show the fields it fills in.
 watch(() => placeForm.recordNow, on => { if (on) visitDetailsOpen.value = true })
-watch(photosPending, files => {
-  pendingPreviews.value.forEach(item => URL.revokeObjectURL(item.url))
-  pendingPreviews.value = files.map(file => ({ file, url: URL.createObjectURL(file) }))
-})
 function useGps() {
   if (!navigator.geolocation) { error.value = '현재 위치를 지원하지 않는 브라우저입니다.'; return }
   gpsLoading.value = true
@@ -342,15 +352,16 @@ function useGps() {
   }, { timeout: 10000 })
 }
 function validateFiles() {
-  if (photosPending.value.length > 20 || photosPending.value.some(f => f.size > 15 * 1024 * 1024 || !/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name))) {
+  if (photosPending.value.length > MAX_VISIT_PHOTOS || photosPending.value.some(f => f.size > 15 * 1024 * 1024 || !/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name))) {
     throw new Error('사진은 한 방문당 20장, 한 장당 15MB 이하의 JPG·PNG·WEBP·GIF·BMP 파일을 선택해 주세요.')
   }
 }
 async function uploadPending(visitId) {
   while (photosPending.value.length) {
-    await api.photo(visitId, photosPending.value[0])
+    const [file] = photosPending.value
+    await api.photo(visitId, file)
     recordsChanged()
-    photosPending.value = photosPending.value.slice(1)
+    removeFromPending(file)
   }
 }
 function savePlace() {
@@ -578,7 +589,7 @@ function changePhoto(delta) {
 function closeDialog() {
   if (busy.value) return
   if (dirty.value && !window.confirm('작성 중인 내용을 저장하지 않고 닫을까요?')) return
-  dirty.value = false; metadataSequence++; gpsLoading.value = false; metadataLoading.value = false
+  dirty.value = false; metadataSequence++; gpsLoading.value = false; metadataLoading.value = false; resetPendingPhotos()
   modal.value = modal.value === 'photo' && selectedPlace.value ? 'detail' : ''
   if (modal.value === 'detail') loadDetail(0)
 }
@@ -632,7 +643,6 @@ function onAddMenuToggle() {
 function leaveGuard(event) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
 window.addEventListener('beforeunload', leaveGuard)
 onBeforeUnmount(() => {
-  pendingPreviews.value.forEach(item => URL.revokeObjectURL(item.url))
   requestSequence++; listSequence++; locationSequence++; detailSequence++; metadataSequence++
   clearTimeout(searchTimer); locationAbort?.abort(); frameObserver?.disconnect(); window.removeEventListener('resize', refreshFrame)
   window.removeEventListener('beforeunload', leaveGuard)
@@ -692,6 +702,7 @@ onBeforeUnmount(() => {
           <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
           <p v-if="feedback" class="feedback feedback--success" role="status">{{ feedback }}</p>
           <form v-if="modal === 'place'" class="record-map-form" @submit.prevent="savePlace" @input="dirty = true">
+            <ChosenPhotosNotice v-if="photosOpenedForm" :checking="checkingPhotos" :refused="refusedPhotos" />
             <p v-if="metadataLoading" role="status">사진의 촬영 날짜·위치를 읽는 중입니다. 직접 입력한 값은 유지됩니다.</p>
             <section class="record-map-form__section">
               <h3>기본 정보</h3>
@@ -711,6 +722,7 @@ onBeforeUnmount(() => {
               <h3>사진과 설명</h3>
               <label class="field">사진 · 선택<input type="file" accept="image/*" multiple @change="visitFilesPicked" /></label>
               <span class="record-map-note">선택한 사진 {{ photosPending.length }}장 · 모두 이 장소에 첨부됩니다. 방문 날짜는 선택 사항입니다. 한 장당 15MB, 최대 20장</span>
+              <ChosenPhotosNotice v-if="!photosOpenedForm" :checking="checkingPhotos" :refused="refusedPhotos" />
               <ul v-if="pendingPreviews.length" class="record-map-pending-photos">
                 <li v-for="item in pendingPreviews" :key="item.url"><img :src="item.url" :alt="item.file.name" width="56" height="56" decoding="async" /><span>{{ item.file.name }}</span><button type="button" class="button button--ghost" :aria-label="item.file.name + ' 빼기'" @click="removePendingPhoto(item.file)">×</button></li>
               </ul>
@@ -731,7 +743,7 @@ onBeforeUnmount(() => {
             </details>
             <details class="record-map-advanced" @invalid.capture="$event.currentTarget.open = true"><summary>국가·지역 및 좌표 직접 입력</summary><div class="record-map-form-grid"><label class="field">국가<input v-model="placeForm.country" maxlength="80" /></label><label class="field">지역<input v-model="placeForm.region" maxlength="120" /></label><label class="field">위도<input v-model="placeForm.latitude" type="number" step="any" min="-90" max="90" /></label><label class="field">경도<input v-model="placeForm.longitude" type="number" step="any" min="-180" max="180" /></label></div></details>
             <p v-if="placeForm.sourceTravelRecordId" class="record-map-note">연결된 여행 기록은 원본 여행에서 관리합니다. 여기서 수정하는 장소 정보는 원본 여행에 영향을 주지 않습니다.</p>
-            <div class="record-map-form__footer"><button class="button button--primary" :disabled="busy || gpsLoading">{{ busy ? '저장 중...' : '장소 저장' }}</button></div>
+            <div class="record-map-form__footer"><button class="button button--primary" :disabled="busy || gpsLoading || checkingPhotos">{{ busy ? '저장 중...' : '장소 저장' }}</button></div>
           </form>
 
           <form v-else-if="modal === 'visit'" class="record-map-form" @submit.prevent="saveVisit" @input="dirty = true">
@@ -740,10 +752,11 @@ onBeforeUnmount(() => {
             <div class="record-map-form-grid"><label class="field">날짜{{ visitForm.id ? ' · 선택' : '' }}<input v-model="visitForm.date" type="date" :required="!visitForm.id" /></label><label class="field">시간 · 선택<input v-model="visitForm.time" type="time" :disabled="!visitForm.date" /></label></div>
             <label class="field">메모<textarea v-model="visitForm.memo" maxlength="4000" rows="5" /></label>
             <label class="field">첨부 사진<input type="file" accept="image/*" multiple @change="visitFilesPicked" /></label><span>업로드할 사진 {{ photosPending.length }}장 · 한 장당 15MB 이하</span>
+            <ChosenPhotosNotice :checking="checkingPhotos" :refused="refusedPhotos" />
             <ul v-if="pendingPreviews.length" class="record-map-pending-photos">
               <li v-for="item in pendingPreviews" :key="item.url"><img :src="item.url" :alt="item.file.name" width="56" height="56" decoding="async" /><span>{{ item.file.name }}</span><button type="button" class="button button--ghost" :aria-label="item.file.name + ' 빼기'" @click="removePendingPhoto(item.file)">×</button></li>
             </ul>
-            <div class="record-map-form__footer"><button class="button button--primary" :disabled="busy">{{ busy ? '저장 중...' : '방문 기록 저장' }}</button></div>
+            <div class="record-map-form__footer"><button class="button button--primary" :disabled="busy || checkingPhotos">{{ busy ? '저장 중...' : '방문 기록 저장' }}</button></div>
           </form>
 
           <div v-else-if="modal === 'collection'" class="record-map-form">

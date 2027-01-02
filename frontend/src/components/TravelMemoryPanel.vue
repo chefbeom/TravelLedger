@@ -2,11 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { buildThumbnailUrl } from '../lib/mediaPreview'
 import { extractPhotoMetadata, reverseGeocode } from '../lib/photoMetadata'
+import { useChosenPhotos } from '../lib/useChosenPhotos'
 import { searchTravelLocations } from '../lib/useTravelImport'
 import { IMPORT_CATEGORIES } from '../lib/travelImport'
 import { formatDate, formatDateTime, toIsoDate, toNullableNumber, todayIso } from '../lib/uiFormat'
 import TravelMapPanel from './TravelMapPanel.vue'
 import AmountPrivacySlot from './AmountPrivacySlot.vue'
+import ChosenPhotosNotice from './ChosenPhotosNotice.vue'
+import PhotoUploadSizeChoice from './PhotoUploadSizeChoice.vue'
 
 const ROUTE_LEAVE_GUARD_EVENT = 'calen-route-leave-guard'
 const DEFAULT_UPLOAD_LEAVE_WARNING = '페이지를 벗어나면 다시 처음부터 업로드 해야합니다.'
@@ -115,7 +118,7 @@ function resolvePinPreset(category) {
 const form = reactive(createDefaultForm())
 const editingMemoryId = ref(null)
 const isEditorOpen = ref(false)
-const photoFiles = ref([])
+const { files: photoFiles, refused: refusedPhotos, checking: checkingPhotos, add: addPhotoFiles, reset: resetPhotoFiles } = useChosenPhotos()
 const photoCaption = ref('')
 const queuedCategory = ref('장소')
 const pendingPoint = ref(null)
@@ -513,7 +516,7 @@ function resetAutofillMessage() {
 }
 
 function resetPendingFiles() {
-  photoFiles.value = []
+  resetPhotoFiles()
   photoCaption.value = ''
   autofillState.status = 'idle'
   autofillState.fileName = ''
@@ -699,11 +702,20 @@ async function populateSelectedLocation(point) {
 }
 
 async function handlePhotoSelection(event) {
-  const files = [...(event.target.files ?? [])]
-  photoFiles.value = files
+  const input = event.target
+  const chosen = [...(input.files ?? [])]
+  resetPhotoFiles()
 
-  if (!files.length) {
+  if (!chosen.length) {
     resetPendingFiles()
+    return
+  }
+
+  if (!await addPhotoFiles(chosen)) return
+  const files = photoFiles.value
+  if (files.length < chosen.length) showFilesInInput(input, files)
+  if (!files.length) {
+    resetAutofillMessage()
     return
   }
 
@@ -766,6 +778,13 @@ async function handlePhotoSelection(event) {
     autofillState.fileName = files[0].name
     autofillState.message = error?.message || '사진 메타데이터를 읽지 못했습니다.'
   }
+}
+
+// The browser writes the chosen names next to the button, so refused files have to leave the input too.
+function showFilesInInput(input, files) {
+  const transfer = new DataTransfer()
+  files.forEach((file) => transfer.items.add(file))
+  input.files = transfer.files
 }
 
 function handlePickLocation(point) {
@@ -1152,6 +1171,12 @@ function submitMemory() {
               <input accept="image/*" multiple type="file" @change="handlePhotoSelection" />
               <small v-if="!editingMemoryId" class="field__hint">여기서 고른 사진은 모두 이 기록 하나에 붙습니다. 장소별로 나누려면 ‘여러 장 한 번에 가져오기’를 쓰세요.</small>
             </label>
+            <div v-if="checkingPhotos || refusedPhotos.length" class="field--full">
+              <ChosenPhotosNotice :checking="checkingPhotos" :refused="refusedPhotos" />
+            </div>
+            <div v-if="photoFiles.length" class="field--full">
+              <PhotoUploadSizeChoice :disabled="isSubmitting" />
+            </div>
             <label class="field field--full">
               <span class="field__label">사진 설명</span>
               <input v-model="photoCaption" type="text" placeholder="업로드할 사진에 붙일 짧은 설명" />
@@ -1193,7 +1218,7 @@ function submitMemory() {
 
         <div class="travel-modal__footer">
           <button class="button button--ghost" type="button" @click="closeEditor">취소</button>
-          <button class="button button--primary" :disabled="isSubmitting" @click="submitMemory">
+          <button class="button button--primary" :disabled="isSubmitting || checkingPhotos" @click="submitMemory">
             {{ isSubmitting && activeSubmit === 'memory' ? '저장 중...' : editingMemoryId ? '기록 수정' : '기록 저장' }}
           </button>
         </div>

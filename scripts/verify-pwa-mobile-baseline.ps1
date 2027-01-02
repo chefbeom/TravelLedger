@@ -165,11 +165,13 @@ Require-Snippets 'TravelMemoryPanel mobile capture' $travelMemoryPanel @(
 )
 
 $driveProfileModal = Read-TextIfExists $driveProfileModalPath
-Require-Snippets 'CalenDriveProfileModal mobile capture' $driveProfileModal @(
+Require-Snippets 'CalenDriveProfileModal mobile upload' $driveProfileModal @(
     'handleProfileImageChange',
     'uploadDriveProfileImage',
-    'accept="image/*" capture="environment"'
+    'accept="image/*"'
 )
+# The camera hint hides the photo library on phones, and a profile picture is usually an existing photo.
+if ($driveProfileModal -match '\bcapture="') { Add-Finding 'CalenDriveProfileModal must not force the camera for the profile picture.' }
 
 $roadmap = Read-TextIfExists $roadmapPath
 Require-Snippets 'Project roadmap' $roadmap @(

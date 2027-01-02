@@ -8,6 +8,8 @@ import {
   activateCategoryGroup,
   activatePaymentMethod,
   analyzeLedgerReceipt,
+  approveLedgerImageAnalysisEntry,
+  markLedgerImageAnalysisEntryApproved,
   buildLedgerImageAnalysisImageUrl,
   cancelLedgerImageAnalysisHistory,
   cancelLedgerImageAnalysisClientRequest,
@@ -51,7 +53,6 @@ import {
   fetchLedgerImageAnalysisHistoryByClientRequestId,
   fetchLedgerImageReviewSummary,
   fetchLedgerImageConcurrency,
-  markLedgerImageAnalysisEntryApproved,
   fetchLedgerAiAnalysisStatus,
   fetchLatestLedgerAiAnalysis,
   deleteLedgerAiAnalysisHistory,
@@ -107,7 +108,11 @@ const LedgerAdjustmentDialog = defineAsyncComponent(() => import('./LedgerAdjust
 const LedgerAdjustmentHistoryDialog = defineAsyncComponent(() => import('./LedgerAdjustmentHistoryDialog.vue'))
 import { useRecordShareNotifications } from '../lib/useRecordShareNotifications'
 import { createReceiptSelectionRequestIds } from '../lib/receiptHistoryGroups'
-import { summarizeReceiptBatch } from '../lib/receiptReview'
+import { releaseReceiptApproval, summarizeReceiptBatch } from '../lib/receiptReview'
+import { pollUntilSettled } from '../lib/receiptPolling.js'
+import { prepareReceiptImage } from '../lib/receiptImage.js'
+import { forgetRunningReceipt, rememberRunningReceipt, runningReceiptIds } from '../lib/receiptRunning.js'
+import ReceiptShortcutButton from './ReceiptShortcutButton.vue'
 import { ledgerEntryCapabilities } from '../lib/ledgerEntryCapabilities'
 import { normalizeReceiptConcurrency, runReceiptRequestBatches } from '../lib/receiptRequestQueue'
 import { newSplitRequestId, normalizeInstallmentMonths, normalizeInstallmentInterest, prepareSplitPayment } from '../lib/splitPayment'
@@ -200,9 +205,10 @@ const props = defineProps({
     default: '',
   },
   initialCalendarFocus: { type: Object, default: null },
+  receiptCaptureRequest: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['open-travel-record-location', 'ai-analysis-complete'])
+const emit = defineEmits(['open-travel-record-location', 'ai-analysis-complete', 'receipt-capture-opened'])
 
 const compareUnitLabels = {
   DAY: '일간',
@@ -689,6 +695,7 @@ const receiptOcr = reactive({
   batchProgress: null,
   concurrency: normalizeReceiptConcurrency(),
   concurrencyError: '',
+  isAvailable: true,
   batchItemIds: [],
   error: '',
   items: [],
@@ -719,6 +726,7 @@ const receiptOcr = reactive({
   lastAppliedReviewEntryIndex: null,
   lastAppliedMode: '',
   lastAppliedSnapshot: null,
+  reviewNotice: null,
   appliedEntryMarkers: loadReceiptOcrAppliedEntryMarkers(),
 })
 const ledgerChangeHistory = reactive({
@@ -756,6 +764,7 @@ let receiptOcrBatchItems = []
 let receiptOcrHistoryLoadSequence = 0
 const RECEIPT_OCR_HISTORY_POLL_INTERVAL_MS = 2500
 const RECEIPT_OCR_HISTORY_POLL_ATTEMPTS = 240
+const RECEIPT_OCR_LOST_ANSWER_LOOKUPS = 3
 const RECEIPT_OCR_HISTORY_AUTO_REFRESH_INTERVAL_MS = 5000
 let foreignExchangeTimerId = null
 let foreignExchangeRequestId = 0
@@ -1610,6 +1619,7 @@ onMounted(async () => {
     calendarReady.value = true
     statsReady.value = true
     if (householdTab.value === 'stats-search') await loadSearchResults(0)
+    resumeRunningReceipts()
   } catch (error) {
     undoableEntryAction.value = null
     setFeedback('', error.message)
@@ -1628,6 +1638,8 @@ onBeforeUnmount(() => {
   calendarDataLoadSequence++
   calendarAggregateLoadSequence++
   window.removeEventListener('pointerdown', handleGlobalPointerDown)
+  isLeavingHousehold = true
+  receiptResumeController.abort()
   receiptOcr.items.forEach((item) => {
     item.abortController?.abort()
     revokeReceiptOcrItemPreview(item)
@@ -3722,9 +3734,15 @@ function clearReceiptOcr() {
   clearReceiptOcrAppliedMarker()
 }
 
-function openReceiptOcrModal() {
+const unsavedReceiptEntryCount = computed(() => receiptOcr.items.reduce((count, item) => (
+  item.status === 'done' && !item.fromHistory
+    ? count + Math.max(0, (item.suggestedEntries?.length || 0) - (item.approvedEntryIndexes?.length || 0))
+    : count
+), 0))
+
+function openReceiptOcrModal(view = '') {
   receiptOcr.isOpen = true
-  receiptOcr.activeView = ''
+  receiptOcr.activeView = view
   receiptOcr.historyDetailAnalysisId = ''
   clearReceiptOcrHistoryAutoRefresh()
   loadReceiptOcrReviewSummary()
@@ -3740,6 +3758,7 @@ async function loadReceiptOcrConcurrency() {
       throw new Error('서버의 동시 분석 수 설정을 확인할 수 없습니다.')
     }
     if (sequence === receiptConcurrencyLoadSequence) {
+      receiptOcr.isAvailable = settings.available !== false
       receiptOcr.concurrency = settings.maxConcurrent
       receiptOcr.concurrencyError = ''
     }
@@ -3774,7 +3793,24 @@ function loadReceiptOcrReviewSummary({ fresh = false } = {}) {
 
 function closeReceiptOcrModal() {
   receiptOcr.isOpen = false
+  receiptOcr.reviewNotice = null
   clearReceiptOcrHistoryAutoRefresh()
+}
+
+// Goes straight to the step where the photo is taken. The dialog belongs to the calendar tab.
+function openReceiptCapture() {
+  if (hidden.value) return
+  if (householdTab.value !== 'calendar') {
+    if (!isPreferenceNavigationAllowed()) return
+    if (isSeparateEntryLayout.value) receiptReturnTab = SIMPLE_ENTRY_TAB
+    householdTab.value = 'calendar'
+  }
+  openReceiptOcrModal('analyze')
+}
+
+function enterLedgerEntryManually() {
+  closeReceiptOcrModal()
+  revealEntryForm()
 }
 
 function normalizeOcrDocumentType(documentType) {
@@ -3841,7 +3877,12 @@ function createReceiptOcrItem(file, documentType) {
     id: clientRequestId,
     clientRequestId,
     fileName: file.name || `transaction-image-${receiptOcrItemSequence}`,
-    previewUrl: URL.createObjectURL(file),
+    previewUrl: '',
+    isPreparing: false,
+    preparation: null,
+    unusable: false,
+    isUnsent: false,
+    uploadProgress: null,
     documentType,
     status: 'queued',
     error: '',
@@ -3864,6 +3905,32 @@ function createReceiptOcrItem(file, documentType) {
     sourceFile: file,
     storedImageAvailable: false,
   }
+}
+// One photo at a time: a phone can run out of memory when it opens several large photos together.
+let receiptPreparationQueue = Promise.resolve()
+function prepareReceiptOcrItems(items) {
+  items.forEach(({ id }) => {
+    const item = receiptOcr.items.find(candidate => candidate.id === id)
+    item.isPreparing = true
+    item.preparation = receiptPreparationQueue = receiptPreparationQueue.then(async () => {
+      if (!isReceiptOcrItemActive(item)) return
+      try {
+        const prepared = await prepareReceiptImage(item.sourceFile)
+        if (!isReceiptOcrItemActive(item)) return
+        item.sourceFile = prepared
+        item.fileName = prepared.name
+        item.previewUrl = URL.createObjectURL(prepared)
+      } catch (error) {
+        item.unusable = true
+        item.status = 'error'
+        item.analysisStatus = 'FAILED'
+        item.error = error.message
+      } finally {
+        item.isPreparing = false
+        syncReceiptOcrBusyState()
+      }
+    })
+  })
 }
 function beginReceiptOcrBatch(items, visibleItemIds = items.map(item => item.id)) {
   const requestIds = createReceiptSelectionRequestIds(items.length)
@@ -3953,6 +4020,9 @@ function updateReceiptOcrReviewEntry({ itemId, entryIndex, field, value }) {
   const entry = item?.suggestedEntries?.[entryIndex]
   if (!entry || !field) {
     return
+  }
+  if (receiptOcr.reviewNotice?.itemId === itemId && receiptOcr.reviewNotice?.entryIndex === entryIndex) {
+    receiptOcr.reviewNotice = null
   }
 
   if (field === 'storageMode') {
@@ -4112,21 +4182,6 @@ function mapImageAnalysisHistoryToReviewItem(history = {}) {
     sourceFile: null,
   }
 }
-function sleepReceiptOcrPoll(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'))
-      return
-    }
-    const timeoutId = window.setTimeout(resolve, ms)
-    const abortHandler = () => {
-      window.clearTimeout(timeoutId)
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    signal?.addEventListener('abort', abortHandler, { once: true })
-  })
-}
-
 function applyReceiptOcrHistoryToItem(item, history = {}) {
   if (!item) {
     return null
@@ -4162,39 +4217,48 @@ async function waitForReceiptOcrHistoryResult(item, initialResult = {}) {
   item.analysisStatus = 'PROCESSING'
   item.status = 'analyzing'
 
-  for (let attempt = 0; attempt < RECEIPT_OCR_HISTORY_POLL_ATTEMPTS; attempt += 1) {
-    if (!isReceiptOcrItemActive(item)) {
-      return null
-    }
-    const history = await fetchLedgerImageAnalysisHistory(analysisId, { signal: item.abortController?.signal })
-    if (!isReceiptOcrItemActive(item)) {
-      return null
-    }
-    const status = normalizeImageAnalysisHistoryStatus(history?.status || history?.result?.analysisStatus)
-    if (status === 'COMPLETED') {
-      applyReceiptOcrHistoryToItem(item, history)
-      return {
-        ...(history.result || {}),
-        analysisId: history.id || analysisId,
-        clientRequestId: history.clientRequestId || item.clientRequestId,
-        analysisStatus: 'COMPLETED',
-      }
-    }
-    if (status === 'FAILED') {
-      throw new Error(history?.errorMessage || 'AI image analysis failed.')
-    }
-    if (status === 'CANCELLED') {
-      return {
-        analysisId: history?.id || analysisId,
-        clientRequestId: history?.clientRequestId || item.clientRequestId,
-        analysisStatus: 'CANCELLED',
-      }
-    }
-    item.analysisStatus = 'PROCESSING'
-    item.status = 'analyzing'
-    await sleepReceiptOcrPoll(RECEIPT_OCR_HISTORY_POLL_INTERVAL_MS, item.abortController?.signal)
+  let result
+  try {
+    result = await pollUntilSettled({
+      attempts: RECEIPT_OCR_HISTORY_POLL_ATTEMPTS,
+      intervalMs: RECEIPT_OCR_HISTORY_POLL_INTERVAL_MS,
+      signal: item.abortController?.signal,
+      isActive: () => isReceiptOcrItemActive(item),
+      onConnectionChange: (connected) => { item.isReconnecting = !connected },
+      read: (signal) => fetchLedgerImageAnalysisHistory(analysisId, { signal }),
+      settle: (history) => {
+        const status = normalizeImageAnalysisHistoryStatus(history?.status || history?.result?.analysisStatus)
+        if (status === 'COMPLETED') {
+          applyReceiptOcrHistoryToItem(item, history)
+          return {
+            ...(history.result || {}),
+            analysisId: history.id || analysisId,
+            clientRequestId: history.clientRequestId || item.clientRequestId,
+            analysisStatus: 'COMPLETED',
+          }
+        }
+        if (status === 'FAILED') {
+          throw new Error(history?.errorMessage || '이미지를 분석하지 못했습니다. 잠시 후 다시 시도해 주세요.')
+        }
+        if (status === 'CANCELLED') {
+          return {
+            analysisId: history?.id || analysisId,
+            clientRequestId: history?.clientRequestId || item.clientRequestId,
+            analysisStatus: 'CANCELLED',
+          }
+        }
+        item.analysisStatus = 'PROCESSING'
+        item.status = 'analyzing'
+        return undefined
+      },
+    })
+  } finally {
+    item.isReconnecting = false
   }
-  throw new Error('AI image analysis is still running. Please check the analysis history again later.')
+  if (result === undefined) {
+    throw new Error("분석이 오래 걸리고 있습니다. 잠시 뒤 '분석 내용 확인 및 불러오기'에서 결과를 확인해 주세요.")
+  }
+  return result
 }
 
 async function loadReceiptOcrHistories(page = receiptOcr.historyPage || 0, options = {}) {
@@ -4383,6 +4447,74 @@ function updateLegacyReceiptOcrFields(result, firstSuggestion, fileName) {
   receiptOcr.timing = result?.timing || null
 }
 
+// Waits for the connection if needed. Returns null when the server never received the photo.
+function findUploadedReceipt(clientRequestId, options = {}) {
+  let lookups = 0
+  return pollUntilSettled({
+    ...options,
+    attempts: RECEIPT_OCR_HISTORY_POLL_ATTEMPTS,
+    intervalMs: RECEIPT_OCR_HISTORY_POLL_INTERVAL_MS,
+    read: signal => fetchLedgerImageAnalysisHistoryByClientRequestId(clientRequestId, { cache: 'no-store', signal })
+      .catch(error => { if (error.status === 404) return null; throw error }),
+    // The server may still be writing the request down, so do not give up on the first miss.
+    settle: found => found || (++lookups < RECEIPT_OCR_LOST_ANSWER_LOOKUPS ? undefined : null),
+  })
+}
+
+let isLeavingHousehold = false
+const receiptResumeController = new AbortController()
+// Continues analyses that were running when the page was reloaded or left.
+async function resumeRunningReceipts() {
+  const userId = props.currentUser.id
+  const waitingIds = runningReceiptIds(userId)
+  if (!waitingIds.length) return
+  const histories = await Promise.all(waitingIds.map(id => (
+    findUploadedReceipt(id, { signal: receiptResumeController.signal }).catch(() => undefined)
+  )))
+  if (isLeavingHousehold) return
+  const jobs = []
+  histories.forEach((history, index) => {
+    if (history === null || history?.status === 'CANCELLED') forgetRunningReceipt(userId, waitingIds[index])
+    else if (history && !receiptOcr.items.some(item => item.clientRequestId === waitingIds[index])) {
+      const item = reactive({ ...mapImageAnalysisHistoryToReviewItem(history), fromHistory: false, isResumed: true, cancelled: false })
+      jobs.push({ item, options: { prompt: '' } })
+    }
+  })
+  // A new request that started meanwhile goes first; these are picked up on the next visit.
+  if (!jobs.length || receiptOcr.isAnalyzing) return
+  receiptOcr.items.unshift(...jobs.map(job => job.item))
+  await executeReceiptOcrJobs(jobs)
+}
+
+// When only the answer got lost, the server already has the photo: find that request instead of failing.
+async function uploadReceiptForAnalysis(file, options, item) {
+  item.uploadProgress = 0
+  item.isUnsent = false
+  try {
+    return await analyzeLedgerReceipt(file, options)
+  } catch (error) {
+    if (!error.isNetworkError) throw error
+    item.isUnsent = true
+    if (item.uploadProgress !== null) throw new Error('사진을 올리는 중에 연결이 끊겼습니다. 사진은 남아 있으니 ‘실패 재시도’를 눌러 주세요.')
+    try {
+      const history = await findUploadedReceipt(item.clientRequestId, {
+        signal: options.signal,
+        isActive: () => isReceiptOcrItemActive(item),
+        onConnectionChange: connected => { item.isReconnecting = !connected },
+      })
+      if (history) {
+        item.isUnsent = false
+        return { analysisId: history.id, clientRequestId: item.clientRequestId, analysisStatus: 'PROCESSING' }
+      }
+    } catch (lookupError) {
+      if (lookupError.name === 'AbortError') throw lookupError
+    } finally {
+      item.isReconnecting = false
+    }
+    throw error
+  }
+}
+
 async function analyzeReceiptFile(file, documentType, existingItem = null, prompt = '', useExistingEntryStyle = false, existingEntryStyleMode = 'LATEST_OVERALL', referenceDate = entryForm.entryDate || null, rerun = false) {
   const item = existingItem || createReceiptOcrItem(file, documentType)
   if (!existingItem) {
@@ -4393,6 +4525,7 @@ async function analyzeReceiptFile(file, documentType, existingItem = null, promp
   item.analysisPrompt = prompt
   item.analysisOptions = { prompt, useExistingEntryStyle, existingEntryStyleMode, referenceDate, rerun }
   item.abortController = new AbortController()
+  rememberRunningReceipt(props.currentUser.id, item.clientRequestId)
   syncReceiptOcrBusyState()
 
   try {
@@ -4415,10 +4548,13 @@ async function analyzeReceiptFile(file, documentType, existingItem = null, promp
       existingEntryStyleMode,
       existingEntryStyleReferenceDate: referenceDate,
       signal: item.abortController.signal,
+      onUploadProgress: percent => { item.uploadProgress = percent },
     }
-    let result = rerun && item.analysisId
+    let result = item.isResumed
+      ? { analysisId: item.analysisId, clientRequestId: item.clientRequestId, analysisStatus: 'PROCESSING' }
+      : rerun && item.analysisId
       ? await rerunLedgerImageAnalysisHistory(item.analysisId, { ...options, file: item.storedImageAvailable ? null : file })
-      : await analyzeLedgerReceipt(file, options)
+      : await uploadReceiptForAnalysis(file, options, item)
     if (!isReceiptOcrItemActive(item)) {
       if (result?.analysisId) {
         try {
@@ -4482,12 +4618,27 @@ async function analyzeReceiptFile(file, documentType, existingItem = null, promp
     setFeedback('', error.message)
   } finally {
     item.abortController = null
+    item.uploadProgress = null
+    item.isResumed = false
+    // The server keeps working after this page is left, so the id must stay for the next visit.
+    if (!isLeavingHousehold) forgetRunningReceipt(props.currentUser.id, item.clientRequestId)
     syncReceiptOcrBusyState()
   }
 }
 
 function selectedReceiptOcrItems() {
   return receiptOcr.items.filter((item) => item.status === 'selected' && !item.cancelled && !item.fromHistory && typeof File !== 'undefined' && item.sourceFile instanceof File)
+}
+
+function retryableReceiptOcrItems(ids = receiptOcr.batchItemIds) {
+  const requestedIds = new Set(ids)
+  return receiptOcr.items.filter(item => requestedIds.has(item.id) && item.status === 'error' && !item.unusable
+    && !item.cancelled && !item.fromHistory && typeof File !== 'undefined' && item.sourceFile instanceof File)
+}
+
+// A photo that never reached the server is not in the history either, so it stays here until it is sent or removed.
+function unsentReceiptOcrItems() {
+  return retryableReceiptOcrItems().filter(item => item.isUnsent)
 }
 
 function selectReceiptOcrFiles(payload) {
@@ -4507,22 +4658,25 @@ function selectReceiptOcrFiles(payload) {
   receiptOcr.activeView = 'analyze'
   receiptOcr.error = ''
 
-  const previousDrafts = receiptOcr.items.filter((item) => item.status === 'selected' && !item.fromHistory)
-  previousDrafts.forEach((item) => revokeReceiptOcrItemPreview(item))
-  const retainedItems = receiptOcr.items.filter((item) => item.status !== 'selected' || item.fromHistory)
+  // A phone camera returns one photo at a time, so a new photo joins the ones that are still waiting.
+  const isWaiting = item => item.status === 'selected' && !item.fromHistory
+  const waitingItems = receiptOcr.items.filter(isWaiting)
+  const retainedItems = receiptOcr.items.filter(item => !isWaiting(item))
   const draftItems = files.map((file) => {
     const item = createReceiptOcrItem(file, documentType)
     item.status = 'selected'
     item.analysisStatus = 'DRAFT'
     return item
   })
-  receiptOcr.items = [...draftItems, ...retainedItems]
+  receiptOcr.items = [...waitingItems, ...draftItems, ...retainedItems]
   if (!receiptOcr.isAnalyzing) receiptOcr.batchProgress = null
   receiptOcr.batchItemIds = [
-    ...(receiptOcr.isAnalyzing ? receiptOcr.batchItemIds.filter(id => retainedItems.some(item => item.id === id)) : []),
+    ...(receiptOcr.isAnalyzing ? receiptOcr.batchItemIds.filter(id => retainedItems.some(item => item.id === id)) : unsentReceiptOcrItems().map(item => item.id)),
+    ...waitingItems.map(item => item.id),
     ...draftItems.map(item => item.id),
   ]
   syncReceiptOcrBusyState()
+  prepareReceiptOcrItems(draftItems)
 }
 
 async function startSelectedReceiptOcrAnalysis(payload = {}) {
@@ -4544,7 +4698,7 @@ async function startSelectedReceiptOcrAnalysis(payload = {}) {
     }
     return { item, options: { prompt: buildReceiptOcrPrompt(itemPrompt), useExistingEntryStyle, existingEntryStyleMode, referenceDate: entryForm.entryDate || null } }
   })
-  await executeReceiptOcrJobs(jobs)
+  await executeReceiptOcrJobs(jobs, [...unsentReceiptOcrItems(), ...items].map(item => item.id))
 }
 async function executeReceiptOcrJobs(jobs, visibleItemIds) {
   const items = jobs.map(job => job.item)
@@ -4561,6 +4715,7 @@ async function executeReceiptOcrJobs(jobs, visibleItemIds) {
   try {
     // Apply the latest administrator policy to each sequential group of at most five.
     await runReceiptRequestBatches(jobs, loadReceiptOcrConcurrency, async ({ item, options }) => {
+      await item.preparation
       if (sequence !== receiptOcrBatchSequence || !isReceiptOcrItemActive(item) || item.status !== 'queued') return
       try {
         await analyzeReceiptFile(item.sourceFile, normalizeOcrDocumentType(item.documentType || receiptOcr.documentType), item,
@@ -4596,9 +4751,7 @@ async function executeReceiptOcrJobs(jobs, visibleItemIds) {
 async function retryFailedReceiptOcrItems(payload = {}) {
   if (receiptOcr.isAnalyzing) return
   const visibleIds = receiptOcr.batchItemIds.slice()
-  const requestedIds = Array.isArray(payload.itemIds) ? new Set(payload.itemIds) : new Set(visibleIds)
-  const items = receiptOcr.items.filter(item => requestedIds.has(item.id) && item.status === 'error'
-    && !item.cancelled && !item.fromHistory && typeof File !== 'undefined' && item.sourceFile instanceof File)
+  const items = retryableReceiptOcrItems(Array.isArray(payload.itemIds) ? payload.itemIds : visibleIds)
   if (!items.length) return
   const jobs = items.map(item => {
     return { item, options: { ...(item.analysisOptions || { prompt: item.analysisPrompt || '',
@@ -4637,6 +4790,7 @@ async function analyzeReceiptImage(payload) {
     options: { prompt, useExistingEntryStyle, existingEntryStyleMode, referenceDate: entryForm.entryDate || null },
   }))
   receiptOcr.items.unshift(...queue.map(({ item }) => item))
+  prepareReceiptOcrItems(queue.map(({ item }) => item))
   await executeReceiptOcrJobs(queue)
 }
 
@@ -4780,6 +4934,21 @@ function cancelReceiptOcrAppliedSuggestion() {
   clearReceiptOcrAppliedMarker()
 }
 
+function receiptEntryFieldError(field, message) {
+  return Object.assign(new Error(message), { field })
+}
+
+// The page message sits behind the dialog, so the dialog shows its own message next to the entry.
+function setReceiptReviewNotice(suggestion, type, message, field = '') {
+  receiptOcr.reviewNotice = {
+    itemId: suggestion?.reviewItemId ?? null,
+    entryIndex: Number(suggestion?.reviewEntryIndex),
+    type,
+    message,
+    field,
+  }
+}
+
 async function buildReceiptOcrDirectEntryPayload(suggestion = {}) {
   const normalizedSuggestion = normalizeOcrSuggestion(suggestion)
   const entryType = normalizedSuggestion.entryType === 'INCOME' ? 'INCOME' : 'EXPENSE'
@@ -4793,17 +4962,17 @@ async function buildReceiptOcrDirectEntryPayload(suggestion = {}) {
   const sourceAmount = foreignCurrencyCode ? foreignAmount : Number(normalizedSuggestion.amount || 0)
   const categoryGroupId = normalizedSuggestion.categoryGroupId
   if (!String(normalizedSuggestion.title || '').trim()) {
-    throw new Error('제목을 확인해 주세요.')
+    throw receiptEntryFieldError('title', '제목을 입력해 주세요.')
   }
   if (!Number.isFinite(sourceAmount) || sourceAmount <= 0) {
-    throw new Error('금액을 확인해 주세요.')
+    throw receiptEntryFieldError('amount', '금액을 입력해 주세요.')
   }
   if (!categoryGroupId) {
-    throw new Error('대분류를 선택해 주세요.')
+    throw receiptEntryFieldError('categoryGroupId', '대분류를 골라 주세요.')
   }
   const paymentMethodId = entryType === 'INCOME' ? null : normalizedSuggestion.paymentMethodId
   if (entryType === 'EXPENSE' && !paymentMethodId) {
-    throw new Error('지출 거래의 결제수단을 선택해 주세요.')
+    throw receiptEntryFieldError('paymentMethodId', '결제수단을 골라야 저장할 수 있습니다.')
   }
   const entryDate = normalizedSuggestion.entryDate || entryForm.entryDate
   const entryTime = normalizedSuggestion.entryTime ? normalizeEntryTimePayload(normalizedSuggestion.entryTime) : '00:00'
@@ -4899,6 +5068,7 @@ function markReceiptOcrReviewEntryApprovedLocally(analysisId, reviewItemId, entr
   })
 }
 
+// The reviewed values on screen are what was saved; the server record still holds the original AI values.
 function mergeReceiptOcrApprovedHistory(history) {
   if (!history?.id) {
     return
@@ -4913,50 +5083,55 @@ function mergeReceiptOcrApprovedHistory(history) {
       ...candidate,
       approvedEntryIndexes: updatedItem.approvedEntryIndexes,
       approvedEntryIds: updatedItem.approvedEntryIds,
-      suggestedEntries: updatedItem.suggestedEntries,
-      warnings: updatedItem.warnings,
-      rawText: updatedItem.rawText,
-      lineItems: updatedItem.lineItems,
-      confidence: updatedItem.confidence,
-      vendor: updatedItem.vendor,
-      paymentMethodText: updatedItem.paymentMethodText,
-      categoryText: updatedItem.categoryText,
-      timing: updatedItem.timing,
     }
   })
 }
 
-async function persistReceiptOcrApprovedEntry(suggestion, entryId) {
-  const analysisId = suggestion?.analysisId
-  const entryIndex = Number(suggestion?.reviewEntryIndex)
-  if (!analysisId || !Number.isInteger(entryIndex) || entryIndex < 0) {
-    return false
-  }
+// An entry that was removed again is free to be approved once more.
+function releaseReceiptOcrApproval(entryId) {
+  receiptOcr.items = receiptOcr.items.map((item) => releaseReceiptApproval(item, entryId))
+  receiptOcr.historyItems = receiptOcr.historyItems.map((history) => (
+    history?.result ? { ...history, result: releaseReceiptApproval(history.result, entryId) } : history
+  ))
+}
+
+// The entry is already stored here, so a failed refresh must not be reported as a failed save.
+async function refreshLedgerAfterReceiptApproval() {
   try {
-    const history = await markLedgerImageAnalysisEntryApproved(analysisId, entryIndex, entryId)
-    markReceiptOcrReviewEntryApprovedLocally(analysisId, suggestion?.reviewItemId, entryIndex, entryId)
-    mergeReceiptOcrApprovedHistory(history)
-    return true
+    await refreshLedgerViews()
+    await refreshOpenLedgerChangeHistory()
   } catch (error) {
-    console.warn('Failed to persist approved image analysis entry marker', error)
-    return false
+    setFeedback('거래는 저장했습니다.', `화면 새로고침 실패: ${error.message}`)
   }
 }
+
 async function approveReceiptOcrSuggestion(suggestion = receiptOcr.suggestedEntry) {
-  if (!suggestion) {
+  if (!suggestion || isSubmitting.value) {
     return
   }
+  const analysisId = suggestion.analysisId
+  const entryIndex = Number(suggestion.reviewEntryIndex)
   const suggestionStatus = String(suggestion.analysisStatus || '').toUpperCase()
-  if (suggestionStatus && suggestionStatus !== 'COMPLETED') {
-    setFeedback('', '완료된 AI 이미지 분석 결과만 승인 후 기입할 수 있습니다.')
+  if (!analysisId || !Number.isInteger(entryIndex) || entryIndex < 0 || (suggestionStatus && suggestionStatus !== 'COMPLETED')) {
+    setReceiptReviewNotice(suggestion, 'error', '분석이 끝난 결과만 저장할 수 있습니다.')
     return
   }
   isSubmitting.value = true
   activeSubmit.value = 'receipt-approval'
+  receiptOcr.reviewNotice = null
   setFeedback()
   try {
     const payload = await buildReceiptOcrDirectEntryPayload(suggestion)
-    const createdEntry = await createEntry(payload)
+    const approval = await approveLedgerImageAnalysisEntry(analysisId, entryIndex, payload)
+    const createdEntry = approval?.entry
+    markReceiptOcrReviewEntryApprovedLocally(analysisId, suggestion.reviewItemId, entryIndex, createdEntry?.id)
+    mergeReceiptOcrApprovedHistory(approval?.history)
+    if (approval?.alreadyApproved) {
+      setReceiptReviewNotice(suggestion, 'info', '이미 가계부에 저장된 거래라서 다시 저장하지 않았습니다. 내용은 달력에서 고칠 수 있습니다.')
+      // The first answer may have been lost, so this screen may not show the stored entry yet.
+      await refreshLedgerAfterReceiptApproval()
+      return
+    }
     rememberSessionEntry(createdEntry)
     undoableEntryAction.value = {
       type: 'create',
@@ -4968,12 +5143,11 @@ async function approveReceiptOcrSuggestion(suggestion = receiptOcr.suggestedEntr
     receiptOcr.lastAppliedReviewEntryIndex = Number.isFinite(Number(suggestion.reviewEntryIndex)) ? Number(suggestion.reviewEntryIndex) : null
     receiptOcr.lastAppliedMode = 'entry'
     receiptOcr.lastAppliedSnapshot = null
-    const markerPersisted = await persistReceiptOcrApprovedEntry(suggestion, createdEntry?.id)
-    await refreshLedgerViews()
-    await refreshOpenLedgerChangeHistory()
-    setFeedback(markerPersisted ? 'AI 분석 결과를 승인하고 거래 내역에 기입했습니다.' : '거래는 기입됐지만 분석 기록의 승인 표시를 저장하지 못했습니다.')
+    setReceiptReviewNotice(suggestion, 'success', `가계부에 저장했습니다. ${payload.entryDate} 달력에서 볼 수 있습니다.`)
+    setFeedback('AI 분석 결과를 승인하고 거래 내역에 기입했습니다.')
+    await refreshLedgerAfterReceiptApproval()
   } catch (error) {
-    setFeedback('', error.message)
+    setReceiptReviewNotice(suggestion, 'error', error.message, error.field)
   } finally {
     isSubmitting.value = false
     activeSubmit.value = ''
@@ -4987,12 +5161,12 @@ async function applyReceiptOcrSuggestion(suggestion = receiptOcr.suggestedEntry)
   const normalizedSuggestion = normalizeOcrSuggestion(suggestion)
   const suggestionStatus = String(suggestion.analysisStatus || '').toUpperCase()
   if (suggestionStatus && suggestionStatus !== 'COMPLETED') {
-    setFeedback('', '완료된 AI 이미지 분석 결과만 입력칸에 적용할 수 있습니다.')
+    setReceiptReviewNotice(suggestion, 'error', '분석이 끝난 결과만 입력칸에 적용할 수 있습니다.')
     return
   }
   const suggestedAmount = Number(normalizedSuggestion.amount)
   if (!String(normalizedSuggestion.title || '').trim() || !Number.isFinite(suggestedAmount) || suggestedAmount <= 0) {
-    setFeedback('', '제목과 금액을 확인해야 입력칸에 적용할 수 있습니다.')
+    setReceiptReviewNotice(suggestion, 'error', '제목과 금액을 확인해야 입력칸에 적용할 수 있습니다.')
     return
   }
   receiptOcr.lastAppliedAnalysisId = suggestion.analysisId || null
@@ -5287,6 +5461,30 @@ async function applySavedPersonalization(widgets) {
 
 
 
+// Only while the form still holds the purchase that came from the receipt. Someone may have typed another one over it.
+function receiptForSubmittedEntry(payload) {
+  const { lastAppliedMode, lastAppliedSnapshot: applied, lastAppliedAnalysisId: analysisId, lastAppliedReviewEntryIndex: entryIndex } = receiptOcr
+  if (lastAppliedMode !== 'form' || !applied || !analysisId || !Number.isInteger(entryIndex)) return null
+  const sameTitle = String(payload.title || '') === String(applied.title || '')
+  const sameAmount = Number(payload.amount) === Number(applied.amount)
+  return sameTitle || sameAmount ? { analysisId, entryIndex } : null
+}
+
+async function linkReceiptToSavedEntry({ analysisId, entryIndex }, savedEntry) {
+  receiptOcr.lastAppliedMode = 'entry'
+  receiptOcr.lastAppliedSnapshot = null
+  try {
+    const history = await markLedgerImageAnalysisEntryApproved(analysisId, entryIndex, savedEntry.id)
+    markReceiptOcrReviewEntryApprovedLocally(analysisId, null, entryIndex, savedEntry.id)
+    mergeReceiptOcrApprovedHistory(history)
+    return history?.imageAvailable ? { ...savedEntry, receiptAnalysisId: analysisId } : savedEntry
+  } catch (error) {
+    // The entry itself is saved; only its link to the photo is missing.
+    console.warn('Failed to link the receipt to the saved entry', error)
+    return savedEntry
+  }
+}
+
 async function submitEntry(shareAfterSave = false) {
   if (hidden.value && editingEntryId.value) return
   isSubmitting.value = true
@@ -5308,6 +5506,7 @@ async function submitEntry(shareAfterSave = false) {
     }
     const submittedSnapshot = buildEntryFormSnapshot()
     const submittedPayload = buildEntryPayload()
+    const sourceReceipt = editingEntryId.value ? null : receiptForSubmittedEntry(submittedPayload)
     let savedEntry
     if (editingEntryId.value && entryForm.editingSplit) {
       if (!entryForm.splitMode) throw new Error('분할 결제 묶음 수정에서는 분할 결제를 유지해 주세요.')
@@ -5371,6 +5570,7 @@ async function submitEntry(shareAfterSave = false) {
       }
       setFeedback('가계부 내역을 등록했습니다.')
     }
+    if (sourceReceipt && savedEntry?.id) savedEntry = await linkReceiptToSavedEntry(sourceReceipt, savedEntry)
     rememberSessionEntry(sessionSavedParts ?? savedEntry)
     saveLastUsedEntryDefaultsFromEntry(entryForm)
     await refreshLedgerViews()
@@ -5405,6 +5605,7 @@ async function undoLastEntryAction() {
       if (restoredRow) recentSessionEntries.value = replaceSessionEntry(recentSessionEntries.value, restoredRow)
     } else {
       await deleteEntry(action.entryId, { permanent: true })
+      releaseReceiptOcrApproval(action.entryId)
       recentSessionEntries.value = removeSessionEntry(recentSessionEntries.value, action.entryId)
     }
     await refreshLedgerViews()
@@ -5492,6 +5693,12 @@ watch(() => receiptOcr.isOpen, async (open) => {
 })
 
 watch(householdTab, (tab) => { if (tab !== 'calendar') receiptReturnTab = '' })
+
+watch(() => props.receiptCaptureRequest, request => {
+  if (!request) return
+  openReceiptCapture()
+  emit('receipt-capture-opened')
+}, { immediate: true })
 
 async function moveEntryFromSearch(entry) {
   if (isSeparateEntryLayout.value && !hidden.value && ledgerEntryCapabilities(entry).editMode === 'FULL') {
@@ -5645,6 +5852,7 @@ async function removeEntry(payload) {
   setFeedback()
   try {
     await deleteEntry(entry.id)
+    releaseReceiptOcrApproval(entry.id)
     recentSessionEntries.value = removeSessionEntry(recentSessionEntries.value, entry.id)
     // 분할 묶음 줄은 첫 거래의 id 만 갖는다. 다른 수단을 지워도 옛 건수와 합계가 남지 않게 줄을 뺀다.
     const deletedSplitGroupId = String(entry.splitPaymentGroupId || '')
@@ -6072,6 +6280,11 @@ async function activatePayment(paymentId) {
         <span class="panel__badge">{{ isLoading ? '불러오는 중' : '준비됨' }}</span>
       </div>
 
+      <ReceiptShortcutButton @open="openReceiptCapture">
+        <p v-if="receiptOcr.isAnalyzing" role="status">영수증을 분석하고 있습니다. 다른 화면을 봐도 계속됩니다.</p>
+        <p v-else-if="unsavedReceiptEntryCount" role="status">분석이 끝난 거래 {{ unsavedReceiptEntryCount }}건이 저장을 기다리고 있습니다.</p>
+      </ReceiptShortcutButton>
+
       <div class="household-anchor-toolbar">
         <div class="household-anchor-toolbar__meta">
           <strong>기준 날짜</strong>
@@ -6210,7 +6423,8 @@ async function activatePayment(paymentId) {
       :undo-entry-action-label="undoEntryActionLabel"
       :separate-entry-layout="isSeparateEntryLayout"
       @open-simple-entry="openSimpleEntryFromCalendar"
-      @open-receipt-ocr="openReceiptOcrModal"
+      @open-receipt-ocr="openReceiptOcrModal()"
+      @enter-manually="enterLedgerEntryManually"
       @close-receipt-ocr="closeReceiptOcrModal"
       @set-receipt-document-type="setReceiptOcrDocumentType"
       @set-receipt-ocr-view="setReceiptOcrView"
@@ -6595,7 +6809,7 @@ async function activatePayment(paymentId) {
         <div class="ledger-history-modal__body">
           <aside class="ledger-history-list" aria-label="수정 이력 목록">
             <div class="ledger-history-list__toolbar">
-              <strong>{{ ledgerChangeHistory.totalElements }} items</strong>
+              <strong>{{ ledgerChangeHistory.totalElements }}건</strong>
               <span>{{ ledgerChangeHistory.page + 1 }} / {{ ledgerChangeHistoryPageLabel }}</span>
             </div>
 
@@ -6620,10 +6834,10 @@ async function activatePayment(paymentId) {
 
             <div class="ledger-history-list__pager">
               <button class="button button--ghost" type="button" :disabled="ledgerChangeHistory.page <= 0 || ledgerChangeHistory.isLoading" @click="loadLedgerChangeHistories(ledgerChangeHistory.page - 1)">
-                Previous
+                이전
               </button>
               <button class="button button--ghost" type="button" :disabled="ledgerChangeHistory.page + 1 >= ledgerChangeHistoryPageLabel || ledgerChangeHistory.isLoading" @click="loadLedgerChangeHistories(ledgerChangeHistory.page + 1)">
-                Next
+                다음
               </button>
             </div>
           </aside>

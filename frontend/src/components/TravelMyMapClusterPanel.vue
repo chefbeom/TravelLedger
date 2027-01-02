@@ -20,6 +20,8 @@ const VIEWPORT_RENDER_DEBOUNCE_MS = 80
 const CLIENT_CLUSTER_MIN_SIZE = 2
 const CLIENT_CLUSTER_MAX_ZOOM = 17
 const SMOOTH_ZOOM_DURATION = 0.45
+// The phone condition of styles/mobileUsability.css.
+const PHONE_QUERY = '(max-width: 760px), (max-width: 1100px) and (max-height: 500px), (max-width: 1100px) and (pointer: coarse)'
 const TILE_PROVIDERS = {
   osm: {
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -782,14 +784,17 @@ function collectBounds() {
   return points
 }
 
-function getUsableMapRect() {
-  const canvas = mapElement.value?.getBoundingClientRect()
-  if (!canvas) return { left: 0, top: 0, right: 1, bottom: 1 }
-  const overlays = [toolbarElement.value, previewElement.value, ...(mapRootElement.value?.querySelectorAll('[data-map-overlay]') || [])].filter(element => element?.getClientRects().length).map(element => {
+function getMapOverlayRects(canvas) {
+  return [toolbarElement.value, previewElement.value, ...(mapRootElement.value?.querySelectorAll('[data-map-overlay]') || [])].filter(element => element?.getClientRects().length).map(element => {
     const rect = element.getBoundingClientRect()
     return { left: rect.left - canvas.left - 8, top: rect.top - canvas.top - 8, right: rect.right - canvas.left + 8, bottom: rect.bottom - canvas.top + 8 }
   })
-  return getTravelMapUsableRect(canvas.width, canvas.height, overlays)
+}
+
+function getUsableMapRect(minWidth = 0) {
+  const canvas = mapElement.value?.getBoundingClientRect()
+  if (!canvas) return { left: 0, top: 0, right: 1, bottom: 1 }
+  return getTravelMapUsableRect(canvas.width, canvas.height, getMapOverlayRects(canvas), minWidth)
 }
 
 function getMapFitPadding(margin = 32) {
@@ -1095,9 +1100,23 @@ async function syncPinPopup() {
         : popup.right > map.right - margin ? popup.right - map.right + margin : 0
       const dy = popup.top < map.top + margin ? popup.top - map.top - margin
         : popup.bottom > map.bottom - margin ? popup.bottom - map.bottom + margin : 0
-      if (dx || dy) mapInstance.panBy([dx, dy], { animate: false })
+      const clear = window.matchMedia?.(PHONE_QUERY).matches ? popupShiftClearOfControls(popup, map) : null
+      if (clear || dx || dy) mapInstance.panBy(clear ?? [dx, dy], { animate: false })
     }
   }
+}
+
+// On a phone the record's card and the map buttons leave a small gap, and the popup could open behind
+// them. When even its height does not fit the gap, its title goes to the top of it.
+function popupShiftClearOfControls(popup, map) {
+  const left = popup.left - map.left, right = popup.right - map.left
+  const top = popup.top - map.top, bottom = popup.bottom - map.top
+  if (!getMapOverlayRects(map).some(other => left < other.right - 8 && right > other.left + 8 && top < other.bottom - 8 && bottom > other.top + 8)) return null
+  const free = getUsableMapRect(right - left)
+  const fits = bottom - top <= free.bottom - free.top
+  const dx = left < free.left ? left - free.left : right > free.right ? Math.min(right - free.right, left - free.left) : 0
+  const dy = !fits ? top - free.top + 8 : top < free.top ? top - free.top : bottom > free.bottom ? bottom - free.bottom : 0
+  return [dx, dy]
 }
 
 function updatePinPopupLayout() {

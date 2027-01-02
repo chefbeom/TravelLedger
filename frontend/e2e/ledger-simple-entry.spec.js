@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { bringPetOut } from './fixtures/screenMode.js'
 
 // 간단 입력 화면과 입력 화면 구성(함께 보기 / 따로 보기).
 // 선택자·문구·저장 계약: docs/ledger_simple_entry_workplan.md §5.1.7, §3.9, §4. 경우: §6.2.
@@ -504,6 +505,8 @@ test('the simple entry screen works on a phone', async ({ page }, testInfo) => {
   await expect(mobileActions.locator('[data-open-simple-entry]')).toBeVisible()
   await expect(mobileActions.getByRole('button', { name: '빠른 거래 입력', exact: true })).toHaveCount(0)
   await expect(openSimpleButtons(page)).toHaveCount(1)
+  await expect(pet).toBeHidden()
+  await bringPetOut(page)
   await expect(pet).toBeVisible()
 
   const overflowBefore = await pageOverflow(page)

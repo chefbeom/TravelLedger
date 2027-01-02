@@ -9,6 +9,8 @@ import com.playdata.calen.account.domain.AppUserRole;
 import com.playdata.calen.account.security.AppUserPrincipal;
 import com.playdata.calen.account.service.AdminPageAccessService;
 import com.playdata.calen.account.service.LoginAuditLogService;
+import com.playdata.calen.ledger.ai.LedgerAiAnalysisProperties;
+import com.playdata.calen.ledger.ai.LedgerAiFeature;
 import com.playdata.calen.ledger.dto.LedgerImageConcurrencyResponse;
 import com.playdata.calen.ledger.ocr.LedgerImageConcurrencyService;
 import org.junit.jupiter.api.*;
@@ -40,8 +42,10 @@ class LedgerImageConcurrencyControllerTest {
         @Bean LedgerImageConcurrencyService settings() { return mock(LedgerImageConcurrencyService.class); }
         @Bean AdminPageAccessService access() { return mock(AdminPageAccessService.class); }
         @Bean LoginAuditLogService audit() { return mock(LoginAuditLogService.class); }
-        @Bean LedgerImageConcurrencyController controller(LedgerImageConcurrencyService settings, AdminPageAccessService access, LoginAuditLogService audit) {
-            return new LedgerImageConcurrencyController(settings, access, audit);
+        @Bean LedgerAiAnalysisProperties ai() { return mock(LedgerAiAnalysisProperties.class); }
+        @Bean LedgerImageConcurrencyController controller(LedgerImageConcurrencyService settings, AdminPageAccessService access,
+                LoginAuditLogService audit, LedgerAiAnalysisProperties ai) {
+            return new LedgerImageConcurrencyController(settings, access, audit, ai);
         }
         @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
             return http.authorizeHttpRequests(auth -> auth.anyRequest().authenticated()).httpBasic(Customizer.withDefaults()).build();
@@ -51,6 +55,7 @@ class LedgerImageConcurrencyControllerTest {
     @Autowired LedgerImageConcurrencyService settings;
     @Autowired AdminPageAccessService access;
     @Autowired LoginAuditLogService audit;
+    @Autowired LedgerAiAnalysisProperties ai;
     MockMvc mvc;
     final AppUserPrincipal ordinary = new AppUserPrincipal(7L, "user", "User", "", AppUserRole.USER, true);
     final AppUserPrincipal admin = new AppUserPrincipal(1L, "admin", "Admin", "", AppUserRole.ADMIN, true);
@@ -65,6 +70,13 @@ class LedgerImageConcurrencyControllerTest {
         mvc.perform(get("/api/ledger/image-analysis/settings")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/ledger/image-analysis/settings").with(user(ordinary)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.maxConcurrent").value(3));
+    }
+    @Test void usersLearnBeforeTakingAPhotoWhetherImageAnalysisIsAvailable() throws Exception {
+        for (boolean available : new boolean[] {true, false}) {
+            when(ai.isFeatureConfigured(LedgerAiFeature.IMAGE_ANALYSIS)).thenReturn(available);
+            mvc.perform(get("/api/ledger/image-analysis/settings").with(user(ordinary)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(available));
+        }
     }
     @Test void normalUsersCannotReadOrWriteAdminSettings() throws Exception {
         mvc.perform(get(path).with(user(ordinary))).andExpect(status().isForbidden());

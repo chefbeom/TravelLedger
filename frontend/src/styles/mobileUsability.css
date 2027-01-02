@@ -24,6 +24,8 @@ html body .household-sheet-panel.household-sheet-panel .sheet-table__actions-inn
 }
 
 .household-inline-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.screen-mode-settings { display: none; }
+.profile-screen-mode { display: none !important; }
 .household-mobile-calendar-actions { display: none; }
 html body .app-shell:not(.app-shell--login) > .theme-switcher { position: static; margin-inline: auto; padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); }
 html body .app-shell:not(.app-shell--login) > .theme-switcher .theme-switcher__actions { justify-content: flex-end; flex-wrap: wrap; }
@@ -91,6 +93,9 @@ html[data-layout-mode='mobile'] body .app-shell .household-aggregate-header__act
   .household-sheet-header > .panel__badge { display: none; }
   .household-sheet-header > .scope-toggle { grid-column: 1 / -1; display: flex; }
   .household-sheet-header .button { min-height: 40px !important; padding: 6px 8px !important; font-size: 13px; }
+  /* The amount button sits between the two buttons; the filters keep their own row. */
+  .household-sheet-header:has(> .amount-privacy-header-slot) { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+  .household-sheet-header:has(> .amount-privacy-header-slot) > .household-sheet-filter:last-child { grid-column: 2 / -1; }
   .household-sheet-filter > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .household-sheet-table { display: block !important; min-width: 0 !important; width: 100% !important; }
   .household-sheet-table :is(colgroup, thead) { display: none !important; }
@@ -141,15 +146,19 @@ html body .app-shell .travel-map .travel-map__toolbar :is(strong, small, output,
 .travel-map .travel-map-pin-popup .leaflet-popup-content { max-height: var(--map-popup-max-height, 240px); overflow-y: auto; overscroll-behavior: contain; }
 
 @media (max-width: 760px), (max-width: 1100px) and (max-height: 500px), (max-width: 1100px) and (pointer: coarse) {
+  /* Phones have these buttons in 프로필 and below the sign-in screens (ScreenModeSettings.vue).
+     Shared map links have neither, so only they keep the row at the top. */
+  html[data-layout-mode] body .app-shell.app-shell { padding-top: env(safe-area-inset-top, 0px); }
+  html body .app-shell.app-shell:not(:has(> :is(.record-map-workspace--public, .public-map-share-page))) > .theme-switcher { display: none !important; }
   html body .app-shell .theme-switcher { position: static !important; width: auto; max-width: 100%; margin: 0 0 8px; padding: 4px; transform: none; }
   html body .app-shell .theme-switcher__actions { justify-content: flex-end; gap: 6px; }
-  html body .app-shell .theme-switcher :is(button, .layout-mode-toggle__button) { min-height: 40px; padding: 6px 8px; font-size: 12px; }
+  html body .app-shell .theme-switcher :is(button, .layout-mode-toggle__button) { min-height: 44px; padding: 6px 8px; font-size: 12px; }
   html body .app-shell .household-floating-tools { display: none; }
   .household-inline-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .household-inline-tools .button { flex: 1; min-height: 40px; padding: 6px; font-size: 13px; }
-  html body .app-shell .entry-date-field__today { min-width: 44px; min-height: 40px; padding: 6px; }
-  .entry-date-control { grid-template-columns: 40px minmax(0, 1fr) 40px; }
-  html body .app-shell .entry-date-control__step { width: 40px; min-height: 44px; }
+  .household-inline-tools .button { flex: 1; min-height: 44px; padding: 6px; font-size: 13px; }
+  html body .app-shell .entry-date-field__today { min-width: 44px; min-height: 44px; padding: 6px; }
+  .entry-date-control { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  html body .app-shell .entry-date-control__step { width: 44px; min-height: 44px; }
   html body .transaction-sheet-modal__dialog { display: flex; flex-direction: column; height: calc(100dvh - 24px) !important; max-height: calc(100dvh - 24px) !important; padding: 12px !important; overflow: hidden !important; }
   html body .transaction-sheet-modal__dialog > .household-sheet-panel__header { flex: 0 0 auto; max-height: none; overflow: visible; }
   html body .transaction-sheet-modal__dialog .household-sheet-table-wrap { flex: 1 1 auto; min-height: 0 !important; max-height: none !important; overflow: auto !important; }
@@ -190,4 +199,88 @@ html body .app-shell .travel-map .travel-map__toolbar :is(strong, small, output,
   .travel-map__preview:not(.travel-map__preview--sized) .travel-map-preview__image { height: 48px; }
   .travel-map__preview:not(.travel-map__preview--sized) .travel-map-preview__copy > span:nth-of-type(n+2) { display: none; }
   html body .app-shell .travel-map.travel-map--fullscreen .travel-journey-controls__settings:not([open]) > summary { font-size: 11px; padding: 0; }
+}
+
+/* Phones: fields large enough not to zoom, 44px targets and text of 12px or more. */
+@media (max-width: 760px), (max-width: 1100px) and (max-height: 500px), (max-width: 1100px) and (pointer: coarse) {
+  /* iPhones zoom the page into any focused field under 16px. The id outranks the many layered
+     rules that shrink single fields; the won amount is larger on purpose. */
+  html body:not(#_) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='button'], [type='submit']), select, textarea):not(.amount-input input) { font-size: 16px !important; }
+
+  html body .app-shell .profile-screen-mode { display: block !important; }
+  html body .app-shell .screen-mode-settings { display: grid; gap: 8px; }
+  html body .app-shell .screen-mode-settings__title { margin: 0; font-size: 1.05rem; }
+  html body .app-shell .screen-mode-settings__choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  html body .app-shell.app-shell .screen-mode-settings .button { min-width: 0; min-height: 44px; padding: 6px; white-space: nowrap; }
+  /* The id outranks the dark theme's long :not() rules, which paint every button alike. */
+  html body:not(#_) .app-shell .screen-mode-settings .button[aria-pressed='true'] { background: #35533d !important; border-color: currentColor !important; color: #fff !important; -webkit-text-fill-color: #fff !important; }
+  html body .app-shell .screen-mode-settings--page { box-sizing: border-box; width: 100%; max-width: 560px; margin: 0 auto; padding: 12px 20px max(76px, env(safe-area-inset-bottom)); }
+  html body .app-shell:has(> :is(.main-shell, .loading-overlay, .connection-wait, .record-map-workspace--public, .public-map-share-page)) > .screen-mode-settings--page { display: none; }
+
+  /* Room to scroll the last controls clear of the floating amount button. Maps keep it in their own bar. */
+  html[data-layout-mode] body .app-shell.app-shell:has(> .main-shell):not(:has([data-amount-privacy-page-slot])) { padding-bottom: 76px; }
+  html[data-layout-mode] body .app-shell.app-shell:not(:has([data-amount-privacy-page-slot])) > .main-shell { box-shadow: 0 76px 0 var(--dash-bg) !important; }
+  html[data-layout-mode][data-theme='toss'] body .app-shell.app-shell:not(:has([data-amount-privacy-page-slot])) > .main-shell { box-shadow: 0 76px 0 var(--dark-surface) !important; }
+  /* Before sign-in there are no amounts, and the button lay on the 9 of the PIN pad. */
+  body:has(.app-shell--login) .amount-privacy-control { display: none; }
+
+  /* The top bar: name and account buttons in one row, the menu below. */
+  html[data-layout-mode] body .app-shell.app-shell .main-shell--standalone .topbar { grid-template-columns: max-content minmax(0, 1fr) auto !important; flex-direction: row; flex-wrap: wrap; gap: 4px 8px !important; min-height: 0 !important; padding-block: 6px 0 !important; }
+  html[data-layout-mode] body .app-shell.app-shell .main-shell--standalone .topbar .topbar__copy { flex: 1 1 100px; grid-template-columns: minmax(0, 1fr); gap: 2px; width: auto; min-width: 0; max-width: max-content; }
+  html body .app-shell.app-shell .main-shell--standalone .topbar .topbar__brand { font-size: .95rem; }
+  html body .app-shell.app-shell .main-shell--standalone .topbar .topbar__title { grid-column: 1; grid-row: auto; }
+  html body .app-shell.app-shell .main-shell--standalone .topbar :is(.topbar__context, .topbar__eyebrow, .topbar__description) { display: none; }
+  html body .app-shell.app-shell .main-shell--standalone .topbar .topbar__nav { height: 44px !important; }
+  html body .app-shell.app-shell .main-shell--standalone .topbar .topbar__nav-button { min-width: 44px; min-height: 44px !important; font-size: 13px !important; }
+  html[data-layout-mode] body .app-shell.app-shell .main-shell--standalone .topbar .topbar__actions { flex: 0 0 auto; flex-direction: row; flex-wrap: nowrap; width: auto; margin-inline-start: auto; }
+  html[data-layout-mode] body .app-shell.app-shell .main-shell--standalone .topbar .topbar__actions .button { flex: 0 0 auto; width: auto; min-width: 44px; min-height: 44px !important; font-size: 13px !important; }
+
+  /* A title bar that received the amount button stays one row: title, amount button, close. */
+  html body .travel-modal__header:has(> .amount-privacy-header-slot) { flex-direction: row; align-items: center; gap: 8px; }
+  html body .travel-modal__header:has(> .amount-privacy-header-slot) > :first-child { flex: 1 1 auto; min-width: 0; text-align: start; word-break: keep-all; }
+  html body .amount-privacy-header-slot + .button { flex: 0 0 auto; white-space: nowrap; }
+
+  /* The dashboard's settings button sat on the date field and the receipt button: give it its own row. */
+  html body .app-shell .palette-dashboard { display: flex; flex-direction: column; }
+  html body .app-shell .palette-dashboard > * { min-width: 0; }
+  html body .app-shell .palette-dashboard > .palette-dashboard__floating-button { position: static; order: -1; align-self: flex-end; margin-bottom: 8px; transform: none; }
+
+  /* The mobile layout gives every button 40px; raise that floor and the smaller exceptions. */
+  html[data-layout-mode='mobile'] :is(button, .button) { min-height: 44px; }
+  .household-sheet-header .button { min-height: 44px !important; }
+  html body .household-sheet-filter select { min-height: 44px; }
+  /* A phone on its side is wider than 760px, so it misses the older 44px rules for narrow screens. */
+  html body:not(#_) :is(.amount-privacy-control:not(.amount-privacy-control--docked) > summary, .payment-options > summary, .personalization-advanced > summary, .record-share-groups > summary, .stack-form > summary) { box-sizing: border-box; min-height: 44px; padding-block: 11px; }
+  /* The 24px columns of the older layout let the date field lie over half of both day buttons. */
+  html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-date-control { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  html body:not(#_) .ledger-calendar-toolbar :is(.button, select) { min-width: 44px; min-height: 44px; }
+  /* 16px text widened the year and month, which pushed 오늘 to a second row while editing. */
+  html body:not(#_) .ledger-calendar-toolbar .calendar-query-toolbar__date select { padding-inline: 6px 17px; }
+  html body:not(#_) .travel-map:not(.travel-map--fullscreen) .travel-map__zoom-button { width: 44px; min-width: 44px; }
+  html body:not(#_) .unified-map__zoom button { min-width: 44px; }
+  html body:not(#_) :is(.drive-topbar__search-input, .record-map-home-link) { min-height: 44px; }
+  html body:not(#_) .sheet-table__checkbox { width: 24px; min-width: 24px; }
+  html body .app-shell.app-shell :is(.toggle-chip, .preset-chip, .checkbox-row, .household-time-toggle, .main-palette__settings-button, .main-dashboard__floating-button, .palette-dashboard__floating-button, .calendar-overview-toolbar .button, .calendar-widget-edit, .receipt-ocr-modal__type-button, .receipt-ocr-toggle, .recurring-ledger-item .button, .drive-sidebar__toggle, .drive-folder-tree__action, .drive-folder-tree__name) { min-width: 44px !important; min-height: 44px !important; }
+  html body .app-shell.app-shell :is(.receipt-ocr-modal, .period-stats, .drive-dashboard__controls) select { min-height: 44px; }
+
+  html body .app-shell.app-shell :is(.main-dashboard__overview-card :is(span, p), .main-palette__metric :is(span, small), .main-palette__single-metric :is(span, small), .main-palette__compare-label span, .main-palette__compare-row small, .main-palette__photo-empty span, .main-palette__settings-button, .calendar-widget-edit, .calendar-aggregate-tools .button) { font-size: 12px !important; }
+  html body .app-shell.app-shell :is(.calendar-palette__head span, .calendar-palette__weekday, .calendar-palette__number, .calendar-palette__expense, .kpi-palette__row-copy small, .household-aggregate-chart__legend span, .receipt-ocr-modal__eyebrow, .panel__eyebrow, .field__label small, .travel-record-switcher__card span, .drive-topbar__identity span, .drive-topbar__profile-copy small, .drive-folder-tree__icon, .drive-move-destination__icon) { font-size: 12px; }
+  html body .app-shell.app-shell .ledger-calendar :is(.ledger-calendar__eyebrow, .ledger-calendar__total dt, .ledger-calendar__month-tag, .ledger-calendar__day-count, .ledger-calendar__amount) { font-size: 12px; }
+  html body:not(#_) :is(.ledger-calendar__amount-label, .integrated-calendar__today-badge, [id^='personalization-tab-'] small, .login-map-preview__footer *, .travel-record-switcher__finance-link span) { font-size: 12px; }
+  html body .app-shell.app-shell .integrated-calendar :is(.integrated-calendar__month-label, .integrated-calendar__cell-money, .integrated-calendar__panel-caption) { font-size: 12px; }
+  /* An amount too wide for its day wraps before 만 instead of losing digits. */
+  html body .app-shell.app-shell .calendar-dashboard .calendar-dashboard-panel.calendar-dashboard-panel > .ledger-calendar { padding-inline: 4px !important; }
+  html body .app-shell.app-shell .ledger-calendar .ledger-calendar__day.ledger-calendar__day { padding-inline: 1px; }
+  html body .app-shell.app-shell .ledger-calendar .ledger-calendar__amount strong { letter-spacing: -.03em; }
+  html body .app-shell.app-shell .calendar-palette .calendar-palette__day { padding-inline: 2px; }
+  html body .app-shell.app-shell .calendar-palette .calendar-palette__expense { padding-inline: 1px; }
+  html body .app-shell.app-shell .integrated-calendar .integrated-calendar__cell { padding-inline: 1px; }
+  html body .app-shell.app-shell .integrated-calendar .integrated-calendar__cell-money { padding-inline: 1px; overflow: visible; white-space: normal; word-break: normal; letter-spacing: -.03em; }
+}
+
+/* Beside the time field there is no room for a date between two 44px buttons, so they go below it. */
+@media (max-width: 560px) {
+  html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-date-control { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-date-control input { grid-column: 1 / -1; grid-row: 1; }
+  html body .app-shell.app-shell .calendar-dashboard .household-entry-panel .entry-date-control__step { grid-row: 2; width: 100%; min-height: 44px; }
 }

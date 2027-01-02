@@ -6,6 +6,7 @@ import { ledgerEntryCapabilities } from '../lib/ledgerEntryCapabilities'
 import { clampIsoDate, resolveEntryKeyAction, shiftIsoDate } from '../lib/ledgerEntryLayout.js'
 import AmountPrivacySlot from './AmountPrivacySlot.vue'
 import LedgerEntryEditor from './LedgerEntryEditor.vue'
+import ReceiptPhotoButton from './ReceiptPhotoButton.vue'
 
 // 선언하지 않은 속성과 이벤트는 안쪽 입력 폼으로 그대로 넘긴다.
 defineOptions({ inheritAttrs: false })
@@ -255,6 +256,7 @@ function actionLabel(entry, action) {
               <button v-if="item.showDelete" type="button" class="button button--ghost" data-recent-action="delete" :aria-label="actionLabel(item.entry, '삭제')" @click="emit('delete-recent-entry', item.entry)">삭제</button>
               <button v-if="item.showUndo" type="button" class="button button--secondary" data-recent-action="undo" :disabled="isSubmitting" :aria-label="actionLabel(item.entry, undoEntryActionLabel)" @click="emit('undo-entry-action')">{{ undoEntryActionLabel }}</button>
               <button v-if="item.showView" type="button" class="button button--ghost" data-recent-action="view" :aria-label="actionLabel(item.entry, '달력에서 보기')" @click="emit('view-recent-entry', item.entry)">달력에서 보기</button>
+              <ReceiptPhotoButton :analysis-id="item.entry.receiptAnalysisId" />
             </div>
           </li>
         </ul>

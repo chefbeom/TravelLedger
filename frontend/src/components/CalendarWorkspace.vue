@@ -31,6 +31,7 @@ import HouseholdTransactionSheet from './HouseholdTransactionSheet.vue'
 import LedgerMonthCalendar from './LedgerMonthCalendar.vue'
 import { useAmountPrivacy } from '../lib/amountPrivacy.js'
 import LedgerEntryEditor from './LedgerEntryEditor.vue'
+import ReceiptUnavailableNotice from './ReceiptUnavailableNotice.vue'
 import ReceiptHistoryThumbnail from './ReceiptHistoryThumbnail.vue'
 import { pendingReceiptReviewIds, unreadReceiptReviewIds, receiptReviewPage, selectReceiptAnalysisItems } from '../lib/receiptReview'
 import { groupReceiptHistoryRequests } from '../lib/receiptHistoryGroups'
@@ -293,6 +294,7 @@ const emit = defineEmits([
   'add-amount',
   'open-receipt-ocr',
   'close-receipt-ocr',
+  'enter-manually',
   'set-receipt-document-type',
   'set-receipt-ocr-view',
   'set-receipt-request-prompt-enabled',
@@ -630,6 +632,43 @@ function getReceiptReviewEntryMarkerLabel(item, entryIndex) {
   }
   return ''
 }
+function getReceiptEntryNotice(item, entryIndex) {
+  const notice = props.receiptOcr?.reviewNotice
+  return notice && notice.itemId === item?.id && notice.entryIndex === entryIndex ? notice : null
+}
+
+function getReceiptEntryFieldError(item, entryIndex, field) {
+  const notice = getReceiptEntryNotice(item, entryIndex)
+  return notice?.type === 'error' && notice.field === field ? notice.message : ''
+}
+
+function receiptEntryFieldErrorId(item, entryIndex, field) {
+  return getReceiptEntryFieldError(item, entryIndex, field) ? `receipt-entry-error-${item.id}-${entryIndex}-${field}` : undefined
+}
+
+// Take the user to the field that stops the entry from being saved.
+watch(() => props.receiptOcr?.reviewNotice, async (notice) => {
+  if (notice?.type !== 'error' || !notice.field) return
+  await nextTick()
+  const control = document.getElementById('receipt-analysis-dialog')
+    ?.querySelector('.receipt-ocr-review-entry__field--error :is(input, select)')
+  control?.focus({ preventScroll: true })
+  control?.scrollIntoView({ block: 'center' })
+})
+
+// On a phone the results start below the image tools, so show them as soon as they are ready.
+watch(() => props.receiptOcr?.batchProgress?.phase, async (phase, previousPhase) => {
+  if (!['completed', 'refresh-error'].includes(phase) || !['processing', 'refreshing'].includes(previousPhase)) return
+  await nextTick()
+  const dialog = document.getElementById('receipt-analysis-dialog')
+  const isEditing = dialog?.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')
+  if (!dialog || isEditing || receiptOcrView.value !== 'analyze' || dialog.scrollHeight <= dialog.clientHeight + 1) return
+  const card = dialog.querySelector('.receipt-ocr-review-card--done, .receipt-ocr-review-card--error')
+  const target = card?.querySelector('.receipt-ocr-review-entry') || card
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  target?.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' })
+})
+
 function canUseReceiptEntry(item, entry) {
   if (item.status === 'selected' || item.status === 'cancelled' || item.status === 'error' || item.status === 'queued' || item.status === 'analyzing') {
     return false
@@ -1028,6 +1067,12 @@ watch([() => props.receiptOcr?.isOpen, receiptOcrView, receiptPendingReviewIds],
     // Keep read state in memory when browser storage is unavailable.
   }
 })
+function canRetryReceiptItem(item) {
+  return item.status === 'error' && Boolean(item.sourceFile) && !item.cancelled && !item.unusable
+}
+function isReceiptUploading(item) {
+  return item.status === 'analyzing' && Number.isFinite(item.uploadProgress)
+}
 function getReceiptReviewPage(item) {
   return receiptReviewPageMap.value.get(item.id) || receiptReviewPage([])
 }
@@ -1040,7 +1085,7 @@ const receiptBatchSummary = computed(() => {
   return `현재 목록 ${items.length}장 · 완료 ${count('done')} · 분석 중 ${count('analyzing')} · 대기 ${count('queued') + count('selected')} · 실패 ${count('error')} · 취소 ${count('cancelled')}`
 })
 const receiptSelectedItems = computed(() => receiptAnalyzeItems.value.filter((item) => item.status === 'selected'))
-const receiptRetryableFailedItems = computed(() => receiptAnalyzeItems.value.filter(item => item.status === 'error' && item.sourceFile && !item.cancelled))
+const receiptRetryableFailedItems = computed(() => receiptAnalyzeItems.value.filter(item => canRetryReceiptItem(item)))
 const hasReceiptSelectedItems = computed(() => receiptSelectedItems.value.length > 0)
 const receiptPromptHistory = computed(() => (
   Array.isArray(props.receiptOcr?.requestPromptHistory) ? props.receiptOcr.requestPromptHistory : []
@@ -3934,6 +3979,7 @@ defineExpose({
         </section>
 
         <section v-if="!receiptOcrView" class="receipt-ocr-welcome" aria-label="이미지 분석 시작 안내">
+          <ReceiptUnavailableNotice v-if="receiptOcr?.isAvailable === false" @enter-manually="emit('enter-manually')" />
           <div class="receipt-ocr-welcome__intro">
             <p class="receipt-ocr-modal__eyebrow">이미지 선택 · AI 분석 · 검수 후 입력</p>
             <h3>이미지에서 거래 내역을 간편하게 정리하세요.</h3>
@@ -3972,6 +4018,7 @@ defineExpose({
         />
 
         <section v-if="receiptOcrView === 'analyze'" class="receipt-ocr-workspace receipt-ocr-workspace--analyze">
+          <ReceiptUnavailableNotice v-if="receiptOcr?.isAvailable === false" @enter-manually="emit('enter-manually')" />
           <p v-if="receiptOcr?.concurrencyError" class="receipt-ocr-history__error" role="alert">{{ receiptOcr.concurrencyError }}</p>
           <div class="receipt-ocr-modal__toolbar receipt-ocr-modal__toolbar--analyze">
             <div class="receipt-ocr-modal__type-group" role="group" aria-label="이미지 유형">
@@ -4321,8 +4368,10 @@ defineExpose({
                 <span>{{ getReceiptDocumentLabel(item.documentType) }}<template v-if="item.fromHistory"> / 저장 기록</template></span>
               </div>
               <div class="receipt-ocr-review-card__actions">
-                <span v-if="item.status === 'selected'" class="receipt-ocr-review-card__status">분석 요청 전</span>
+                <span v-if="item.isPreparing" class="receipt-ocr-review-card__status">사진 준비 중</span>
+                <span v-else-if="item.status === 'selected'" class="receipt-ocr-review-card__status">분석 요청 전</span>
                 <span v-else-if="item.status === 'queued'" class="receipt-ocr-review-card__status">대기 중</span>
+                <span v-else-if="isReceiptUploading(item)" class="receipt-ocr-review-card__status">올리는 중 {{ item.uploadProgress }}%</span>
                 <span v-else-if="item.status === 'analyzing'" class="receipt-ocr-review-card__status">분석 중</span>
                 <span v-else-if="item.status === 'cancelled'" class="receipt-ocr-review-card__status receipt-ocr-review-card__status--error">취소됨</span>
                 <span v-else-if="item.status === 'error'" class="receipt-ocr-review-card__status receipt-ocr-review-card__status--error">실패</span>
@@ -4338,18 +4387,18 @@ defineExpose({
                   재요청
                 </button>
                 <button type="button" class="button button--ghost" @click="removeReceiptAnalysis(item.id)">제거</button>
-                <button v-if="item.status === 'error' && item.sourceFile" type="button" class="button button--secondary" :disabled="receiptOcr?.isAnalyzing" @click="emit('retry-failed-receipt-analysis', { itemIds: [item.id] })">실패 재시도</button>
+                <button v-if="canRetryReceiptItem(item)" type="button" class="button button--secondary" :disabled="receiptOcr?.isAnalyzing" @click="emit('retry-failed-receipt-analysis', { itemIds: [item.id] })">실패 재시도</button>
               </div>
             </div>
 
             <div class="receipt-ocr-review-card__body">
               <aside class="receipt-ocr-review-card__preview">
                 <img v-if="item.previewUrl" :src="item.previewUrl" :alt="item.fileName" loading="lazy" decoding="async" />
-                <div v-else class="receipt-ocr-review-card__preview-empty">이미지 없음</div>
+                <div v-else class="receipt-ocr-review-card__preview-empty">{{ item.isPreparing ? '사진을 준비하고 있습니다.' : '이미지 없음' }}</div>
                 <div class="receipt-ocr-review-card__steps">
-                  <span class="is-complete">이미지 업로드</span>
-                  <span :class="{ 'is-complete': item.rawText, 'is-active': item.status === 'analyzing' }">이미지 내용 추출</span>
-                  <span :class="{ 'is-complete': item.status === 'done', 'is-active': item.status === 'analyzing' }">AI 항목 분석</span>
+                  <span :class="{ 'is-complete': item.analysisId, 'is-active': isReceiptUploading(item) }">이미지 업로드</span>
+                  <span :class="{ 'is-complete': item.rawText, 'is-active': item.status === 'analyzing' && !isReceiptUploading(item) }">이미지 내용 추출</span>
+                  <span :class="{ 'is-complete': item.status === 'done', 'is-active': item.status === 'analyzing' && !isReceiptUploading(item) }">AI 항목 분석</span>
                 </div>
                 <section v-if="item.status === 'done' && !item.error" class="receipt-ocr-text-panel receipt-ocr-text-panel--preview">
                   <div class="receipt-ocr-text-panel__header">
@@ -4396,8 +4445,14 @@ defineExpose({
                 <p v-else-if="item.status === 'queued'" class="receipt-ocr-review-card__message">
                   동시 요청 자리가 생기면 이 이미지를 AI 서버로 보냅니다.
                 </p>
+                <div v-else-if="isReceiptUploading(item)" class="receipt-ocr-review-card__message receipt-ocr-upload">
+                  <p>사진을 올리고 있습니다. 다 올라갈 때까지 이 화면을 켜 두세요.</p>
+                  <progress :value="item.uploadProgress" max="100" aria-label="사진 올리기 진행률"></progress>
+                </div>
                 <p v-else-if="item.status === 'analyzing'" class="receipt-ocr-review-card__message">
-                  AI가 이미지에서 거래 항목을 추출하고 있습니다.
+                  {{ item.isReconnecting
+                    ? '인터넷 연결을 기다리고 있습니다. 분석은 서버에서 계속되고, 연결되면 결과를 바로 불러옵니다.'
+                    : 'AI가 이미지에서 거래 항목을 추출하고 있습니다.' }}
                 </p>
                 <p v-else-if="item.status === 'cancelled'" class="receipt-ocr-review-card__message receipt-ocr-review-card__message--error">
                   취소된 이미지 분석 요청입니다. 기록 확인만 가능하고 입력칸 적용은 막혀 있습니다.
@@ -4432,10 +4487,10 @@ defineExpose({
                           <button
                             type="button"
                             class="button button--primary"
-                            :disabled="!canUseReceiptEntry(item, entry) || isSubmitting"
+                            :disabled="!canUseReceiptEntry(item, entry) || isSubmitting || isReceiptReviewEntryApproved(item, entryIndex)"
                             @click="approveReceiptSuggestion(entry, item, entryIndex)"
                           >
-                            승인 후 기입
+                            {{ isReceiptReviewEntryApproved(item, entryIndex) ? '기입 완료' : '승인 후 기입' }}
                           </button>
                           <button
                             type="button"
@@ -4449,6 +4504,16 @@ defineExpose({
                       </div>
                       <p v-if="!canUseReceiptEntry(item, entry)" class="receipt-ocr-review-entry__guard">
                         제목과 금액을 확인해야 거래 내역에 기입할 수 있습니다.
+                      </p>
+                      <p
+                        v-if="getReceiptEntryNotice(item, entryIndex) && !getReceiptEntryNotice(item, entryIndex).field"
+                        :class="['receipt-ocr-review-entry__notice', `receipt-ocr-review-entry__notice--${getReceiptEntryNotice(item, entryIndex).type}`]"
+                        :role="getReceiptEntryNotice(item, entryIndex).type === 'error' ? 'alert' : 'status'"
+                      >
+                        {{ getReceiptEntryNotice(item, entryIndex).message }}
+                      </p>
+                      <p v-else-if="isReceiptReviewEntryApproved(item, entryIndex)" class="receipt-ocr-review-entry__notice receipt-ocr-review-entry__notice--info">
+                        이미 가계부에 저장했습니다. 내용은 달력에서 고칠 수 있습니다. 지운 거래를 다시 넣으려면 ‘입력칸에 적용’을 눌러 주세요.
                       </p>
                       <div class="receipt-ocr-review-entry__grid">
                         <label class="field receipt-ocr-review-entry__field--type">
@@ -4500,20 +4565,26 @@ defineExpose({
                             <option v-for="currency in foreignCurrencyOptions" :key="currency" :value="currency">{{ currency }}</option>
                           </select>
                         </label>
-                        <label class="field receipt-ocr-review-entry__field--amount">
+                        <label :class="['field', 'receipt-ocr-review-entry__field--amount', { 'receipt-ocr-review-entry__field--error': getReceiptEntryFieldError(item, entryIndex, 'amount') }]">
                           <span class="field__label">금액</span>
                           <input
                             :value="entry.storageMode === 'FOREIGN' ? entry.foreignAmount : entry.amount"
                             type="number"
+                            :inputmode="entry.storageMode === 'FOREIGN' ? 'decimal' : 'numeric'"
                             min="0"
                             step="100"
                             @input="updateReceiptReviewEntry(item.id, entryIndex, entry.storageMode === 'FOREIGN' ? 'foreignAmount' : 'amount', $event.target.value)"
                           />
+                          <small v-if="getReceiptEntryFieldError(item, entryIndex, 'amount')" :id="receiptEntryFieldErrorId(item, entryIndex, 'amount')" class="receipt-ocr-review-entry__field-error" role="alert">
+                            {{ getReceiptEntryFieldError(item, entryIndex, 'amount') }}
+                          </small>
                         </label>
-                        <label class="field receipt-ocr-review-entry__field--category">
+                        <label :class="['field', 'receipt-ocr-review-entry__field--category', { 'receipt-ocr-review-entry__field--error': getReceiptEntryFieldError(item, entryIndex, 'categoryGroupId') }]">
                           <span class="field__label">대분류</span>
                           <select
                             :value="entry.categoryGroupId"
+                            :aria-invalid="getReceiptEntryFieldError(item, entryIndex, 'categoryGroupId') ? 'true' : undefined"
+                            :aria-describedby="receiptEntryFieldErrorId(item, entryIndex, 'categoryGroupId')"
                             @change="updateReceiptReviewEntry(item.id, entryIndex, 'categoryGroupId', $event.target.value)"
                           >
                             <option value="">대분류 선택</option>
@@ -4521,6 +4592,9 @@ defineExpose({
                               {{ group.name }}
                             </option>
                           </select>
+                          <small v-if="getReceiptEntryFieldError(item, entryIndex, 'categoryGroupId')" :id="receiptEntryFieldErrorId(item, entryIndex, 'categoryGroupId')" class="receipt-ocr-review-entry__field-error" role="alert">
+                            {{ getReceiptEntryFieldError(item, entryIndex, 'categoryGroupId') }}
+                          </small>
                         </label>
                         <label class="field receipt-ocr-review-entry__field--category">
                           <span class="field__label">분류</span>
@@ -4534,10 +4608,12 @@ defineExpose({
                             </option>
                           </select>
                         </label>
-                        <label v-if="entry.entryType !== 'INCOME'" class="field receipt-ocr-review-entry__field--payment">
+                        <label v-if="entry.entryType !== 'INCOME'" :class="['field', 'receipt-ocr-review-entry__field--payment', { 'receipt-ocr-review-entry__field--error': getReceiptEntryFieldError(item, entryIndex, 'paymentMethodId') }]">
                           <span class="field__label">결제수단</span>
                           <select
                             :value="entry.paymentMethodId"
+                            :aria-invalid="getReceiptEntryFieldError(item, entryIndex, 'paymentMethodId') ? 'true' : undefined"
+                            :aria-describedby="receiptEntryFieldErrorId(item, entryIndex, 'paymentMethodId')"
                             @change="updateReceiptReviewEntry(item.id, entryIndex, 'paymentMethodId', $event.target.value)"
                           >
                             <option value="">결제수단 선택</option>
@@ -4545,14 +4621,23 @@ defineExpose({
                               {{ method.name }}
                             </option>
                           </select>
+                          <small v-if="!entry.paymentMethodId && item.paymentMethodText" class="receipt-ocr-review-entry__field-hint">
+                            영수증에 적힌 결제수단: {{ item.paymentMethodText }}
+                          </small>
+                          <small v-if="getReceiptEntryFieldError(item, entryIndex, 'paymentMethodId')" :id="receiptEntryFieldErrorId(item, entryIndex, 'paymentMethodId')" class="receipt-ocr-review-entry__field-error" role="alert">
+                            {{ getReceiptEntryFieldError(item, entryIndex, 'paymentMethodId') }}
+                          </small>
                         </label>
-                        <label class="field field--full">
+                        <label :class="['field', 'field--full', { 'receipt-ocr-review-entry__field--error': getReceiptEntryFieldError(item, entryIndex, 'title') }]">
                           <span class="field__label">제목</span>
                           <input
                             :value="entry.title"
                             type="text"
                             @input="updateReceiptReviewEntry(item.id, entryIndex, 'title', $event.target.value)"
                           />
+                          <small v-if="getReceiptEntryFieldError(item, entryIndex, 'title')" :id="receiptEntryFieldErrorId(item, entryIndex, 'title')" class="receipt-ocr-review-entry__field-error" role="alert">
+                            {{ getReceiptEntryFieldError(item, entryIndex, 'title') }}
+                          </small>
                         </label>
                         <label class="field field--full">
                           <span class="field__label">메모</span>

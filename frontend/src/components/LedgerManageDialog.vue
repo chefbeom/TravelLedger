@@ -10,6 +10,7 @@ import {
   compareLedgerChronologically, ledgerEntryStatusLabel, splitDisplayedAmount, splitExpectedCount, summarizeLedgerAdjustments,
 } from '../lib/ledgerSheetGroups'
 import LedgerAdjustmentForm from './LedgerAdjustmentForm.vue'
+import ReceiptPhotoButton from './ReceiptPhotoButton.vue'
 
 const props = defineProps({
   row: { type: Object, required: true },
@@ -321,6 +322,7 @@ onBeforeUnmount(resetGroup)
             <span v-else-if="managedOrigin.splitPaymentGroupId">분할 {{ managedOrigin.splitPaymentIndex }}/{{ managedOrigin.splitPaymentCount }} · 이 결제수단만 처리됩니다.</span>
             <span v-if="!split && managedOrigin.installmentMonths">{{ managedOrigin.installmentMonths }}개월 {{ managedOrigin.installmentInterestType === 'FREE' ? '무이자 ' : managedOrigin.installmentInterestType === 'INTEREST' ? '유이자 ' : '' }}할부</span>
             <span v-if="managedOrigin.visibleMemo || managedOrigin.memo">메모: {{ managedOrigin.visibleMemo || managedOrigin.memo }}</span>
+            <ReceiptPhotoButton :analysis-id="managedOrigin.receiptAnalysisId" />
           </template>
           <template v-else>
             <div class="ledger-manage-summary__title"><strong>{{ row.parts[0].title }}</strong><span class="adjustment-status">{{ badge }}</span></div>

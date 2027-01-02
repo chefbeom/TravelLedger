@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { bringPetOut, setTheme } from './fixtures/screenMode.js'
 
 const month = page => page.locator('.ledger-calendar')
 const day = (page, date) => month(page).locator(`[data-date="${date}"]`)
@@ -43,7 +44,7 @@ test('recurring rules, calendar and transaction sheet preserve the stored won am
   await amountInput.fill('4900')
   await page.getByTestId('recurring-rule-save').click()
   await expect(item.locator('.recurring-ledger-item__details strong')).toHaveText('₩4,900')
-  expect(rule.amount).toBe(4900)
+  await expect.poll(() => rule.amount).toBe(4900) // the old and the new amount look alike, so wait for the request
 })
 
 test('ledger calendar highlights activity without zeros and connects selection to transactions and quick entry', async ({ page }, info) => {
@@ -109,7 +110,7 @@ test('ledger calendar highlights activity without zeros and connects selection t
   await expectVisibleContrast(page)
   await month(page).evaluate(el => { el.scrollTop = 0 })
   await month(page).screenshot({ path: info.outputPath('ledger-calendar-light.png') })
-  await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+  await setTheme(page, 'toss')
   if (mobile) await page.setViewportSize({ width: 320, height: 900 })
   await expectVisibleContrast(page)
   await expect.poll(() => month(page).evaluate(el => {
@@ -214,6 +215,7 @@ test('no blank row follows the calendar dashboard in view or edit mode', async (
   await mockPersonalization(page)
   const grid = page.locator('.calendar-dashboard-grid')
   const pet = page.getByRole('button', { name: '모모 펫 메뉴 열기', exact: true })
+  await bringPetOut(page)
   await expect(pet).toBeVisible()
 
   async function expectFloatingEnd() {

@@ -199,7 +199,7 @@ function resolvePreparedThumbnailContentType(contentType) {
   return preservesAlphaContentType(contentType) ? 'image/png' : 'image/jpeg'
 }
 
-async function renderOrientedImageBlob(image, orientation, targetWidth, targetHeight, mimeType, quality) {
+async function renderOrientedImageBlob(image, orientation, targetWidth, targetHeight, mimeType, quality, background = '') {
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(targetWidth))
   canvas.height = Math.max(1, Math.round(targetHeight))
@@ -211,6 +211,10 @@ async function renderOrientedImageBlob(image, orientation, targetWidth, targetHe
 
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
+  if (background) {
+    context.fillStyle = background
+    context.fillRect(0, 0, canvas.width, canvas.height)
+  }
   drawOrientedImage(context, image, orientation, canvas.width, canvas.height)
 
   const blob = await new Promise((resolve) => {
@@ -226,6 +230,26 @@ async function renderOrientedImageBlob(image, orientation, targetWidth, targetHe
   }
 
   return blob
+}
+
+// Opens an image the way people see it: EXIF rotation is already applied to width, height and every render.
+// Rejects when this browser cannot decode the file (for example HEIC outside Safari).
+export async function openUprightImage(file) {
+  const [exifOrientation, image, browserApplies] = await Promise.all([
+    resolveImageOrientation(file),
+    decodeImageSource(file),
+    detectBrowserAppliesExifOrientation(),
+  ])
+  const orientation = resolveOrientationToApply(exifOrientation, browserApplies)
+  const size = resolveOrientedSize(image.width || image.naturalWidth, image.height || image.naturalHeight, orientation)
+  return {
+    width: size.width,
+    height: size.height,
+    rotated: exifOrientation !== 1,
+    render: ({ width = size.width, height = size.height, type = 'image/jpeg', quality = 0.86, background = '' } = {}) =>
+      renderOrientedImageBlob(image, orientation, width, height, type, quality, background),
+    close: () => image.close?.(),
+  }
 }
 
 export function buildThumbnailUrl(url, width = THUMBNAIL_VARIANTS.preview) {

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { ensureCalendarQueryPalette } from '../src/lib/calendarQueryLayout.js'
 import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const dialog = page => page.getByRole('dialog', { name: '개인화 설정', exact: true })
 const tab = (page, name) => dialog(page).getByRole('tab', { name, exact: false })
@@ -229,8 +230,7 @@ test('desktop tablet and mobile keep cards and all editor sections readable in b
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     for (const theme of ['default', 'toss']) {
-      const current = await page.locator('html').getAttribute('data-theme')
-      if ((current === 'toss') !== (theme === 'toss')) await page.getByRole('button', { name: theme === 'toss' ? '다크 테마' : '기본 테마', exact: true }).click()
+      await setTheme(page, theme)
       const overflow = await page.locator('.household-aggregate-card').evaluateAll(cards => cards.filter(card => card.scrollWidth > card.clientWidth + 2).length)
       expect(overflow).toBe(0)
       // A whole cell can be narrower than the former 220px minimum. Verify the

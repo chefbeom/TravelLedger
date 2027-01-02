@@ -167,3 +167,17 @@ test('늦게 도착한 고급 검색 결과가 일반 검색 결과를 덮지 �
     finishAdvanced()
   }
 })
+
+test('휴대폰 폭에서 검색과 휴지통이 화면 오른쪽으로 잘리지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  const rows = Array.from({ length: 3 }, (_, index) => ({ ...entry, id: index + 1, title: `표가 넓어질 만큼 긴 거래 제목입니다 ${index + 1}` }))
+  const search = await openLedgerSearch(page, () => rows)
+  await expect(search.getByText(rows[0].title, { exact: true })).toBeVisible()
+  // The page hides sideways overflow, so look for panels that end outside the screen.
+  const cutPanels = () => page.evaluate(() => [...document.querySelectorAll('#household-workspace .panel')]
+    .filter(panel => panel.getBoundingClientRect().right > document.documentElement.clientWidth + 1).length)
+  expect(await cutPanels()).toBe(0)
+  await page.getByRole('button', { name: '휴지통', exact: true }).first().click()
+  await expect(page.getByRole('heading', { name: '휴지통', exact: true })).toBeVisible()
+  expect(await cutPanels()).toBe(0)
+})

@@ -12,6 +12,7 @@ import {
   uploadTravelMemoryMedia,
   uploadTravelRouteGpxFiles,
 } from './api'
+import { shrinksPhotos } from './photoUploadSize'
 import { todayIso } from './uiFormat'
 import * as core from './travelImport'
 
@@ -21,13 +22,12 @@ const liveApi = {
   createPlan: createTravelPlan,
   createMemory: createTravelMemory,
   uploadMemoryPhotos: (id, files, onProgress, options = {}) =>
-    uploadTravelMemoryMedia(id, files, '', { onProgress, scheduler: options.scheduler }),
+    uploadTravelMemoryMedia(id, files, '', { onProgress, scheduler: options.scheduler, shrinkPhotos: shrinksPhotos() }),
   createUploadScheduler: () => createTravelUploadScheduler(),
   createRoute: createTravelRoute,
   uploadRouteGpx: uploadTravelRouteGpxFiles,
 }
 
-const DECODE_FAILURE = '사진 파일을 읽을 수 없습니다. 손상되었거나 지원하지 않는 형식입니다.'
 const DEFAULT_COLOR = '#3182F6'
 
 export async function canDecodeImage(file) {
@@ -363,11 +363,11 @@ export function useTravelImport() {
             }
           }
         } catch {
-          failure = DECODE_FAILURE
+          failure = core.PHOTO_DECODE_REJECT
         }
         if (token !== intakeToken) return
         if (entry) photoEntries.push(entry)
-        else rejected.value = [...rejected.value, { id: nextId('rejected', file.name), fileName: file.name, reason: failure || DECODE_FAILURE }]
+        else rejected.value = [...rejected.value, { id: nextId('rejected', file.name), fileName: file.name, reason: failure || core.PHOTO_DECODE_REJECT }]
         intake.done += 1
       }
     }

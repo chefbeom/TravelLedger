@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { withScreenModeButtons } from './fixtures/screenMode.js'
 
 // The home list, the map beside it and the one card for whatever is chosen.
 
@@ -124,7 +125,7 @@ test('휴대폰 지도는 128px 안에서 시작해 화면 끝까지 닿는다',
   const box = await page.locator('.travel-map__canvas').boundingBox()
   expect(box.y).toBeLessThanOrEqual(128)
   expect(page.viewportSize().height - (box.y + box.height)).toBeLessThanOrEqual(8)
-  await expect(page.getByRole('button', { name: /테마$/ })).toBeVisible()
+  await withScreenModeButtons(page, () => expect(page.getByRole('button', { name: /테마$/ })).toBeVisible())
 })
 
 test('목록은 30개씩 받고 이름으로 거르며 검색 결과나 초안을 세지 않는다', async ({ page }) => {

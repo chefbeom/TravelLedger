@@ -1,4 +1,6 @@
 import { createRequestCoordinator } from './requestCoordinator.js'
+import { SECURITY_CHECK_ERROR_MESSAGE, fetchWithReadableError } from './networkError.js'
+import { createUploadTransport } from './uploadTransport.js'
 
 const API_BASE = '/api'
 const CSRF_COOKIE_NAME = 'XSRF-TOKEN'
@@ -6,6 +8,7 @@ const CSRF_HEADER_NAME = 'X-XSRF-TOKEN'
 const MAX_TRAVEL_MEDIA_FILE_SIZE = 15 * 1024 * 1024
 const TRAVEL_MEDIA_PREPARATION_CONCURRENCY = 2
 const TRAVEL_MEDIA_UPLOAD_CONCURRENCY = 5
+const TRAVEL_THUMBNAIL_UPLOAD_CONCURRENCY = 4
 let csrfTokenRequest = null
 
 function getCookie(name) {
@@ -28,12 +31,12 @@ async function ensureCsrfToken() {
 
 async function fetchCsrfToken() {
   let token = ''
-  const response = await fetch(`${API_BASE}/auth/csrf`, {
+  const response = await fetchWithReadableError(`${API_BASE}/auth/csrf`, {
     credentials: 'include',
   })
 
   if (!response.ok) {
-    throw new Error('CSRF token request failed.')
+    throw new Error(SECURITY_CHECK_ERROR_MESSAGE)
   }
 
   try {
@@ -44,7 +47,7 @@ async function fetchCsrfToken() {
   }
 
   if (!token) {
-    throw new Error('CSRF token is missing.')
+    throw new Error(SECURITY_CHECK_ERROR_MESSAGE)
   }
 
   return token
@@ -130,7 +133,8 @@ function createLimiter(concurrency) {
 }
 
 // Shared limiters so several uploads (e.g. many small photo groups) can run
-// together without exceeding the overall prepare / storage-PUT concurrency.
+// together without exceeding the overall prepare / upload concurrency.
+// One upload slot is one photo: its original first, then its small thumbnails together.
 export function createTravelUploadScheduler({ prepareConcurrency = 2, uploadConcurrency = 5 } = {}) {
   return {
     prepare: createLimiter(prepareConcurrency),
@@ -185,9 +189,11 @@ async function performRequest(path, options = {}) {
     ...(options.headers ?? {}),
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const { onUploadProgress, ...requestOptions } = options
+  const send = onUploadProgress ? createUploadTransport(onUploadProgress) : fetchWithReadableError
+  const response = await send(`${API_BASE}${path}`, {
     credentials: 'include',
-    ...options,
+    ...requestOptions,
     headers,
   })
 
@@ -399,7 +405,7 @@ export function createAdminMinioBackup() {
 
 export async function downloadAdminDataBackup() {
   const csrfToken = await ensureCsrfToken()
-  const response = await fetch(`${API_BASE}/admin/data-management/backup/download`, {
+  const response = await fetchWithReadableError(`${API_BASE}/admin/data-management/backup/download`, {
     method: 'POST',
     credentials: 'include',
     headers: {
@@ -755,7 +761,7 @@ async function downloadFile(path, fallbackFileName, options = {}) {
     ...(options.headers ?? {}),
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetchWithReadableError(`${API_BASE}${path}`, {
     credentials: 'include',
     ...options,
     headers,
@@ -935,6 +941,7 @@ export function analyzeLedgerReceipt(file, options = {}) {
     method: 'POST',
     body: formData,
     signal: options.signal,
+    onUploadProgress: options.onUploadProgress,
   })
 }
 export function fetchLedgerImageAnalysisHistories(params = {}, options = {}) {
@@ -991,15 +998,25 @@ export function rerunLedgerImageAnalysisHistory(historyId, options = {}) {
     method: 'POST',
     body: formData,
     signal: options.signal,
+    onUploadProgress: options.file ? options.onUploadProgress : undefined,
   })
 }
+
+// For an entry that was saved through the entry form: marks the suggestion as used and links the photo.
 export function markLedgerImageAnalysisEntryApproved(historyId, entryIndex, entryId) {
-  return request(buildUrl(`/ledger/image-analysis/history/${encodeURIComponent(historyId)}/entries/${encodeURIComponent(entryIndex)}/approve`, {
-    entryId,
-  }).replace(API_BASE, ''), {
+  return request(`/ledger/image-analysis/history/${encodeURIComponent(historyId)}/entries/${encodeURIComponent(entryIndex)}/approve?entryId=${encodeURIComponent(entryId)}`, {
     method: 'POST',
   })
 }
+
+// Saves the reviewed entry and its approval mark in one request, so repeating it cannot store the entry twice.
+export function approveLedgerImageAnalysisEntry(historyId, entryIndex, payload) {
+  return request(`/ledger/image-analysis/history/${encodeURIComponent(historyId)}/entries/${encodeURIComponent(entryIndex)}/ledger-entry`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export function cancelLedgerImageAnalysisHistory(historyId) {
   return request(`/ledger/image-analysis/history/${historyId}/cancel`, {
     method: 'POST',
@@ -1447,7 +1464,7 @@ function uploadPresignedTravelMediaFileWithProgress(target, file) {
   })
 }
 
-async function prepareTravelMediaUploadEntries(files, onProgress, scheduler = null) {
+async function prepareTravelMediaUploadEntries(files, onProgress, scheduler = null, shrinkPhotos = false) {
   const selectedFiles = [...(files ?? [])].filter(Boolean)
   const preparedEntries = new Array(selectedFiles.length)
   let preparedCount = 0
@@ -1475,11 +1492,16 @@ async function prepareTravelMediaUploadEntries(files, onProgress, scheduler = nu
           orientedThumbnails: false,
         }
 
+    // The position and the thumbnails above always come from the original.
+    const uploadFile = shrinkPhotos && contentType.startsWith('image/')
+      ? await import('./photoShrink').then(({ shrinkPhotoForUpload }) => shrinkPhotoForUpload(sourceFile))
+      : file
+
     preparedEntries[index] = {
-      originalFile: file,
+      uploadFile,
       originalFileName: file.name,
       contentType,
-      fileSize: file.size,
+      fileSize: uploadFile.size,
       gpsLatitude: preparedImage.gpsLatitude,
       gpsLongitude: preparedImage.gpsLongitude,
       thumbnails: preparedImage.thumbnails,
@@ -1509,20 +1531,23 @@ async function uploadPreparedTravelMediaEntry(uploadTarget, preparedEntry) {
     throw new Error('Prepared travel media upload is incomplete.')
   }
 
-  await uploadPresignedTravelMediaFileWithProgress(uploadTarget, preparedEntry.originalFile)
-
   const thumbnailTargets = Array.isArray(uploadTarget?.thumbnails) ? uploadTarget.thumbnails : []
   if (thumbnailTargets.length !== preparedEntry.thumbnails.length) {
     throw new Error('Prepared thumbnail upload is incomplete.')
   }
-
-  for (const thumbnailTarget of thumbnailTargets) {
-    const localThumbnail = preparedEntry.thumbnails.find((thumbnail) => thumbnail.variant === thumbnailTarget.variant)
+  const thumbnailUploads = thumbnailTargets.map((target) => {
+    const localThumbnail = preparedEntry.thumbnails.find((thumbnail) => thumbnail.variant === target.variant)
     if (!localThumbnail) {
       throw new Error('Prepared thumbnail upload is incomplete.')
     }
-    await uploadPresignedTravelMediaFile(thumbnailTarget, localThumbnail.blob)
-  }
+    return { target, blob: localThumbnail.blob }
+  })
+
+  await uploadPresignedTravelMediaFileWithProgress(uploadTarget, preparedEntry.uploadFile)
+  // The thumbnails of one photo do not depend on each other. One failure still fails the whole photo.
+  await mapWithConcurrency(thumbnailUploads, TRAVEL_THUMBNAIL_UPLOAD_CONCURRENCY, ({ target, blob }) =>
+    uploadPresignedTravelMediaFile(target, blob),
+  )
 }
 
 async function uploadTravelMediaWithPresignedUrls({
@@ -1533,13 +1558,14 @@ async function uploadTravelMediaWithPresignedUrls({
   caption = '',
   onProgress,
   scheduler = null,
+  shrinkPhotos = false,
 }) {
   const selectedFiles = [...(files ?? [])].filter(Boolean)
   if (!selectedFiles.length) {
     return []
   }
 
-  const preparedEntries = await prepareTravelMediaUploadEntries(selectedFiles, onProgress, scheduler)
+  const preparedEntries = await prepareTravelMediaUploadEntries(selectedFiles, onProgress, scheduler, shrinkPhotos)
 
   const prepared = await request(preparePath, {
     method: 'POST',
@@ -1630,6 +1656,7 @@ async function uploadTravelMediaInternal({
   caption = '',
   onProgress,
   scheduler = null,
+  shrinkPhotos = false,
 }) {
   const selectedFiles = [...(files ?? [])].filter(Boolean)
   if (!selectedFiles.length) {
@@ -1653,6 +1680,7 @@ async function uploadTravelMediaInternal({
       caption,
       onProgress,
       scheduler,
+      shrinkPhotos,
     })
   }
 
@@ -1679,6 +1707,7 @@ export async function uploadTravelMemoryMedia(memoryId, files, caption = '', opt
     caption,
     onProgress: options.onProgress,
     scheduler: options.scheduler,
+    shrinkPhotos: options.shrinkPhotos === true,
   })
 }
 

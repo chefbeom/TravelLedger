@@ -676,6 +676,12 @@ public class LedgerEntryService {
         return toChangeHistoryDetail(restoreHistory != null ? restoreHistory : history);
     }
 
+    public LedgerEntryResponse getEntry(Long userId, Long entryId) {
+        return ledgerEntryRepository.findByIdAndOwnerIdAndDeletedAtIsNull(entryId, userId)
+                .map(this::toResponse)
+                .orElseThrow(() -> new NotFoundException("거래를 찾을 수 없습니다."));
+    }
+
     public LedgerEntryResponse getEntryForSharing(Long userId, Long entryId) {
         LedgerEntry entry = ledgerEntryRepository.findByIdAndOwnerIdAndDeletedAtIsNull(entryId, userId)
                 .orElseThrow(() -> new NotFoundException("거래를 찾을 수 없습니다."));
@@ -1586,7 +1592,8 @@ public class LedgerEntryService {
                 entry.isFinanciallyExcluded(), entry.getCancelledAt(), entry.getRefundedPrincipal(),
                 entry.isHasAdjustmentHistory(), entry.getAdjustmentType(), entry.getAdjustmentOriginId(),
                 entry.getAdjustmentPrincipal(), entry.getAdjustmentDeduction(), entry.getAdjustmentExtra(), entry.getAdjustmentVoidedAt(),
-                entry.getInstallmentMonths(), entry.getSplitPaymentGroupId(), entry.getSplitPaymentIndex(), entry.getSplitPaymentCount(), entry.getInstallmentInterestType()
+                entry.getInstallmentMonths(), entry.getSplitPaymentGroupId(), entry.getSplitPaymentIndex(), entry.getSplitPaymentCount(), entry.getInstallmentInterestType(),
+                entry.getReceiptAnalysisId()
         );
     }
 

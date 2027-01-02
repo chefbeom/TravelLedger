@@ -7,6 +7,7 @@ import DonutChartCard from './DonutChartCard.vue'
 import SummaryCard from './SummaryCard.vue'
 import StatisticsCompareFields from './StatisticsCompareFields.vue'
 import LedgerAdvancedSearch from './LedgerAdvancedSearch.vue'
+import ReceiptPhotoButton from './ReceiptPhotoButton.vue'
 import LedgerAnnualReview from './LedgerAnnualReview.vue'
 import LedgerStandardOverview from './LedgerStandardOverview.vue'
 import LedgerSummaryReport from './LedgerSummaryReport.vue'
@@ -2605,6 +2606,7 @@ watch(
             <input
               :value="hidden ? privateSearchInputs.minAmount : searchForm.minAmount"
               type="number"
+              inputmode="numeric"
               min="0"
               placeholder="0"
               @input="updateSearchInput('minAmount', $event.target.value)"
@@ -2614,7 +2616,7 @@ watch(
 
           <label class="field">
             <span class="field__label">최대 금액</span>
-            <input :value="hidden ? privateSearchInputs.maxAmount : searchForm.maxAmount" type="number" min="0" placeholder="제한 없음" @input="updateSearchInput('maxAmount', $event.target.value)" />
+            <input :value="hidden ? privateSearchInputs.maxAmount : searchForm.maxAmount" type="number" inputmode="numeric" min="0" placeholder="제한 없음" @input="updateSearchInput('maxAmount', $event.target.value)" />
             <button v-if="hidden" type="button" class="button button--ghost" @click="updateSearchInput('maxAmount', '')">최대 금액 지우기</button>
           </label>
 
@@ -2814,6 +2816,8 @@ watch(
 </template>
                     <button v-if="ledgerEntryCapabilities(entry).canDelete" type="button" class="button button--danger" @click="emit('delete-search-entry', entry)">삭제</button>
                   </div>
+                  <!-- Its own row: a fourth button beside the others squeezes their labels. -->
+                  <div v-if="entry.receiptAnalysisId && editingSearchEntryId !== entry.id" class="stats-search-receipt"><ReceiptPhotoButton :analysis-id="entry.receiptAnalysisId" /></div>
                   <p v-if="!hidden && editingSearchEntryId === entry.id && searchEditErrors.length" class="stats-search-edit__hint">
                     {{ searchEditErrors.join(', ') }} 값을 확인해 주세요.
                   </p>

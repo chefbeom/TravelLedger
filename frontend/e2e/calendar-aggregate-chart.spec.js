@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 test('cumulative chart stays fixed and points identify the correct comparison series', async ({ page }, info) => {
   await page.clock.setFixedTime(new Date('2026-10-22T03:00:00Z'))
@@ -17,7 +18,7 @@ test('cumulative chart stays fixed and points identify the correct comparison se
     fixtureEntry(3, '2026-10-01', 69300, '이번 기간 거래'),
     fixtureEntry(4, '2026-10-12', 114677, '이번달 추가 거래'),
   ] })
-  await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+  await setTheme(page, 'toss')
   await page.locator('[data-aggregate-index="3"]').getByRole('button', { name: /상세 보기/ }).click()
 
   const modal = page.getByRole('dialog', { name: '누적 그래프 상세 보기' })

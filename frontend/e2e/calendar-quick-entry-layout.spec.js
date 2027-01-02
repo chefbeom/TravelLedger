@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const quickEntry = page => page.locator('.household-entry-panel')
 
@@ -45,9 +46,7 @@ test('quick entry stays one unboxed form with horizontal date and time across sc
   for (const width of [320, 360, 390, 412, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 })
     for (const theme of ['default', 'toss']) {
-      if (((await page.locator('html').getAttribute('data-theme')) === 'toss') !== (theme === 'toss')) {
-        await page.getByRole('button', { name: theme === 'toss' ? '다크 테마' : '기본 테마', exact: true }).click()
-      }
+      await setTheme(page, theme)
       await expectUnifiedDateTimeLayout(page)
       if (width === 390 || width === 1440) {
         await quickEntry(page).screenshot({ path: testInfo.outputPath(`${theme}-${width}-quick-entry.png`) })

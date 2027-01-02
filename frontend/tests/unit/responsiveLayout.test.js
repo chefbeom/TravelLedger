@@ -22,3 +22,14 @@ test('map fit reserves both desktop preview and floating controls', () => {
     { left: 1100, top: 200, right: 1440, bottom: 700 },
   ]), { left: 330, top: 0, right: 1100, bottom: 900 })
 })
+test('a wide enough gap is preferred over a larger narrow one, and the largest is kept when none is wide enough', () => {
+  const overlays = [
+    { left: 146, top: 160, right: 390, bottom: 233 },
+    { left: 0, top: 98, right: 390, bottom: 172 },
+    { left: 0, top: 0, right: 390, bottom: 98 },
+    { left: 0, top: 261, right: 390, bottom: 440 },
+  ]
+  assert.deepEqual(getTravelMapUsableRect(390, 440, overlays), { left: 0, top: 172, right: 146, bottom: 261 })
+  assert.deepEqual(getTravelMapUsableRect(390, 440, overlays, 274), { left: 0, top: 233, right: 390, bottom: 261 })
+  assert.deepEqual(getTravelMapUsableRect(390, 440, overlays, 500), { left: 0, top: 172, right: 146, bottom: 261 })
+})

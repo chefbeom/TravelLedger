@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings } from './fixtures/calendarPersonalization.js'
+import { withScreenModeButtons } from './fixtures/screenMode.js'
 
 const sizes = [[320, 640], [360, 740], [390, 844], [412, 915], [844, 390], [390, 440]]
 const memo = '긴 메모와 거래 상세 설명 '.repeat(12)
@@ -333,18 +334,20 @@ test.describe('touch layout preference', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/#household')
     await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'mobile')
-    await expect(page.getByRole('button', { name: '자동', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await withScreenModeButtons(page, () => expect(page.getByRole('button', { name: '자동', exact: true })).toHaveAttribute('aria-pressed', 'true'))
     await page.setViewportSize({ width: 1440, height: 900 })
     await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'desktop')
     await page.setViewportSize({ width: 844, height: 390 })
     await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'mobile')
     await page.reload()
     await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'mobile')
-    await page.getByRole('button', { name: '데스크톱', exact: true }).tap()
+    await withScreenModeButtons(page, () => page.getByRole('button', { name: '데스크톱', exact: true }).tap())
     await page.reload()
     await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'desktop')
-    await page.getByRole('button', { name: '자동', exact: true }).tap()
-    await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'mobile')
-    await expect(page.getByRole('button', { name: '자동', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await withScreenModeButtons(page, async () => {
+      await page.getByRole('button', { name: '자동', exact: true }).tap()
+      await expect(page.locator('html')).toHaveAttribute('data-layout-mode', 'mobile')
+      await expect(page.getByRole('button', { name: '자동', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    })
   })
 })

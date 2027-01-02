@@ -22,8 +22,10 @@ import com.playdata.calen.ledger.ai.LedgerAiFeature;
 import com.playdata.calen.ledger.domain.CategoryDetail;
 import com.playdata.calen.ledger.domain.CategoryGroup;
 import com.playdata.calen.ledger.domain.EntryType;
+import com.playdata.calen.ledger.domain.LedgerEntry;
 import com.playdata.calen.ledger.domain.LedgerImageAnalysisRequest;
 import com.playdata.calen.ledger.domain.LedgerImageAnalysisStatus;
+import com.playdata.calen.ledger.domain.PaymentMethod;
 import com.playdata.calen.ledger.dto.LedgerImageAnalysisHistoryResponse;
 import com.playdata.calen.ledger.dto.LedgerImageAnalysisHistoryDeleteResponse;
 import com.playdata.calen.ledger.dto.LedgerImageReviewSummaryResponse;
@@ -37,6 +39,7 @@ import com.playdata.calen.ledger.repository.CategoryDetailRepository;
 import com.playdata.calen.ledger.repository.CategoryGroupRepository;
 import com.playdata.calen.ledger.repository.LedgerImageAnalysisRequestRepository;
 import com.playdata.calen.ledger.repository.LedgerEntryRepository;
+import com.playdata.calen.ledger.repository.PaymentMethodRepository;
 import com.playdata.calen.ledger.application.port.in.FinalizeLedgerAiJobUseCase;
 import com.playdata.calen.ledger.domain.model.LedgerAiJobData.*;
 import com.playdata.calen.ledger.domain.policy.LedgerAiJobLifecyclePolicy;
@@ -121,6 +124,7 @@ public class LedgerOcrService {
     private final CategoryDetailRepository categoryDetailRepository;
     private final LedgerOcrCategoryWriteFence categoryWriteFence;
     private final LedgerEntryRepository ledgerEntryRepository;
+    private final PaymentMethodRepository paymentMethodRepository;
     private final ObjectMapper objectMapper;
     private final FinalizeLedgerAiJobUseCase finalizer;
     private final StoreLedgerImageInputUseCase imageInputWriter;
@@ -203,8 +207,8 @@ public class LedgerOcrService {
             submitImageAnalysisTask(owner.getId(), history, temporaryImage, normalizedDocumentType, effectiveUserPrompt);
             return processingAnalyzeResponse(history);
         } catch (IOException exception) {
-            failImageAnalysisRequest(history, new BadRequestException("Image file could not be read."));
-            throw new BadRequestException("Image file could not be read.");
+            failImageAnalysisRequest(history, new BadRequestException("사진 파일을 읽지 못했습니다. 사진을 다시 선택해 주세요."));
+            throw new BadRequestException("사진 파일을 읽지 못했습니다. 사진을 다시 선택해 주세요.");
         } catch (org.springframework.dao.DataIntegrityViolationException duplicate) {
             if (clientRequestId != null) {
                 var existing = imageAnalysisRequestRepository.findByClientRequestIdAndOwnerId(clientRequestId, userId);
@@ -267,7 +271,7 @@ public class LedgerOcrService {
             LocalDate existingEntryStyleReferenceDate, MultipartFile fallbackImage) {
         AppUser owner = appUserService.getRequiredUser(userId);
         LedgerImageAnalysisRequest history = imageAnalysisRequestRepository.findByIdAndOwnerId(historyId, owner.getId())
-                .orElseThrow(() -> new BadRequestException("Image analysis history was not found."));
+                .orElseThrow(() -> new BadRequestException("이미지 분석 기록을 찾을 수 없습니다."));
         if (history.getStatus() == LedgerImageAnalysisStatus.PROCESSING) return existingAnalyzeResponse(history);
         validateReady();
         if (ledgerOcrTaskExecutor == null) throw new ServiceUnavailableException("이미지 분석 작업 실행기가 준비되지 않았습니다.");
@@ -307,7 +311,7 @@ public class LedgerOcrService {
             submitImageAnalysisTask(owner.getId(), restarted, temporaryImage, type, effectivePrompt, false, taskLease);
             return processingAnalyzeResponse(restarted);
         } catch (IOException failure) {
-            var error = new BadRequestException("Image file could not be read.");
+            var error = new BadRequestException("사진 파일을 읽지 못했습니다. 사진을 다시 선택해 주세요.");
             failImageAnalysisRequest(restarted, error);
             throw error;
         } catch (RuntimeException failure) {
@@ -648,7 +652,7 @@ public class LedgerOcrService {
         appUserService.getRequiredUser(userId);
         String normalizedClientRequestId = normalizeClientRequestId(clientRequestId);
         if (normalizedClientRequestId == null) {
-            throw new BadRequestException("clientRequestId is required.");
+            throw new BadRequestException("분석 요청 번호를 확인할 수 없습니다.");
         }
         LedgerImageAnalysisRequest history = imageAnalysisRequestRepository.findByClientRequestIdAndOwnerId(normalizedClientRequestId, userId)
                 .orElseThrow(() -> new BadRequestException("이미지 분석 기록을 찾을 수 없습니다."));
@@ -661,13 +665,14 @@ public class LedgerOcrService {
     public LedgerImageAnalysisHistoryDeleteResponse deleteHistory(Long userId, Long historyId) {
         appUserService.getRequiredUserForWrite(userId);
         LedgerImageAnalysisRequest history = imageAnalysisRequestRepository.findByIdAndOwnerId(historyId, userId)
-                .orElseThrow(() -> new NotFoundException("Image analysis history was not found."));
+                .orElseThrow(() -> new NotFoundException("이미지 분석 기록을 찾을 수 없습니다."));
         if (history.getStatus() == LedgerImageAnalysisStatus.PROCESSING) {
-            throw new BadRequestException("Processing image analysis history cannot be deleted. Cancel it first.");
+            throw new BadRequestException("분석 중인 기록은 삭제할 수 없습니다. 먼저 분석을 취소해 주세요.");
         }
         if (imageStorageService != null && hasStoredImage(history)) {
             imageStorageService.delete(history.getImageObjectKey());
         }
+        ledgerEntryRepository.unlinkReceipt(userId, historyId);
         imageAnalysisRequestRepository.delete(history);
         return new LedgerImageAnalysisHistoryDeleteResponse(1);
     }
@@ -700,13 +705,66 @@ public class LedgerOcrService {
     public LedgerImageStorageData.StoredImageContent getHistoryImage(Long userId, Long historyId) {
         appUserService.getRequiredUser(userId);
         LedgerImageAnalysisRequest history = imageAnalysisRequestRepository.findByIdAndOwnerId(historyId, userId)
-                .orElseThrow(() -> new BadRequestException("Image analysis history was not found."));
+                .orElseThrow(() -> new BadRequestException("이미지 분석 기록을 찾을 수 없습니다."));
         return loadStoredHistoryImage(history);
     }
 
     @Transactional
     public LedgerImageAnalysisHistoryResponse markHistoryEntryApproved(Long userId, Long historyId, int entryIndex, Long entryId) {
+        return markHistoryEntryApproved(userId, historyId, entryIndex, entryId, null);
+    }
+
+    /** {@code removedEntryId} is the entry of an earlier approval that the user has deleted since. */
+    @Transactional
+    public LedgerImageAnalysisHistoryResponse markHistoryEntryApproved(Long userId, Long historyId, int entryIndex,
+            Long entryId, Long removedEntryId) {
         appUserService.getRequiredUserForWrite(userId);
+        LedgerImageAnalysisRequest history = requireApprovableHistory(userId, historyId, entryIndex);
+        LedgerOcrAnalyzeResponse updatedResponse = withApprovedEntry(readResponseJson(history.getResultJson()),
+                entryIndex, entryId, removedEntryId);
+        history.setResultJson(writeResponseJson(updatedResponse));
+        history.setSummary(limit(summarizeResponse(updatedResponse), 500));
+        LedgerImageAnalysisRequest saved = imageAnalysisRequestRepository.save(history);
+        linkReceipt(userId, saved, entryId);
+        return toHistoryResponse(saved);
+    }
+
+    /** Lets the entry show its receipt photo. Every part of a split payment shares the same photo. */
+    private void linkReceipt(Long userId, LedgerImageAnalysisRequest history, Long entryId) {
+        if (entryId == null || !hasStoredImage(history)) {
+            return;
+        }
+        ledgerEntryRepository.findByIdAndOwnerIdAndDeletedAtIsNull(entryId, userId).ifPresent(entry -> {
+            List<LedgerEntry> entries = entry.getSplitPaymentGroupId() == null ? List.of(entry)
+                    : ledgerEntryRepository.findAllByOwnerIdAndSplitPaymentGroupIdOrderBySplitPaymentIndexAsc(
+                            userId, entry.getSplitPaymentGroupId());
+            entries.forEach(part -> part.setReceiptAnalysisId(history.getId()));
+        });
+    }
+
+    /** Tells whether a suggestion is already in the ledger. A deleted or trashed entry may be saved again. */
+    @Transactional(readOnly = true)
+    public EntryApproval findEntryApproval(Long userId, Long historyId, int entryIndex) {
+        LedgerImageAnalysisRequest history = requireApprovableHistory(userId, historyId, entryIndex);
+        LedgerOcrAnalyzeResponse response = readResponseJson(history.getResultJson());
+        List<Integer> indexes = safeIntegerList(response.approvedEntryIndexes());
+        List<Long> entryIds = safeLongList(response.approvedEntryIds());
+        int position = indexes.indexOf(entryIndex);
+        if (position < 0) {
+            return new EntryApproval(false, null);
+        }
+        // Both lists normally grow together. Older records may not match up, so any entry that is left counts.
+        boolean paired = indexes.size() == entryIds.size();
+        List<Long> candidates = paired ? List.of(entryIds.get(position)) : entryIds;
+        boolean stored = candidates.isEmpty() || candidates.stream()
+                .anyMatch(id -> ledgerEntryRepository.findByIdAndOwnerIdAndDeletedAtIsNull(id, userId).isPresent());
+        return new EntryApproval(stored, paired && !stored ? entryIds.get(position) : null);
+    }
+
+    public record EntryApproval(boolean stored, Long removedEntryId) {
+    }
+
+    private LedgerImageAnalysisRequest requireApprovableHistory(Long userId, Long historyId, int entryIndex) {
         if (historyId == null) {
             throw new BadRequestException("이미지 분석 기록을 확인할 수 없습니다.");
         }
@@ -729,20 +787,23 @@ public class LedgerOcrService {
         if (entryIndex >= suggestionCount) {
             throw new BadRequestException("승인한 거래 후보 번호가 분석 결과 범위를 벗어났습니다.");
         }
-        LedgerOcrAnalyzeResponse updatedResponse = withApprovedEntry(response, entryIndex, entryId);
-        history.setResultJson(writeResponseJson(updatedResponse));
-        history.setSummary(limit(summarizeResponse(updatedResponse), 500));
-        LedgerImageAnalysisRequest saved = imageAnalysisRequestRepository.save(history);
-        return toHistoryResponse(saved);
+        return history;
     }
 
-    private LedgerOcrAnalyzeResponse withApprovedEntry(LedgerOcrAnalyzeResponse response, int entryIndex, Long entryId) {
+    private LedgerOcrAnalyzeResponse withApprovedEntry(LedgerOcrAnalyzeResponse response, int entryIndex,
+            Long entryId, Long removedEntryId) {
         Set<Integer> approvedIndexes = new LinkedHashSet<>(safeIntegerList(response.approvedEntryIndexes()));
         approvedIndexes.add(entryIndex);
-        Set<Long> approvedIds = new LinkedHashSet<>(safeLongList(response.approvedEntryIds()));
+        List<Long> entryIds = new ArrayList<>(safeLongList(response.approvedEntryIds()));
         if (entryId != null && entryId > 0) {
-            approvedIds.add(entryId);
+            int removedPosition = removedEntryId == null ? -1 : entryIds.indexOf(removedEntryId);
+            if (removedPosition >= 0) {
+                entryIds.set(removedPosition, entryId);
+            } else {
+                entryIds.add(entryId);
+            }
         }
+        Set<Long> approvedIds = new LinkedHashSet<>(entryIds);
         return new LedgerOcrAnalyzeResponse(
                 response.analysisId(),
                 response.clientRequestId(),
@@ -842,7 +903,7 @@ public class LedgerOcrService {
         try {
             return new StoredImageMultipartFile("file", history.getFileName(), history.getContentType(), Files.readAllBytes(temporaryImage));
         } catch (IOException exception) {
-            throw new BadRequestException("Queued image file could not be read.");
+            throw new BadRequestException("사진 파일을 읽지 못했습니다. 사진을 다시 선택해 주세요.");
         }
     }
 
@@ -863,10 +924,10 @@ public class LedgerOcrService {
 
     private LedgerImageStorageData.StoredImageContent loadStoredHistoryImage(LedgerImageAnalysisRequest history) {
         if (history == null || !isPresent(history.getImageObjectKey())) {
-            throw new BadRequestException("Stored original image is not available for this analysis history.");
+            throw new BadRequestException("이 분석 기록에는 저장된 원본 사진이 없습니다.");
         }
         if (imageStorageService == null) {
-            throw new BadRequestException("OCR image storage is not available.");
+            throw new BadRequestException("사진 저장소를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         }
         return imageStorageService.load(history.getImageObjectKey(), history.getFileName(), history.getContentType());
     }
@@ -1371,7 +1432,9 @@ public class LedgerOcrService {
 
     private void validateReady() {
         if (!aiProperties.isFeatureConfigured(LedgerAiFeature.IMAGE_ANALYSIS)) {
-            throw new BadRequestException(aiProperties.featureStatusMessage(LedgerAiFeature.IMAGE_ANALYSIS));
+            // The technical reason is for the administrator; the user only needs to know what to do next.
+            log.warn("Image analysis is unavailable: {}", aiProperties.featureStatusMessage(LedgerAiFeature.IMAGE_ANALYSIS));
+            throw new BadRequestException("지금은 AI 이미지 분석을 쓸 수 없습니다. 거래를 직접 입력하거나 관리자에게 문의해 주세요.");
         }
     }
 
@@ -1635,6 +1698,7 @@ public class LedgerOcrService {
         String title = limit(normalizeOcrTitle(parsed, lineItems, paymentCapturePlatform), 120);
         String memo = limit(buildMemo(parsed, lineItems), MAX_TEXT_LENGTH);
         ResolvedOcrCategory category = resolveOcrCategory(owner, entryType, parsed);
+        PaymentMethod paymentMethod = resolveOcrPaymentMethod(owner, entryType, parsed);
 
         return new LedgerOcrEntrySuggestionResponse(
                 entryDate,
@@ -1649,9 +1713,18 @@ public class LedgerOcrService {
                 category.groupName(),
                 category.detailId(),
                 category.detailName(),
-                null,
-                null
+                paymentMethod == null ? null : paymentMethod.getId(),
+                paymentMethod == null ? null : paymentMethod.getName()
         );
+    }
+
+    private PaymentMethod resolveOcrPaymentMethod(AppUser owner, EntryType entryType, ParsedImageEntry parsed) {
+        if (owner == null || owner.getId() == null || entryType == EntryType.INCOME
+                || parsed == null || !isPresent(parsed.paymentMethodText())) {
+            return null;
+        }
+        return LedgerOcrPaymentMethodMatcher.match(parsed.paymentMethodText(),
+                paymentMethodRepository.findAllByOwnerIdAndActiveTrueOrderByDisplayOrderAscIdAsc(owner.getId())).orElse(null);
     }
 
 

@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
         <p class="sr-only diary-status-live" role="status" aria-live="polite" aria-atomic="true">{{ announced }}</p>
       </header>
 
-      <div v-if="!hideAmounts" class="diary__banners">
+      <div v-if="!hideAmounts" class="diary__banners" :class="{ 'diary__banners--conflict': conflict && showBody }">
         <div v-if="storageError" class="diary-banner" role="alert">브라우저가 로컬 초안 저장을 거부했습니다. 창을 닫거나 새로고침하면 미저장 내용이 사라질 수 있습니다.</div>
         <div v-if="error" class="diary-banner" role="alert">
           <div class="diary-banner__msg">{{ error }}</div>
@@ -518,6 +518,8 @@ onBeforeUnmount(() => {
 html body .app-shell .integrated-calendar .diary-status:not(#ic-diary-boost) { min-height: 1.125rem; font-size: .8125rem; color: var(--ic-text-soft) !important; -webkit-text-fill-color: var(--ic-text-soft) !important; }
 html body .app-shell .integrated-calendar .diary-status[data-tone='warn']:not(#ic-diary-boost) { color: var(--ic-warning) !important; -webkit-text-fill-color: var(--ic-warning) !important; font-weight: 700; }
 .diary__banners { display: grid; min-height: 0; max-height: 45%; overflow: auto; padding: 0 1rem; }
+/* That 45% is measured against the notices themselves, not the window, so it cut off the choice buttons. */
+.diary__banners--conflict { max-height: 60dvh; }
 .diary__banners > .diary-banner { margin-top: .5rem; }
 .diary-banner { display: grid; gap: .5rem; padding: .5rem .75rem; border-left: 3px solid var(--ic-warning); background: var(--ic-warning-soft); font-size: .875rem; line-height: 1.45; }
 html body .app-shell .integrated-calendar .diary-banner:not(#ic-diary-boost) { background: var(--ic-warning-soft) !important; border-radius: 0 !important; }
@@ -578,5 +580,6 @@ html body .app-shell .integrated-calendar .diary__assist-toggle[aria-expanded='t
 html body .app-shell .integrated-calendar .diary-assist-applied:not(#ic-diary-boost) { background: var(--ic-accent-soft) !important; border-radius: 0 !important; color: var(--ic-text) !important; }
 .diary-assist-applied__close { margin-left: auto; }
 @media (max-width: 47.99rem) { .diary__head { padding-inline: .75rem; } .diary__banners, .diary__body { padding-inline: .75rem; } .diary__foot { padding-inline: .75rem; } }
+@media (max-width: 47.99rem), (max-height: 30rem) { .diary__banners { max-height: 60dvh; } }
 @media (max-width: 24rem) { .diary__btn-label { display: none; } }
 </style>

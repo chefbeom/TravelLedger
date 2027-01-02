@@ -21,6 +21,7 @@ async function setup(page) {
 test('전체 화면은 앱 도구와 분리되고 지도 도구와 선택을 사용할 수 있다', async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
   await setup(page)
+  // Phones have these buttons in 프로필, so there is nothing to put away.
   const chrome = page.locator('.app-shell > .theme-switcher')
   await page.locator('.app-shell').evaluate(shell => {
     const pet = document.createElement('div')
@@ -29,7 +30,7 @@ test('전체 화면은 앱 도구와 분리되고 지도 도구와 선택을 사
     shell.append(pet)
   })
   const pet = page.getByText('테스트 펫')
-  await expect(chrome).toBeVisible()
+  if (!isMobile) await expect(chrome).toBeVisible()
   await expect(pet).toBeVisible()
   await page.getByText('보기', { exact: true }).click()
   await expect(page.getByText('지도에 표시')).toBeVisible()
@@ -95,7 +96,7 @@ test('전체 화면은 앱 도구와 분리되고 지도 도구와 선택을 사
   await expect(card).toHaveCount(0)
   await map.getByRole('button', { name: '전체 화면 종료' }).click()
   await expect(page.getByRole('button', { name: '전체 화면', exact: true })).toBeFocused()
-  await expect(chrome).toBeVisible()
+  if (!isMobile) await expect(chrome).toBeVisible()
   await expect(pet).toBeVisible()
   await expect(page.getByRole('button', { name: '공유받은 여행', exact: true })).toBeVisible()
   // Close the list so that Escape below belongs to fullscreen (the list is above it in the order).

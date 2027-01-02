@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const entries = [
   { id: 1, entryDate: '2026-10-01', title: '10월 첫날', entryType: 'EXPENSE', amount: 12000 },
@@ -205,7 +206,7 @@ test('date controls remain accessible and inside the sheet at narrow and wide wi
   await page.keyboard.press('Enter')
   await expect(sheet.getByRole('heading', { name: '10월 31일 거래 시트' })).toBeVisible()
   await sheet.getByRole('button', { name: '닫기', exact: true }).click()
-  await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+  await setTheme(page, 'toss')
   const darkSheet = await openSheet(page)
   await darkSheet.getByRole('button', { name: '이전 날', exact: true }).click()
   await expect(darkSheet.getByRole('heading', { name: '10월 30일 거래 시트' })).toBeVisible()

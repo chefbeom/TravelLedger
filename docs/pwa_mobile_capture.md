@@ -17,9 +17,10 @@ The following image upload inputs now include `capture="environment"` so support
 - Calendar/ledger image capture flows in `CalendarWorkspace.vue`.
 - Family album media uploads in `FamilyAlbumWorkspace.vue`.
 - Travel memory photo uploads in `TravelMemoryPanel.vue`.
-- CalenDrive profile image upload in `CalenDriveProfileModal.vue`.
 
-These are client-side hints only. The backend MIME, extension, size, OCR, thumbnail, and privacy checks remain the authority. The verifier checks the component anchors so camera hints cannot silently disappear from OCR, travel, family album, or profile image flows.
+CalenDrive profile image upload in `CalenDriveProfileModal.vue` has no camera hint on purpose: a profile picture is usually an existing photo, and the hint hid the photo library on phones.
+
+These are client-side hints only. The backend MIME, extension, size, OCR, thumbnail, and privacy checks remain the authority. The verifier checks the component anchors so camera hints cannot silently disappear from OCR, travel, or family album flows, or come back to the profile image.
 
 ## Mobile upload product slices
 

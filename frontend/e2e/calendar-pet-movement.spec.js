@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { bringPetOut } from './fixtures/screenMode.js'
 
 const PET_KEY = 'calen-pet-companion:v1'
 const dock = page => page.locator('.pet-companion__dock')
@@ -17,6 +18,7 @@ async function openLedgerWithPet(page) {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ autoWalk: false, showSpeech: false, position: { x: null, y: null } }))
   }, PET_KEY)
   await mockPersonalization(page)
+  await bringPetOut(page)
   await expect(dock(page)).toHaveCSS('position', 'fixed')
 }
 

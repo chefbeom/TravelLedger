@@ -210,5 +210,6 @@ test('좁은 화면에서 가져오기 표가 보이는 동안 펫은 물러나�
   await privacy.locator('summary').click()
 
   await page.getByRole('button', { name: '초기화', exact: true }).click()
+  if (info.project.name === 'chromium-mobile') await page.getByRole('button', { name: '모모 펫 꺼내기', exact: true }).click()
   await expect(pet).toBeVisible()
 })

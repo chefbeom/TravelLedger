@@ -31,6 +31,7 @@ import lombok.Setter;
         @Index(name = "idx_ledger_entries_owner_category_date", columnList = "owner_id, category_group_id, category_detail_id, entry_date"),
         @Index(name = "idx_ledger_entries_owner_payment_date", columnList = "owner_id, payment_method_id, entry_date"),
         @Index(name = "idx_ledger_entries_owner_excel_source", columnList = "owner_id, excel_import_source_key"),
+        @Index(name = "idx_ledger_entries_owner_receipt", columnList = "owner_id, receipt_analysis_id"),
         @Index(name = "idx_ledger_adjustment_origin", columnList = "owner_id, adjustment_origin_id"),
         @Index(name = "idx_ledger_entries_owner_travel_record", columnList = "owner_id, travel_record_id")
 })
@@ -105,6 +106,10 @@ public class LedgerEntry {
     /** Identifies one physical row in an AI-reviewed workbook, independent of later edits. */
     @Column(name = "excel_import_source_key", length = 64)
     private String excelImportSourceKey;
+
+    /** The image analysis whose photo belongs to this entry. Cleared when that analysis is deleted. */
+    @Column(name = "receipt_analysis_id")
+    private Long receiptAnalysisId;
 
     /** Excluded rows remain visible as records but do not contribute to income or expense totals. */
     @Column(name = "financially_excluded", nullable = false)

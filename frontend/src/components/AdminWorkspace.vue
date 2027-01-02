@@ -2237,7 +2237,10 @@ onBeforeUnmount(() => {
 .admin-ops-tabs__back { justify-self: start; min-height: 2.75rem; }
 /* The selected tab must stay obvious in both themes; global button rules force their own colours. */
 .admin-ops-tabs { --admin-tab-on: #ffffff; }
-:global(:root[data-theme='toss']) .admin-ops-tabs { --admin-tab-on: #06210f; }
+:global(:root[data-theme='toss'] .admin-ops-tabs) { --admin-tab-on: #06210f; }
+/* A selected tab is filled by the shared button rule, whose light green is too pale for small text. */
+html body .app-shell.app-shell :is(.admin-support-tab, .admin-access-control-card).is-active { --modal-accent: var(--interactive-contrast-bg, #3a5a40); --fern: var(--interactive-contrast-bg, #3a5a40); }
+html body .app-shell.app-shell :is(.admin-support-tab, .admin-access-control-card).is-active :is(strong, span, small) { color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
 html body .app-shell #admin-ops-tabs .admin-ops-tabs__buttons .button[aria-pressed='true'] { background: var(--modal-accent, #047857) !important; border-color: var(--modal-accent, #047857) !important; color: var(--admin-tab-on) !important; -webkit-text-fill-color: var(--admin-tab-on) !important; }
 @media (max-width: 47.99rem) {
   .admin-ops-tabs { flex-wrap: nowrap; flex-direction: column; align-items: stretch; }

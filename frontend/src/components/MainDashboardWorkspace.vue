@@ -1,5 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import ReceiptShortcutButton from './ReceiptShortcutButton.vue'
 import { GridStack } from 'gridstack'
 import 'gridstack/dist/gridstack.min.css'
 import {
@@ -1817,6 +1818,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="main-dashboard">
+    <ReceiptShortcutButton @open="emit('navigate', 'household', { receiptCapture: true })" />
     <section class="main-dashboard__overview" aria-label="메인 종합 현황">
       <div class="main-dashboard__overview-cards">
         <article
@@ -1965,7 +1967,7 @@ onBeforeUnmount(() => {
                       </select>
                     </label>
                     <input v-model="quickDraft.title" type="text" placeholder="내용" />
-                    <input v-model="quickDraft.amount" type="number" min="0" step="100" placeholder="금액" />
+                    <input v-model="quickDraft.amount" type="number" inputmode="numeric" min="0" step="100" placeholder="금액" />
                     <div class="main-palette__quick-buttons">
                       <button type="button" @click="fillQuickAmount(10000)">1만</button>
                       <button type="button" @click="addQuickAmount(10000)">+1만</button>

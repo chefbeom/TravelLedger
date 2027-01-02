@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization, withFirstWidgetResizeRoom } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const widget = (page, index) => page.locator(`.calendar-widget[data-aggregate-index="${index}"]`)
 const inspector = page => page.getByRole('region', { name: '위젯 직접 편집', exact: true })
@@ -52,7 +53,7 @@ async function appearance(card) {
 test('stored per-widget typography and colors are identical in view and edit, in both themes', async ({ page }, testInfo) => {
   const state = await mockPersonalization(page, { saved: aggregateSettings() })
   for (const theme of ['default', 'toss']) {
-    if (theme === 'toss') await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+    await setTheme(page, theme)
     const color = theme === 'toss' ? 'rgb(125, 211, 252)' : 'rgb(3, 105, 161)'
     const before = await appearance(widget(page, 0))
     await testInfo.attach(`${theme}-widget-appearance`, { body: JSON.stringify(before), contentType: 'application/json' })
@@ -295,7 +296,7 @@ test('long titles and large amounts remain readable from a 320px viewport throug
 test('direct editor buttons keep the same readable colors and flat shadows on hover in both themes', async ({ page }) => {
   const state = await mockPersonalization(page, { saved: aggregateSettings() })
   for (const theme of ['default', 'toss']) {
-    if (theme === 'toss') await page.getByRole('button', { name: '다크 테마', exact: true }).click()
+    await setTheme(page, theme)
     await edit(page)
     await widget(page, 0).getByRole('button', { name: /위젯 설정/ }).click()
     const button = inspector(page).getByRole('button', { name: '편집 계속하기', exact: true })

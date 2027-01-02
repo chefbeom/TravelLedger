@@ -53,6 +53,18 @@ export function pendingReceiptReviewIds(requests = [], histories = [], items = [
   return pending
 }
 
+// The server stores approved positions and ledger entry ids side by side. When an entry is deleted,
+// its position becomes free again; lists that do not match up are left alone.
+export function releaseReceiptApproval(result, entryId) {
+  const indexes = Array.isArray(result?.approvedEntryIndexes) ? result.approvedEntryIndexes : []
+  const ids = Array.isArray(result?.approvedEntryIds) ? result.approvedEntryIds : []
+  const position = ids.findIndex(id => String(id) === String(entryId))
+  if (position < 0 || indexes.length !== ids.length) return result
+  return { ...result,
+    approvedEntryIndexes: indexes.filter((_, index) => index !== position),
+    approvedEntryIds: ids.filter((_, index) => index !== position) }
+}
+
 export function unreadReceiptReviewIds(pendingIds = [], seenIds = []) {
   const seen = new Set((Array.isArray(seenIds) ? seenIds : []).map(String))
   return [...new Set(pendingIds.map(String))].filter(id => !seen.has(id))

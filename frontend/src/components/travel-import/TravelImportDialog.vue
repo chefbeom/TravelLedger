@@ -3,8 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import RecordMapDialog from '../RecordMapDialog.vue'
 import TravelMapPanel from '../TravelMapPanel.vue'
 import TravelImportDraftItem from './TravelImportDraftItem.vue'
+import PhotoUploadSizeChoice from '../PhotoUploadSizeChoice.vue'
 import { useTravelImport } from '../../lib/useTravelImport'
 import { groupDraftsByDate } from '../../lib/travelImport'
+import { useMediaQuery } from '../../lib/useMediaQuery'
 
 const LEAVE_GUARD_EVENT = 'calen-route-leave-guard'
 const LEAVE_MESSAGE = '저장하지 않은 가져오기 항목이 있습니다. 나갈까요?'
@@ -32,6 +34,8 @@ const canRetry = computed(() => imp.saveState === 'partial')
 const needsPlanChoice = computed(() => imp.target.mode === 'existing' && !imp.target.planId && !imp.target.createdPlanId)
 const hasFiles = computed(() => imp.drafts.length > 0)
 const photoMode = computed(() => imp.mode === 'photos')
+// Files cannot be dragged onto a page on a phone.
+const touchOnly = useMediaQuery('(hover: none) and (pointer: coarse)')
 const dialogTitle = computed(() => (photoMode.value ? '사진 추가' : '여행에 추가'))
 const planLocked = computed(() => Boolean(imp.target.createdPlanId))
 const summaryText = computed(() => {
@@ -299,14 +303,17 @@ function chooseResult(result) {
               @change="onFiles"
             />
             <template v-if="photoMode">
-              <strong>사진을 끌어 놓거나 <span class="travel-import-drop__pick">사진 선택</span></strong>
+              <strong>{{ touchOnly ? '눌러서' : '사진을 끌어 놓거나' }} <span class="travel-import-drop__pick">사진 선택</span></strong>
               <small>JPG·PNG·WEBP·GIF·BMP, 한 장 15MB 이하 · 여러 장 가능 · 사진의 날짜·위치로 일정과 장소를 채웁니다.</small>
             </template>
             <template v-else>
-              <strong>사진·GPX 파일을 끌어 놓거나 <span class="travel-import-drop__pick">파일 선택</span></strong>
+              <strong v-if="touchOnly">눌러서 <span class="travel-import-drop__pick">사진·GPX 파일 선택</span></strong>
+              <strong v-else>사진·GPX 파일을 끌어 놓거나 <span class="travel-import-drop__pick">파일 선택</span></strong>
               <small>JPG·PNG·WEBP·GIF·BMP 15MB, GPX 10MB 이하 · 사진의 날짜·위치로 제목과 일정을 자동으로 채웁니다.</small>
             </template>
           </label>
+
+          <PhotoUploadSizeChoice v-if="photoMode || imp.summary.photos" :disabled="busy" />
 
           <button v-if="photoMode" type="button" class="button button--ghost travel-import-modeswitch" :disabled="busy" @click="imp.setMode('all')">장소·GPX도 추가</button>
 

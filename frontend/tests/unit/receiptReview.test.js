@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countPendingReceiptReviews, pendingReceiptReviewIds, unreadReceiptReviewIds, receiptReviewPage, selectReceiptAnalysisItems, summarizeReceiptBatch } from '../../src/lib/receiptReview.js'
+import { countPendingReceiptReviews, pendingReceiptReviewIds, unreadReceiptReviewIds, receiptReviewPage, selectReceiptAnalysisItems, summarizeReceiptBatch, releaseReceiptApproval } from '../../src/lib/receiptReview.js'
 
 test('batch progress counts only settled requests and separates failure and cancellation', () => {
   const items = Array.from({ length: 10 }, () => ({ status: 'queued' }))
@@ -65,4 +65,14 @@ test('candidate pagination bounds forms but retains original indexes and editabl
   assert.deepEqual(last.entries.map(item => item.entryIndex), [80, 81, 82])
   assert.equal(receiptReviewPage(entries, -3).page, 0)
   assert.deepEqual(receiptReviewPage([]).entries, [])
+})
+
+test('deleting a saved entry frees only its own receipt position', () => {
+  const result = { approvedEntryIndexes: [1, 0], approvedEntryIds: [20, 10], title: 'keep' }
+  assert.deepEqual(releaseReceiptApproval(result, 20), { approvedEntryIndexes: [0], approvedEntryIds: [10], title: 'keep' })
+  assert.deepEqual(result.approvedEntryIndexes, [1, 0])
+  assert.equal(releaseReceiptApproval(result, 99), result)
+  const unpaired = { approvedEntryIndexes: [0], approvedEntryIds: [10, 11] }
+  assert.equal(releaseReceiptApproval(unpaired, 10), unpaired)
+  assert.equal(releaseReceiptApproval(undefined, 10), undefined)
 })

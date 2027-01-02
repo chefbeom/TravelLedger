@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import RecordMapDialog from '../RecordMapDialog.vue'
 import TravelMapPanel from '../TravelMapPanel.vue'
+import PhotoUploadSizeChoice from '../PhotoUploadSizeChoice.vue'
 import {
   deleteTravelMedia,
   deleteTravelMemory,
@@ -11,9 +12,11 @@ import {
 } from '../../lib/api'
 import { extractPhotoMetadata, reverseGeocode } from '../../lib/photoMetadata'
 import { createLocalImagePreview } from '../../lib/mediaPreview'
+import { shrinksPhotos } from '../../lib/photoUploadSize'
 import {
   IMPORT_CATEGORIES,
   IMPORT_LIMITS,
+  PHOTO_DECODE_REJECT,
   classifyImportFile,
   describePhotoAgainstRecord,
   toImportErrorMessage,
@@ -21,7 +24,6 @@ import {
 import { searchTravelLocations } from '../../lib/useTravelImport'
 
 const MAX_NEW_PHOTOS = 50
-const DECODE_FAILURE = '사진 파일을 읽을 수 없습니다. 손상되었거나 지원하지 않는 형식입니다.'
 
 const LEAVE_GUARD_EVENT = 'calen-route-leave-guard'
 
@@ -260,7 +262,7 @@ async function stagePhotos(fileList) {
       try {
         previewUrl = await createLocalImagePreview(file, { maxWidth: 160, maxHeight: 160, rejectOnDecodeError: true })
       } catch {
-        nextRejected.push({ id: `rej-${++previewCounter}`, name: file.name, reason: DECODE_FAILURE })
+        nextRejected.push({ id: `rej-${++previewCounter}`, name: file.name, reason: PHOTO_DECODE_REJECT })
         continue
       }
       if (sequence !== stageSequence) {
@@ -374,6 +376,7 @@ async function save() {
       Object.assign(uploadState, { phase: 'preparing', current: 0, total: addedPhotos })
       try {
         await uploadTravelMemoryMedia(record.value.id, newPhotos.value.map((item) => item.file), '', {
+          shrinkPhotos: shrinksPhotos(),
           onProgress: (progress) => Object.assign(uploadState, {
             phase: progress?.phase || '', current: progress?.current ?? 0, total: progress?.total ?? 0,
           }),
@@ -474,6 +477,7 @@ function requestClose() {
         <ul v-if="photoNotes.length" class="travel-edit-photo-notes">
           <li v-for="note in photoNotes" :key="note.id"><b>{{ note.name }}</b> · {{ note.text }}</li>
         </ul>
+        <PhotoUploadSizeChoice v-if="newPhotos.length" :disabled="busy" />
         <label v-if="showLocationOption" class="travel-edit-check">
           <input v-model="useFirstPhotoLocation" type="checkbox" :disabled="busy" />
           <span>첫 사진 위치를 기록 위치로 사용</span>

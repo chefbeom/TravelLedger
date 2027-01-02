@@ -14,6 +14,7 @@ import {
   buildMemoryPayload,
   buildNewPlanPayload,
   buildRoutePayload,
+  chosenPhotoRejectReason,
   classifyImportFile,
   createPhotoDraft,
   createPlaceDraft,
@@ -463,6 +464,15 @@ test('classifyImportFile photosOnly rejects GPX and other files but keeps the de
   assert.match(classifyImportFile({ name: 'a.heic', size: 10 }, { photosOnly: true }).reason, /HEIC/)
   assert.match(classifyImportFile({ name: 'a.jpg', size: 16 * MB }, { photosOnly: true }).reason, /15MB/)
   assert.equal(classifyImportFile({ name: 'a.gpx', size: 10 }).kind, 'gpx')
+})
+
+test('chosenPhotoRejectReason uses the import rules and needs a name the server accepts', () => {
+  for (const name of ['a.jpg', 'a.JPEG', 'a.png', 'a.webp', 'a.gif', 'a.bmp']) assert.equal(chosenPhotoRejectReason({ name, size: 10 }), '', name)
+  assert.match(chosenPhotoRejectReason({ name: 'a.heic', size: 10 }), /HEIC/)
+  assert.match(chosenPhotoRejectReason({ name: 'a.jpg', size: 10, type: 'image/heif' }), /HEIC/)
+  assert.match(chosenPhotoRejectReason({ name: 'a.jpg', size: 16 * MB }), /15MB/)
+  assert.match(chosenPhotoRejectReason({ name: 'a.gpx', size: 10 }), /JPG·PNG/)
+  assert.match(chosenPhotoRejectReason({ name: 'photo', size: 10, type: 'image/jpeg' }), /JPG·PNG/)
 })
 
 test('normalizeClock and minutesApart', () => {

@@ -14,7 +14,8 @@ import org.springframework.web.bind.annotation.*;
 
 class LedgerOcrControllerTest {
     private final LedgerOcrService service=mock(LedgerOcrService.class);
-    private final LedgerOcrController controller=new LedgerOcrController(service);
+    private final LedgerOcrController controller=new LedgerOcrController(service,
+            mock(com.playdata.calen.ledger.ocr.LedgerImageEntryApprovalService.class));
     private final AppUserPrincipal user=new AppUserPrincipal(7L,"fixture-user","Fixture","",AppUserRole.USER,true);
 
     @Test void storedImageStillReturnsInlineBytesUtf8NameAndTheCurrentOwnerId() {

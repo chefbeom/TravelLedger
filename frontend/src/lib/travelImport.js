@@ -38,6 +38,7 @@ function pad(value) {
 // ---------------------------------------------------------------- files
 
 export const PHOTO_ONLY_REJECT = '사진(JPG·PNG·WEBP·GIF·BMP)만 추가할 수 있습니다. GPX나 장소는 ‘장소·GPX도 추가’에서 넣어 주세요.'
+export const PHOTO_DECODE_REJECT = '사진 파일을 읽을 수 없습니다. 손상되었거나 지원하지 않는 형식입니다.'
 
 export function classifyImportFile(file, { photosOnly = false } = {}) {
   const name = String(file?.name || '')
@@ -63,6 +64,16 @@ export function classifyImportFile(file, { photosOnly = false } = {}) {
     return { kind: 'gpx' }
   }
   return { kind: 'rejected', reason: '사진(JPG·PNG·WEBP·GIF·BMP)이나 GPX 파일만 추가할 수 있습니다.' }
+}
+
+// For photo fields outside the import dialog. Returns '' when the file looks like a photo the server accepts.
+export function chosenPhotoRejectReason(file) {
+  const result = classifyImportFile(file, { photosOnly: true })
+  // The server goes by the file name, so a photo type alone is not enough.
+  if (result.reason === PHOTO_ONLY_REJECT || (result.kind === 'photo' && !PHOTO_EXTENSION.test(String(file?.name || '')))) {
+    return '사진(JPG·PNG·WEBP·GIF·BMP)만 추가할 수 있습니다.'
+  }
+  return result.reason || ''
 }
 
 // ---------------------------------------------------------------- geometry / GPX
@@ -725,7 +736,7 @@ export function toImportErrorMessage(error) {
   const message = String(error?.message || '')
   if (error?.code === 'travel-media-too-large') return '사진이 너무 큽니다(한 장 15MB 이하).'
   if (/decode|could not be/i.test(message) || error?.name === 'EncodingError' || error?.name === 'DOMException') {
-    return '사진 파일을 읽을 수 없습니다. 손상되었거나 지원하지 않는 형식입니다.'
+    return PHOTO_DECODE_REJECT
   }
   if (/presigned/i.test(message)) return '파일 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
   if (/File upload failed/i.test(message)) return '파일을 올리지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.'

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calendarSettings, mockPersonalization } from './fixtures/calendarPersonalization.js'
+import { setTheme } from './fixtures/screenMode.js'
 
 const canvas = page => page.locator('.calendar-dashboard')
 const widget = (page, index) => page.locator(`.calendar-widget[data-aggregate-index="${index}"]`)
@@ -57,7 +58,7 @@ test('view and edit share palette geometry, and modal transaction sheets never b
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     for (const theme of ['default', 'toss']) {
-      if (((await page.locator('html').getAttribute('data-theme')) === 'toss') !== (theme === 'toss')) await page.getByRole('button', { name: theme === 'toss' ? '다크 테마' : '기본 테마', exact: true }).click()
+      await setTheme(page, theme)
       await expect(page.locator('[data-calendar-panel-id]')).toHaveCount(4)
       const before = await geometry(page)
       await edit(page)

@@ -679,6 +679,9 @@ async function handlePrivacyExport() {
     <div v-if="state.successMessage" class="feedback feedback--success">{{ state.successMessage }}</div>
     <div v-if="state.errorMessage" class="feedback feedback--error">{{ state.errorMessage }}</div>
 
+    <div v-if="$slots['screen-mode'] && activeProfileSection === 'account'" class="panel profile-screen-mode">
+      <slot name="screen-mode" />
+    </div>
     <section v-if="activeProfileSection === 'account'" class="panel profile-section-panel">
       <div class="panel__header">
         <h2>계정 정보</h2>

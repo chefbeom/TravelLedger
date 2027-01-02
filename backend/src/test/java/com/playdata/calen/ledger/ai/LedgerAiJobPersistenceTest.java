@@ -144,7 +144,8 @@ class LedgerAiJobPersistenceTest {
         var imageWriter = (com.playdata.calen.ledger.ocr.LedgerImageAnalysisHistoryWriter) imageWriterFactory.getProxy();
         imageService = new LedgerOcrService(userService, new LedgerOcrProperties(), properties, imageRemote,
                 images, imageWriter, groups, details, new com.playdata.calen.ledger.ocr.LedgerOcrCategoryWriteFence(userService),
-                entries, mapper, finalizer, mock(StoreLedgerImageInputUseCase.class));
+                entries, mock(com.playdata.calen.ledger.repository.PaymentMethodRepository.class), mapper, finalizer,
+                mock(StoreLedgerImageInputUseCase.class));
         imageExecutor = new CapturingImageExecutor();
         ReflectionTestUtils.setField(imageService, "ledgerOcrTaskExecutor", imageExecutor);
 

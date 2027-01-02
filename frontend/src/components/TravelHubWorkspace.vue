@@ -47,6 +47,7 @@ import {
   todayIso,
 } from '../lib/uiFormat'
 import { reverseGeocode } from '../lib/photoMetadata'
+import { shrinksPhotos } from '../lib/photoUploadSize'
 import { toImportErrorMessage } from '../lib/travelImport'
 import { buildThumbnailUrl } from '../lib/mediaPreview'
 import { useTableSelection } from '../lib/tableSelection'
@@ -2065,6 +2066,7 @@ async function handleSaveMemory(submission) {
     if (submission.files?.length) {
       startMemoryUploadProgress(submission.files.length)
       await uploadTravelMemoryMedia(saved.id, submission.files, submission.caption || '', {
+        shrinkPhotos: shrinksPhotos(),
         onProgress: ({ phase, current, total, fileName }) => {
           if (phase === 'finalizing') {
             updateMemoryUploadProgress({

@@ -210,7 +210,7 @@ function fieldProps(name) {
 html body .app-shell.app-shell.app-shell .admin-ai-editor .admin-ai-error { color: var(--modal-danger, #b42318) !important; -webkit-text-fill-color: var(--modal-danger, #b42318) !important; }
 .admin-ai-probe { margin: 0; font-size: 0.88rem; overflow-wrap: anywhere; }
 html body .app-shell.app-shell.app-shell .admin-ai-editor .admin-ai-probe[data-tone='ok'] { color: var(--modal-accent, #047857) !important; -webkit-text-fill-color: var(--modal-accent, #047857) !important; }
-html body .app-shell.app-shell.app-shell .admin-ai-editor .admin-ai-probe[data-tone='warn'] { color: #b45309 !important; -webkit-text-fill-color: #b45309 !important; }
+html body .app-shell.app-shell.app-shell .admin-ai-editor .admin-ai-probe[data-tone='warn'] { color: var(--admin-ai-warn, #b45309) !important; -webkit-text-fill-color: var(--admin-ai-warn, #b45309) !important; }
 html body .app-shell.app-shell.app-shell .admin-ai-editor .admin-ai-probe[data-tone='error'] { color: var(--modal-danger, #b42318) !important; -webkit-text-fill-color: var(--modal-danger, #b42318) !important; }
 @media (max-width: 47.99rem) {
   .admin-ai-editor__grid { grid-template-columns: minmax(0, 1fr); }

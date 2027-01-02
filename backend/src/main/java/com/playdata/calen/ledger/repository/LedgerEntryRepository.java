@@ -10,6 +10,7 @@ import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Lock;
 import jakarta.persistence.LockModeType;
@@ -52,6 +53,11 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
     List<LedgerEntry> findAllByOwnerIdAndAdjustmentOriginIdAndDeletedAtIsNullOrderByEntryDateAscIdAsc(Long ownerId, Long originId);
 
     List<LedgerEntry> findAllByOwnerIdAndSplitPaymentGroupIdOrderBySplitPaymentIndexAsc(Long ownerId, String groupId);
+
+    // Includes trashed entries, so a restored entry never points to a deleted photo.
+    @Modifying(flushAutomatically = true)
+    @Query("update LedgerEntry e set e.receiptAnalysisId = null where e.owner.id = :ownerId and e.receiptAnalysisId = :analysisId")
+    int unlinkReceipt(@Param("ownerId") Long ownerId, @Param("analysisId") Long analysisId);
 
     java.util.Optional<LedgerEntry> findByOwnerIdAndTravelRecordIdAndDeletedAtIsNull(Long ownerId, Long travelRecordId);
 

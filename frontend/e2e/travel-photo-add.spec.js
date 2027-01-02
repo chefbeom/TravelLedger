@@ -171,6 +171,19 @@ test('P4 unsupported files are listed with a reason and "장소·GPX도 추가" 
   expect(state.errors).toEqual([])
 })
 
+test('P4b the photo field speaks of dragging only where files can be dragged', async ({ page }, testInfo) => {
+  const touch = testInfo.project.name.includes('mobile')
+  const state = createState()
+  const photos = await photoSet(page)
+  const dialog = await openPhotoReview(page, state, photos.a)
+  const field = dialog.locator('.travel-import-drop strong')
+  await expect(field).toHaveText(touch ? '눌러서 사진 선택' : '사진을 끌어 놓거나 사진 선택')
+  await dialog.getByRole('button', { name: '장소·GPX도 추가', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '여행에 추가' }).locator('.travel-import-drop strong'))
+    .toHaveText(touch ? '눌러서 사진·GPX 파일 선택' : '사진·GPX 파일을 끌어 놓거나 파일 선택')
+  expect(state.errors).toEqual([])
+})
+
 test('P5 a failed upload is retried without creating records twice', async ({ page }) => {
   const state = createState({ failMemoryPresigns: 1 })
   const { dialog } = await reviewAttach(page, state)

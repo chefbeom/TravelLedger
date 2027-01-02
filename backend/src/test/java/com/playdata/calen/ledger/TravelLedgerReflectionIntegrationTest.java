@@ -103,7 +103,10 @@ class TravelLedgerReflectionIntegrationTest {
                 // Added by refunds/cancellations and split payments; a reflected entry has none of them.
                 "financiallyExcluded", "cancelledAt", "refundedPrincipal", "hasAdjustmentHistory", "adjustmentType",
                 "adjustmentOriginId", "adjustmentPrincipal", "adjustmentDeduction", "adjustmentExtra", "adjustmentVoidedAt",
-                "installmentMonths", "splitPaymentGroupId", "splitPaymentIndex", "splitPaymentCount", "installmentInterestType");
+                "installmentMonths", "splitPaymentGroupId", "splitPaymentIndex", "splitPaymentCount", "installmentInterestType",
+                // The receipt photo an entry was saved from; a reflected entry has none.
+                "receiptAnalysisId");
+        assertThat(first.path("receiptAnalysisId").isNull()).isTrue();
         assertThat(first.path("financiallyExcluded").asBoolean()).isFalse();
         assertThat(first.path("hasAdjustmentHistory").asBoolean()).isFalse();
         assertThat(first.path("title").asText()).isEqualTo("[여행] Lunch");

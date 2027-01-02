@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { isPreferenceNavigationAllowed } from './lib/calendarPersonalization'
 import PinPadInput from './components/PinPadInput.vue'
 import AmountPrivacyControl from './components/AmountPrivacyControl.vue'
+import ScreenModeSettings from './components/ScreenModeSettings.vue'
 import { MOBILE_LAYOUT_QUERY, resolveLayoutMode } from './lib/responsiveLayout'
 import { createModalMutationFilter } from './lib/modalMutationFilter'
 import { createMobileModalHistory } from './lib/mobileModalHistory'
@@ -225,6 +226,9 @@ const normalizedRouteMeta = routeMeta
 const initialRouteState = resolveRouteState(window.location.hash)
 
 const authChecked = ref(false)
+const isConnectionLost = ref(false)
+let sessionRetryTimer = null
+let isStartingSession = false
 const currentUser = ref(null)
 // Before any screen of the next user can ask for its data.
 watch(() => currentUser.value?.id, separateRequestsByUser, { flush: 'sync' })
@@ -245,6 +249,7 @@ let mobileModalScrollRestore = null
 const inviteToken = ref(initialRouteState.token)
 const householdInitialTab = ref('')
 const calendarLedgerFocusRequest = ref(null)
+const receiptCaptureRequest = ref(0)
 const travelRecordFocusRequest = ref(null)
 const calendarPlaceFocusRequest = ref(null)
 const inviteInfo = ref(null)
@@ -615,6 +620,7 @@ function navigate(route, options = {}) {
   profileModalOpen.value = false
   if (nextRoute !== 'household' || !options.calendarFocus) calendarLedgerFocusRequest.value = null
   householdInitialTab.value = nextRoute === 'household' ? (options.householdTab || '') : ''
+  receiptCaptureRequest.value = nextRoute === 'household' && options.receiptCapture ? Date.now() : 0
   activeRoute.value = nextRoute
   inviteToken.value = ''
   window.location.hash = nextRoute
@@ -699,17 +705,44 @@ function handleHashChange() {
   applyHashRoute(window.location.hash)
 }
 
+const SESSION_RETRY_MS = 5000
+// A restarting server is answered for by the gateway in front of it.
+const isConnectionProblem = error => Boolean(error.isNetworkError) || [502, 503, 504].includes(error.status)
+
 async function restoreSession() {
   try {
     currentUser.value = await fetchCurrentUser()
   } catch (error) {
+    // Losing the connection says nothing about the sign-in, so do not show the login screen for it.
+    if (isConnectionProblem(error)) {
+      isConnectionLost.value = true
+      authChecked.value = false
+      window.clearTimeout(sessionRetryTimer)
+      sessionRetryTimer = window.setTimeout(retrySession, SESSION_RETRY_MS)
+      return
+    }
     currentUser.value = null
     if (error.status !== 401) {
       setFeedback('', error.message)
     }
-  } finally {
-    authChecked.value = true
   }
+  isConnectionLost.value = false
+  authChecked.value = true
+}
+
+async function startSession() {
+  if (isStartingSession) return
+  isStartingSession = true
+  window.clearTimeout(sessionRetryTimer)
+  try {
+    await bootstrapAuthentication(restoreSession, async () => { if (!isConnectionLost.value) await loadRegistrationOptions() })
+  } finally {
+    isStartingSession = false
+  }
+}
+
+function retrySession() {
+  if (isConnectionLost.value && document.visibilityState !== 'hidden') void startSession()
 }
 
 async function loadRegistrationOptions() {
@@ -1123,10 +1156,15 @@ onMounted(() => {
   }
   queueMobileModalBackgroundScrollSync()
   mobileModalHistory.sync()
-  void bootstrapAuthentication(restoreSession, loadRegistrationOptions)
+  window.addEventListener('online', retrySession)
+  document.addEventListener('visibilitychange', retrySession)
+  void startSession()
 })
 
 onBeforeUnmount(() => {
+  window.clearTimeout(sessionRetryTimer)
+  window.removeEventListener('online', retrySession)
+  document.removeEventListener('visibilitychange', retrySession)
   layoutMediaQuery?.removeEventListener('change', syncAutomaticLayoutMode)
   window.removeEventListener('hashchange', handleHashChange)
   window.removeEventListener('beforeunload', handleBeforeUnload)
@@ -1173,7 +1211,13 @@ onBeforeUnmount(() => {
       {{ isTossTheme ? '기본 테마' : '다크 테마' }}
     </button>
 
-    <div v-if="!authChecked" class="loading-overlay">인증 확인 중입니다...</div>
+    <section v-if="isConnectionLost" class="connection-wait panel" role="status">
+      <h1>연결을 기다리고 있습니다</h1>
+      <p>서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요. 연결되면 자동으로 이어집니다.</p>
+      <button type="button" class="button button--primary" @click="retrySession">다시 시도</button>
+    </section>
+
+    <div v-else-if="!authChecked" class="loading-overlay">인증 확인 중입니다...</div>
 
     <template v-else-if="activeRoute === 'record-map-share'">
       <RecordMapWorkspace :token="inviteToken" public-view />
@@ -1426,6 +1470,8 @@ onBeforeUnmount(() => {
           :current-user="currentUser"
           :initial-tab="householdInitialTab"
           :initial-calendar-focus="calendarLedgerFocusRequest"
+          :receipt-capture-request="receiptCaptureRequest"
+          @receipt-capture-opened="receiptCaptureRequest = 0"
           @open-travel-record-location="navigateTravelRecordLocation"
           @ai-analysis-complete="handlePetAiAnalysisComplete"
         />
@@ -1456,11 +1502,17 @@ onBeforeUnmount(() => {
               <button class="button button--ghost" type="button" @click="closeProfileModal">닫기</button>
             </header>
             <div class="travel-modal__body profile-workspace-modal__body">
-              <ProfileWorkspace :current-user="currentUser" embedded @withdrawal-requested="handleWithdrawalRequested" />
+              <ProfileWorkspace :current-user="currentUser" embedded @withdrawal-requested="handleWithdrawalRequested">
+                <template #screen-mode>
+                  <ScreenModeSettings :options="layoutModeOptions" :layout-preference="layoutPreference" :dark-theme="isTossTheme" @layout-change="applyLayoutMode" @theme-toggle="toggleTheme" />
+                </template>
+              </ProfileWorkspace>
             </div>
           </section>
         </div>
       </div>
     </template>
+    <!-- Phones hide the buttons at the top, and the sign-in screens have no profile to open. -->
+    <ScreenModeSettings class="screen-mode-settings--page" :options="layoutModeOptions" :layout-preference="layoutPreference" :dark-theme="isTossTheme" @layout-change="applyLayoutMode" @theme-toggle="toggleTheme" />
   </div>
 </template>

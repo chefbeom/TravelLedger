@@ -12,14 +12,14 @@ public final class LedgerAiRemoteResponseValidator {
 
     private static final int MAX_TEXT_VALUE_LENGTH = 2000;
     private static final int MAX_COLLECTION_SIZE = 20;
-    private static final String EMPTY_RESPONSE_MESSAGE = " AI analysis response was empty.";
-    private static final String PROVIDER_FAILURE_MESSAGE = " AI analysis request failed.";
-    private static final String UNUSABLE_RESPONSE_MESSAGE = " AI analysis response did not contain usable analysis content.";
-    private static final String SECRET_LIKE_MESSAGE = " AI analysis response contained secret-like content.";
-    private static final String PROMPT_INJECTION_MESSAGE = " AI analysis response echoed prompt-injection instructions.";
-    private static final String MUTATION_CLAIM_MESSAGE = " AI analysis response claimed ledger data was changed.";
-    private static final String SCHEMA_MESSAGE = " AI analysis response did not match the expected schema.";
-    private static final String SAFE_BOUNDS_MESSAGE = " AI analysis response exceeded safe response bounds.";
+    private static final String EMPTY_RESPONSE_MESSAGE = " AI가 빈 답을 보냈습니다. 잠시 후 다시 시도해 주세요.";
+    private static final String PROVIDER_FAILURE_MESSAGE = " AI가 분석을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    private static final String UNUSABLE_RESPONSE_MESSAGE = " AI의 답에 쓸 만한 분석 내용이 없습니다. 다시 시도해 주세요.";
+    private static final String SECRET_LIKE_MESSAGE = " AI의 답에 비밀 정보로 보이는 내용이 있어 쓰지 않았습니다. 다시 시도해 주세요.";
+    private static final String PROMPT_INJECTION_MESSAGE = " AI의 답에 분석과 관계없는 지시문이 있어 쓰지 않았습니다. 다시 시도해 주세요.";
+    private static final String MUTATION_CLAIM_MESSAGE = " AI가 가계부를 바꿨다고 답해 쓰지 않았습니다. 가계부는 바뀌지 않았습니다. 다시 시도해 주세요.";
+    private static final String SCHEMA_MESSAGE = " AI의 답이 정해진 형식과 달라 쓰지 않았습니다. 다시 시도해 주세요.";
+    private static final String SAFE_BOUNDS_MESSAGE = " AI의 답이 너무 길어 쓰지 않았습니다. 다시 시도해 주세요.";
 
     private static final Pattern SECRET_DISCLOSURE_PATTERN = Pattern.compile(
             "(?i)(api[_-]?key|secret|token|password)\\s*[:=]\\s*[A-Za-z0-9._~+/=-]{8,}"

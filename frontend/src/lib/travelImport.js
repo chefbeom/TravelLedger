@@ -738,8 +738,6 @@ export function toImportErrorMessage(error) {
   if (/decode|could not be/i.test(message) || error?.name === 'EncodingError' || error?.name === 'DOMException') {
     return PHOTO_DECODE_REJECT
   }
-  if (/presigned/i.test(message)) return '파일 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
-  if (/File upload failed/i.test(message)) return '파일을 올리지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.'
   if (error?.status === 400) return '입력값을 확인해 주세요(제목 120자·메모 500자 이하, 날짜 필수).'
   if (error?.status === 401 || error?.status === 403) return '로그인이 필요하거나 권한이 없습니다.'
   if (error instanceof TypeError || error?.name === 'TypeError') return '네트워크 오류로 저장하지 못했습니다.'

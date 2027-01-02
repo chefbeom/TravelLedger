@@ -352,7 +352,7 @@ public class ImageLedgerExtractionHttpAdapter implements LedgerImageExtractionPo
         if (!hasText(model)) model = firstModelId(root.path("models"));
         if (!hasText(model)) model = firstModelId(root);
         if (!hasText(model)) {
-            throw new BadRequestException("LM Studio has no loaded model. Load a vision-capable model first.");
+            throw new BadRequestException("이미지를 읽을 수 있는 AI 모델이 없습니다. 관리자에게 모델 설정을 요청해 주세요.");
         }
         return model;
     }

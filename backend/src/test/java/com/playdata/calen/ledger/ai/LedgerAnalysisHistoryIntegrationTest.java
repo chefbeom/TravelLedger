@@ -71,7 +71,7 @@ class LedgerAnalysisHistoryIntegrationTest {
     @Test void wrongOwnerCannotReadOrDeleteAndProcessingResultsAreNeverDecoded() {
         long owner = user(), other = user(); var row = row(owner, LedgerAiAnalysisStatus.PROCESSING, created, null, "{}");
         assertThatThrownBy(() -> history.detail(other, row.getId())).hasMessage("AI 분석 이력을 찾을 수 없습니다.");
-        assertThatThrownBy(() -> history.delete(other, row.getId())).hasMessage("AI analysis history was not found.");
+        assertThatThrownBy(() -> history.delete(other, row.getId())).hasMessage("AI 분석 기록을 찾을 수 없습니다.");
         assertThat(history.detail(owner, row.getId()).result()).isNull(); assertThat(rows.existsById(row.getId())).isTrue();
         verifyNoInteractions(jsonTarget, remote);
     }

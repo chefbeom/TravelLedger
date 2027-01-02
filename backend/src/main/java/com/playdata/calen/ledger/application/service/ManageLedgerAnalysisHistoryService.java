@@ -41,7 +41,7 @@ public final class ManageLedgerAnalysisHistoryService implements ManageLedgerAna
     @Override public int delete(Long owner, Long id) {
         store.requireActiveOwner(owner);
         int count = store.delete(owner, id);
-        if (count == 0) throw new NotFoundException("AI analysis history was not found.");
+        if (count == 0) throw new NotFoundException("AI 분석 기록을 찾을 수 없습니다.");
         return count;
     }
     @Override public int deleteAll(Long owner) {

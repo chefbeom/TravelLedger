@@ -1,5 +1,11 @@
 import { createRequestCoordinator } from './requestCoordinator.js'
-import { SECURITY_CHECK_ERROR_MESSAGE, fetchWithReadableError } from './networkError.js'
+import {
+  FILE_STORAGE_ERROR_MESSAGE,
+  SECURITY_CHECK_ERROR_MESSAGE,
+  UPLOAD_ERROR_MESSAGE,
+  UPLOAD_PREPARE_ERROR_MESSAGE,
+  fetchWithReadableError,
+} from './networkError.js'
 import { createUploadTransport } from './uploadTransport.js'
 
 const API_BASE = '/api'
@@ -1426,7 +1432,7 @@ export function deleteTravelMemory(memoryId) {
 }
 
 async function uploadPresignedTravelMediaFile(target, file) {
-  const response = await fetch(target.uploadUrl, {
+  const response = await fetchWithReadableError(target.uploadUrl, {
     method: target.method || 'PUT',
     headers: (target?.contentType || file?.type)
       ? {
@@ -1437,7 +1443,7 @@ async function uploadPresignedTravelMediaFile(target, file) {
   })
 
   if (!response.ok) {
-    throw new Error('File upload failed.')
+    throw new Error(UPLOAD_ERROR_MESSAGE)
   }
 }
 
@@ -1456,10 +1462,10 @@ function uploadPresignedTravelMediaFileWithProgress(target, file) {
         return
       }
 
-      reject(new Error('File upload failed.'))
+      reject(new Error(UPLOAD_ERROR_MESSAGE))
     }
-    xhr.onerror = () => reject(new Error('File upload failed.'))
-    xhr.onabort = () => reject(new Error('File upload failed.'))
+    xhr.onerror = () => reject(new Error(UPLOAD_ERROR_MESSAGE))
+    xhr.onabort = () => reject(new Error(UPLOAD_ERROR_MESSAGE))
     xhr.send(file)
   })
 }
@@ -1528,17 +1534,17 @@ async function prepareTravelMediaUploadEntries(files, onProgress, scheduler = nu
 
 async function uploadPreparedTravelMediaEntry(uploadTarget, preparedEntry) {
   if (!preparedEntry) {
-    throw new Error('Prepared travel media upload is incomplete.')
+    throw new Error(UPLOAD_PREPARE_ERROR_MESSAGE)
   }
 
   const thumbnailTargets = Array.isArray(uploadTarget?.thumbnails) ? uploadTarget.thumbnails : []
   if (thumbnailTargets.length !== preparedEntry.thumbnails.length) {
-    throw new Error('Prepared thumbnail upload is incomplete.')
+    throw new Error(UPLOAD_PREPARE_ERROR_MESSAGE)
   }
   const thumbnailUploads = thumbnailTargets.map((target) => {
     const localThumbnail = preparedEntry.thumbnails.find((thumbnail) => thumbnail.variant === target.variant)
     if (!localThumbnail) {
-      throw new Error('Prepared thumbnail upload is incomplete.')
+      throw new Error(UPLOAD_PREPARE_ERROR_MESSAGE)
     }
     return { target, blob: localThumbnail.blob }
   })
@@ -1590,7 +1596,7 @@ async function uploadTravelMediaWithPresignedUrls({
     !Array.isArray(prepared.uploads) ||
     prepared.uploads.length !== selectedFiles.length
   ) {
-    throw new Error('Presigned travel media upload is unavailable.')
+    throw new Error(FILE_STORAGE_ERROR_MESSAGE)
   }
 
   onProgress?.({
@@ -1665,7 +1671,7 @@ async function uploadTravelMediaInternal({
 
   const oversizedFile = selectedFiles.find((file) => Number(file?.size || 0) > MAX_TRAVEL_MEDIA_FILE_SIZE)
   if (oversizedFile) {
-    const error = new Error('File upload failed.')
+    const error = new Error('파일이 너무 큽니다(한 개 15MB 이하).')
     error.status = 400
     error.code = 'travel-media-too-large'
     throw error
@@ -1684,7 +1690,7 @@ async function uploadTravelMediaInternal({
     })
   }
 
-  throw new Error('Travel media uploads require presigned object storage.')
+  throw new Error(FILE_STORAGE_ERROR_MESSAGE)
 }
 
 export async function uploadTravelRecordMedia(recordId, mediaType, files, caption = '', options = {}) {
@@ -1779,7 +1785,7 @@ export async function uploadTravelRouteGpxFiles(routeId, files) {
 
   if (prepared?.uploadMode !== 'PRESIGNED' || !Array.isArray(prepared.uploads)
     || prepared.uploads.length !== selectedFiles.length) {
-    throw new Error('Presigned GPX upload is unavailable.')
+    throw new Error(FILE_STORAGE_ERROR_MESSAGE)
   }
 
   try {
@@ -1857,7 +1863,7 @@ export async function uploadFamilyMedia(categoryId, files, caption = '') {
 
   if (prepared?.uploadMode !== 'PRESIGNED' || !Array.isArray(prepared.uploads)
     || prepared.uploads.length !== selectedFiles.length) {
-    throw new Error('Presigned family media upload is unavailable.')
+    throw new Error(FILE_STORAGE_ERROR_MESSAGE)
   }
 
   try {
@@ -1974,10 +1980,10 @@ export function uploadDriveFileWithProgress(target, file, onProgress) {
         resolve()
         return
       }
-      reject(new Error('File upload failed.'))
+      reject(new Error(UPLOAD_ERROR_MESSAGE))
     }
-    xhr.onerror = () => reject(new Error('File upload failed.'))
-    xhr.onabort = () => reject(new Error('File upload failed.'))
+    xhr.onerror = () => reject(new Error(UPLOAD_ERROR_MESSAGE))
+    xhr.onabort = () => reject(new Error(UPLOAD_ERROR_MESSAGE))
     xhr.send(file)
   })
 }

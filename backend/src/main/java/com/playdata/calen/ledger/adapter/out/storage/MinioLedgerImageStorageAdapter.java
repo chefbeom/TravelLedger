@@ -28,8 +28,8 @@ import org.springframework.util.StringUtils;
 @Slf4j
 public class MinioLedgerImageStorageAdapter implements LedgerImageStoragePort {
 
-    private static final String STORAGE_NOT_CONFIGURED_MESSAGE = "OCR image storage is not configured.";
-    private static final String STORAGE_UNAVAILABLE_MESSAGE = "OCR image storage is unavailable.";
+    private static final String STORAGE_NOT_CONFIGURED_MESSAGE = "사진 저장소가 설정되어 있지 않습니다. 관리자에게 알려 주세요.";
+    private static final String STORAGE_UNAVAILABLE_MESSAGE = "사진 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
 
     private final ObjectProvider<MinioClient> minioClientProvider;
     private final MinioProperties minioProperties;
@@ -39,7 +39,7 @@ public class MinioLedgerImageStorageAdapter implements LedgerImageStoragePort {
     public StoredImage store(Long ownerId, Long analysisId, Upload file) {
         ensureStorageConfigured();
         if (ownerId == null || analysisId == null || file == null || file.empty()) {
-            throw new BadRequestException("OCR image storage request is invalid.");
+            throw new BadRequestException("저장할 사진이 없습니다. 사진을 다시 골라 주세요.");
         }
         String objectKey = buildObjectKey(ownerId, analysisId, file.fileName());
         String contentType = normalizeContentType(file.contentType());
@@ -75,7 +75,7 @@ public class MinioLedgerImageStorageAdapter implements LedgerImageStoragePort {
     public StoredImageContent load(String objectKey, String fileName, String contentType) {
         ensureStorageConfigured();
         if (!StringUtils.hasText(objectKey)) {
-            throw new BadRequestException("Stored OCR image is missing.");
+            throw new BadRequestException("저장된 사진이 없습니다.");
         }
         try (InputStream inputStream = minioClient().getObject(
                 GetObjectArgs.builder()
@@ -89,7 +89,7 @@ public class MinioLedgerImageStorageAdapter implements LedgerImageStoragePort {
             );
         } catch (Exception exception) {
             log.error("Failed to load ledger OCR image. bucket={}, objectKey={}", resolveBucket(), objectKey, exception);
-            throw new BadRequestException("Stored OCR image could not be loaded.");
+            throw new BadRequestException("저장된 사진을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
         }
     }
 
@@ -103,7 +103,7 @@ public class MinioLedgerImageStorageAdapter implements LedgerImageStoragePort {
             return;
         }
         ensureStorageConfigured();
-        if (!StringUtils.hasText(bucket)) throw new BadRequestException("Stored OCR image bucket is missing.");
+        if (!StringUtils.hasText(bucket)) throw new BadRequestException("사진 저장 위치를 찾을 수 없습니다.");
         try {
             minioClient().removeObject(
                     RemoveObjectArgs.builder()

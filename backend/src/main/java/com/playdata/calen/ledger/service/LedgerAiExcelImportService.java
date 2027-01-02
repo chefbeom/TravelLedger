@@ -85,7 +85,7 @@ public class LedgerAiExcelImportService {
                     : buildWorkbookPayload(userId, defaultFileName(file), workbook, selectedSheets);
             workbookPayload.payload().put("sourceFingerprint", fingerprint(file));
         } catch (IOException exception) {
-            throw new BadRequestException("AI Excel import failed to read the Excel file.");
+            throw new BadRequestException("엑셀 파일을 읽지 못했습니다. 파일 형식과 암호 잠금을 확인해 주세요.");
         }
         try { return objectMapper.writeValueAsString(workbookPayload); }
         catch (JsonProcessingException failure) { throw new BadRequestException("Excel 분석 입력을 저장할 수 없습니다."); }
@@ -136,7 +136,7 @@ public class LedgerAiExcelImportService {
             throw new BadRequestException("AI로 분석할 Excel 파일을 업로드해 주세요.");
         }
         if (file.getSize() > MAX_EXCEL_FILE_SIZE_BYTES) {
-            throw new BadRequestException("Excel files must not exceed 20 MB.");
+            throw new BadRequestException("엑셀 파일은 20MB까지 올릴 수 있습니다.");
         }
         String fileName = defaultFileName(file).toLowerCase(Locale.ROOT);
         if (!(fileName.endsWith(".xlsx") || fileName.endsWith(".xls"))) {

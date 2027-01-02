@@ -33,7 +33,7 @@ class ManageLedgerAnalysisHistoryServiceTest {
     @Test void missingDetailsAndSingleDeletesKeepTheirDifferentNotFoundMessages() {
         when(store.find(7L, 9L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.detail(7L, 9L)).hasMessage("AI 분석 이력을 찾을 수 없습니다.");
-        assertThatThrownBy(() -> service.delete(7L, 9L)).hasMessage("AI analysis history was not found.");
+        assertThatThrownBy(() -> service.delete(7L, 9L)).hasMessage("AI 분석 기록을 찾을 수 없습니다.");
         verify(store, times(2)).requireActiveOwner(7L);
     }
     @Test void deleteAllKeepsOwnerScopeAndTheOriginalCountWithoutInventingAProcessingGuard() {

@@ -228,6 +228,6 @@ public final class LedgerAnalysisExecutionLegacyOracle {
     }
     private AnalysisDataset buildDataset(Long owner, AnalysisPlan plan) { return datasets.apply(owner, plan); }
     private void markAnalysisFailed(Long owner, Long id, RuntimeException failure) {
-        finalizer.fail(new Failure(new AnalysisJob(owner, id), aiText.redactSensitiveText(failure.getMessage(), 500), "AI analysis failed.", LocalDateTime.now()));
+        finalizer.fail(new Failure(new AnalysisJob(owner, id), aiText.redactSensitiveText(failure.getMessage(), 500), "AI 분석을 마치지 못했습니다.", LocalDateTime.now()));
     }
 }

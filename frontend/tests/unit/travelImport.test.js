@@ -1,4 +1,5 @@
 import { createTravelUploadScheduler } from '../../src/lib/api.js'
+import { FILE_STORAGE_ERROR_MESSAGE, UPLOAD_ERROR_MESSAGE } from '../../src/lib/networkError.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -333,10 +334,10 @@ test('buildNewPlanPayload sets status from the end date and keeps defaults', () 
 })
 
 test('toImportErrorMessage maps technical errors to Korean messages', () => {
-  assert.match(toImportErrorMessage(Object.assign(new Error('File upload failed.'), { code: 'travel-media-too-large' })), /15MB/)
+  assert.match(toImportErrorMessage(Object.assign(new Error('파일이 너무 큽니다(한 개 15MB 이하).'), { status: 400, code: 'travel-media-too-large' })), /15MB/)
   assert.match(toImportErrorMessage(new Error('The source image could not be decoded.')), /읽을 수 없습니다/)
-  assert.match(toImportErrorMessage(new Error('Presigned travel media upload is unavailable.')), /파일 저장소/)
-  assert.match(toImportErrorMessage(new Error('File upload failed.')), /네트워크를 확인/)
+  assert.match(toImportErrorMessage(new Error(FILE_STORAGE_ERROR_MESSAGE)), /파일 저장소/)
+  assert.match(toImportErrorMessage(new Error(UPLOAD_ERROR_MESSAGE)), /파일을 올리지 못했습니다/)
   assert.match(toImportErrorMessage(Object.assign(new Error('요청 값을 확인해 주세요.'), { status: 400 })), /입력값을 확인/)
   assert.match(toImportErrorMessage(Object.assign(new Error('x'), { status: 403 })), /권한/)
   assert.match(toImportErrorMessage(new TypeError('Failed to fetch')), /네트워크 오류/)
@@ -358,10 +359,10 @@ function harness({ failPresign = 0, failGpx = false, failPlan = false } = {}) {
     async createMemory(planId, payload) { calls.push(['memory', String(planId), payload.title]); return { id: ++memoryId } },
     async uploadMemoryPhotos(id, files) {
       calls.push(['photos', id, files.length])
-      if (remainingPresignFailures > 0) { remainingPresignFailures -= 1; throw new Error('Presigned travel media upload is unavailable.') }
+      if (remainingPresignFailures > 0) { remainingPresignFailures -= 1; throw new Error(FILE_STORAGE_ERROR_MESSAGE) }
     },
     async createRoute(planId) { calls.push(['route', String(planId)]); return { id: 700 } },
-    async uploadRouteGpx(id) { calls.push(['gpx', id]); if (failGpx) { failGpx = false; throw new Error('File upload failed.') } },
+    async uploadRouteGpx(id) { calls.push(['gpx', id]); if (failGpx) { failGpx = false; throw new Error(UPLOAD_ERROR_MESSAGE) } },
   }
   return { api, calls }
 }
@@ -396,7 +397,7 @@ test('runImportSave retries only the failed upload without creating the memory a
   assert.equal(first.ok, false)
   assert.equal(drafts[0].status, 'failed')
   assert.match(drafts[0].error, /기록은 저장되었습니다/)
-  assert.doesNotMatch(drafts[0].error, /Presigned/)
+  assert.doesNotMatch(drafts[0].error, /[A-Za-z]{4,}/)
   assert.equal(drafts[0].progress.memoryId, 501)
   const second = await runImportSave({ drafts, target, api, today: '2026-11-22', onChange })
   assert.equal(second.ok, true)
@@ -597,7 +598,7 @@ function attachHarness({ failPresign = 0 } = {}) {
     async uploadMemoryPhotos(id, files, onProgress) {
       calls.push(['photos', String(id), files.length, typeof onProgress])
       onProgress?.({ phase: 'uploading', current: 1, total: 2 })
-      if (left > 0) { left -= 1; throw new Error('Presigned travel media upload is unavailable.') }
+      if (left > 0) { left -= 1; throw new Error(FILE_STORAGE_ERROR_MESSAGE) }
     },
   }
   return { api, calls }
@@ -638,7 +639,7 @@ test('runImportSave retries only the upload for an attached draft', async () => 
   assert.equal(first.ok, false)
   assert.equal(drafts[1].status, 'failed')
   assert.match(drafts[1].error, /다시 시도하면 사진만 올립니다/)
-  assert.doesNotMatch(drafts[1].error, /Presigned/)
+  assert.doesNotMatch(drafts[1].error, /[A-Za-z]{4,}/)
   const second = await runImportSave({ drafts, target: { mode: 'existing', planId: '90' }, api, today: '2026-11-22', onChange })
   assert.equal(second.ok, true)
   assert.equal(calls.filter(c => c[0] === 'memory').length, 1)
@@ -671,7 +672,7 @@ function timedApi({ withScheduler, failFor = null, d = { create: 5, prep: 10, tr
       log.push(['upload-start', id])
       inFlightCalls += 1; maxCalls = Math.max(maxCalls, inFlightCalls)
       try {
-        if (failFor && files.includes(failFor)) { await sleep(d.trip); throw new Error('Presigned travel media upload is unavailable.') }
+        if (failFor && files.includes(failFor)) { await sleep(d.trip); throw new Error(FILE_STORAGE_ERROR_MESSAGE) }
         const run = (kind, fn) => (sched ? sched[kind](fn) : fn())
         const mapAll = async (items, limit, fn) => {
           if (sched) return Promise.all(items.map(item => fn(item)))

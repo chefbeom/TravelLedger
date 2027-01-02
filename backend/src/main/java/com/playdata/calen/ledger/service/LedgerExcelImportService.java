@@ -99,10 +99,10 @@ public class LedgerExcelImportService {
                 return monthlyPreview.get();
             }
             SheetHeaderMatch match = findBestHeaderMatch(workbook)
-                    .orElseThrow(() -> new BadRequestException("Could not detect a supported transaction table in the Excel file."));
+                    .orElseThrow(() -> new BadRequestException("엑셀 파일에서 거래 표를 찾지 못했습니다. AI 분석을 이용하거나 표 형식을 확인해 주세요."));
             return buildPreview(file.getOriginalFilename(), match.sheet(), match.header());
         } catch (IOException exception) {
-            throw new BadRequestException("Failed to read the Excel file.");
+            throw new BadRequestException("엑셀 파일을 읽지 못했습니다. 파일 형식과 암호 잠금을 확인해 주세요.");
         }
     }
 
@@ -190,16 +190,16 @@ public class LedgerExcelImportService {
 
     private void validateFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new BadRequestException("Please upload an Excel file.");
+            throw new BadRequestException("엑셀 파일을 올려 주세요.");
         }
 
         if (file.getSize() > MAX_EXCEL_FILE_SIZE_BYTES) {
-            throw new BadRequestException("Excel files must not exceed 20 MB.");
+            throw new BadRequestException("엑셀 파일은 20MB까지 올릴 수 있습니다.");
         }
 
         String fileName = Optional.ofNullable(file.getOriginalFilename()).orElse("").toLowerCase(Locale.ROOT);
         if (!(fileName.endsWith(".xlsx") || fileName.endsWith(".xls"))) {
-            throw new BadRequestException("Only .xlsx or .xls files are supported.");
+            throw new BadRequestException(".xlsx 또는 .xls 파일만 올릴 수 있습니다.");
         }
     }
 
@@ -224,9 +224,9 @@ public class LedgerExcelImportService {
         }
 
         List<String> notes = List.of(
-                "Imported monthly sheets that use K:P columns.",
-                "Blank dates inherit the latest date in the same month sheet, or fall back to the 1st day of that month.",
-                "Wrapped descriptions are merged until an amount row closes the transaction."
+                "K~P열을 쓰는 월별 시트에서 거래를 읽었습니다.",
+                "날짜가 빈 행은 같은 시트의 바로 앞 날짜를 쓰고, 앞 날짜가 없으면 그달 1일로 넣었습니다.",
+                "여러 줄로 나뉜 내용은 금액이 나오는 행까지 한 거래로 합쳤습니다."
         );
 
         int readyRowCount = (int) rows.stream().filter(LedgerExcelPreviewRowResponse::ready).count();
@@ -381,10 +381,10 @@ public class LedgerExcelImportService {
 
             List<String> issues = new ArrayList<>();
             if (entryDate == null) {
-                issues.add("Missing date");
+                issues.add("날짜가 없습니다.");
             }
             if (amount.signum() <= 0) {
-                issues.add("Amount must be positive");
+                issues.add("금액은 0보다 커야 합니다.");
             }
 
             boolean ready = issues.isEmpty();
@@ -489,11 +489,11 @@ public class LedgerExcelImportService {
         }
 
         if (rows.isEmpty()) {
-            throw new BadRequestException("No transaction rows were detected in the Excel file.");
+            throw new BadRequestException("엑셀 파일에서 거래를 찾지 못했습니다.");
         }
 
-        notes.add("Only the row-based transaction table is imported. Summary blocks are ignored.");
-        notes.add("Missing payment methods and categories are created automatically during import.");
+        notes.add("거래가 한 줄씩 적힌 표만 가져오고, 합계 표는 가져오지 않습니다.");
+        notes.add("없는 결제수단과 카테고리는 가져올 때 자동으로 만듭니다.");
 
         int readyRowCount = (int) rows.stream().filter(LedgerExcelPreviewRowResponse::ready).count();
         return new LedgerExcelPreviewResponse(

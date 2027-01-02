@@ -119,7 +119,7 @@ public class LedgerAiAnalysisService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public LedgerAiAnalysisHistoryDetailResponse startRerun(Long userId, Long historyId) {
         LedgerAiAnalysisHistory history = historyRepository.findByIdAndOwnerId(historyId, userId)
-                .orElseThrow(() -> new NotFoundException("AI analysis history was not found."));
+                .orElseThrow(() -> new NotFoundException("AI 분석 기록을 찾을 수 없습니다."));
         AnalysisPlan plan = planFromHistory(history);
         return analysisAdmissions.execute(analysisInFlightKey(userId, plan, ""), () -> startResolvedAnalysis(userId, plan, true));
     }
@@ -178,7 +178,7 @@ public class LedgerAiAnalysisService {
             aiRequestRecorded = true;
             if (completed) return response;
             return readStoredHistoryResultOrFallback(historyRepository.findByIdAndOwnerId(historyId, userId)
-                    .orElseThrow(() -> new NotFoundException("AI analysis history was not found.")));
+                    .orElseThrow(() -> new NotFoundException("AI 분석 기록을 찾을 수 없습니다.")));
         } catch (RuntimeException exception) {
             if (!aiRequestRecorded) aiMetrics.recordAiRequest(aiRequestTimer, "failure");
             if (inferenceOwned && (lease == null || lease.isValid())) markAnalysisFailed(userId, historyId, exception);
@@ -260,7 +260,7 @@ public class LedgerAiAnalysisService {
 
     private void markAnalysisFailed(Long userId, Long historyId, RuntimeException exception) {
         finalizer.fail(new Failure(new AnalysisJob(userId, historyId), aiText.redactSensitiveText(exception.getMessage(), 500),
-                "AI analysis failed.", LocalDateTime.now()));
+                "AI 분석을 마치지 못했습니다.", LocalDateTime.now()));
     }
 
     public LedgerAiAnalysisHistoryPageResponse getHistories(Long userId, LedgerAiAnalysisMode mode,

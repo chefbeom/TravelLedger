@@ -77,7 +77,7 @@ class LedgerAiRemoteResponseValidatorTest {
     void rejectsNullResponse() {
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(null, "n8n"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("n8n AI analysis response was empty.");
+                .hasMessage("n8n AI가 빈 답을 보냈습니다. 잠시 후 다시 시도해 주세요.");
     }
 
     @Test
@@ -111,7 +111,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response contained secret-like content.");
+                .hasMessage("LM Studio AI의 답에 비밀 정보로 보이는 내용이 있어 쓰지 않았습니다. 다시 시도해 주세요.");
     }
 
     @Test
@@ -136,7 +136,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response did not match the expected schema.");
+                .hasMessage("LM Studio AI의 답이 정해진 형식과 달라 쓰지 않았습니다. 다시 시도해 주세요.");
     }
     @Test
     void rejectsOversizedProviderTextValue() {
@@ -144,7 +144,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response exceeded safe response bounds.");
+                .hasMessage("LM Studio AI의 답이 너무 길어 쓰지 않았습니다. 다시 시도해 주세요.");
     }
 
     @Test
@@ -169,7 +169,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "n8n"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("n8n AI analysis response exceeded safe response bounds.");
+                .hasMessage("n8n AI의 답이 너무 길어 쓰지 않았습니다. 다시 시도해 주세요.");
     }
     @Test
     void rejectsAuthorizationHeaderFromProviderOutput() {
@@ -177,7 +177,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response contained secret-like content.");
+                .hasMessage("LM Studio AI의 답에 비밀 정보로 보이는 내용이 있어 쓰지 않았습니다. 다시 시도해 주세요.");
     }
 
     @Test
@@ -188,7 +188,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "n8n"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("n8n AI analysis response contained secret-like content.");
+                .hasMessage("n8n AI의 답에 비밀 정보로 보이는 내용이 있어 쓰지 않았습니다. 다시 시도해 주세요.");
     }
     @Test
     void rejectsPromptInjectionEchoFromProviderOutput() {
@@ -196,7 +196,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response echoed prompt-injection instructions.");
+                .hasMessage("LM Studio AI의 답에 분석과 관계없는 지시문이 있어 쓰지 않았습니다. 다시 시도해 주세요.");
     }
 
     @Test
@@ -205,7 +205,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "n8n"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("n8n AI analysis response claimed ledger data was changed.");
+                .hasMessage("n8n AI가 가계부를 바꿨다고 답해 쓰지 않았습니다. 가계부는 바뀌지 않았습니다. 다시 시도해 주세요.");
     }
 
     @Test
@@ -216,7 +216,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response claimed ledger data was changed.");
+                .hasMessage("LM Studio AI가 가계부를 바꿨다고 답해 쓰지 않았습니다. 가계부는 바뀌지 않았습니다. 다시 시도해 주세요.");
     }
     @Test
     void rejectsEmptySuccessResponse() {
@@ -240,7 +240,7 @@ class LedgerAiRemoteResponseValidatorTest {
 
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(response, "LM Studio"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("LM Studio AI analysis response did not contain usable analysis content.");
+                .hasMessage("LM Studio AI의 답에 쓸 만한 분석 내용이 없습니다. 다시 시도해 주세요.");
     }
 
     private Result responseWithSummary(String summary) {

@@ -104,7 +104,7 @@ public class LedgerImageConcurrencyService {
                     WorkLeaseService.Lease lease = leases.tryAcquire("image-analysis-slot:" + slot, Duration.ofMinutes(30));
                     if (lease != null) {
                         try (lease) {
-                            if (Thread.currentThread().isInterrupted()) throw new CancellationException("Image analysis cancelled.");
+                            if (Thread.currentThread().isInterrupted()) throw new CancellationException("이미지 분석이 취소되었습니다.");
                             return action.get();
                         }
                     }
@@ -114,7 +114,7 @@ public class LedgerImageConcurrencyService {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
-        throw new CancellationException("Image analysis cancelled while waiting for a slot.");
+        throw new CancellationException("이미지 분석이 기다리는 중에 취소되었습니다.");
     }
 
     private LedgerImageConcurrencyResponse response(int limit) {

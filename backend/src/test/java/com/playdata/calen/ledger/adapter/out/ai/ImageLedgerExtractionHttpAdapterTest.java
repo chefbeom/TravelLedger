@@ -161,7 +161,7 @@ class ImageLedgerExtractionHttpAdapterTest {
     @Test void emptyModelDiscoveryFailsBeforeReadingImageOrQueueAdmission() {
         properties.getImage().setModel("auto"); ImageContent image = mock(ImageContent.class);
         server.expect(requestTo(BASE+"/v1/models")).andRespond(withSuccess("{\"data\":[]}",MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> adapter.analyze(image,"AUTO",null)).hasMessage("LM Studio has no loaded model. Load a vision-capable model first.");
+        assertThatThrownBy(() -> adapter.analyze(image,"AUTO",null)).hasMessage("이미지를 읽을 수 있는 AI 모델이 없습니다. 관리자에게 모델 설정을 요청해 주세요.");
         verifyNoInteractions(image); verify(queue,never()).execute(any(),any()); assertMetric("failure"); server.verify();
     }
 

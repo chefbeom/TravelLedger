@@ -47,7 +47,7 @@ public class LedgerAiRequestQueue {
                 throw capacityExceeded("AI 서버 대기 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.");
             }
             if (Thread.currentThread().isInterrupted()) {
-                throw new CancellationException("AI request was cancelled.");
+                throw new CancellationException("AI 요청이 취소되었습니다.");
             }
             if (workLeases != null) {
                 String endpoint = endpointHash(key(config));
@@ -63,7 +63,7 @@ public class LedgerAiRequestQueue {
             return action.get();
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new CancellationException("AI request was cancelled while waiting.");
+            throw new CancellationException("AI 요청이 기다리는 중에 취소되었습니다.");
         } finally {
             if (sharedSlot != null) sharedSlot.close();
             if (acquired) gate.inference.release();

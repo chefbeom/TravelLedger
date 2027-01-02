@@ -572,7 +572,7 @@ public class LedgerOcrService {
                 List.of(),
                 List.of(),
                 null,
-                List.of("Image analysis request accepted. The result will appear in analysis history when complete."),
+                List.of("이미지 분석을 시작했습니다. 끝나면 분석 기록에 결과가 나옵니다."),
                 null,
                 null,
                 null,
@@ -1508,7 +1508,7 @@ public class LedgerOcrService {
         try (InputStream inputStream = file.getInputStream()) {
             return inputStream.readNBytes(12);
         } catch (IOException exception) {
-            throw new BadRequestException("Only image files can be analyzed.");
+            throw new BadRequestException("이미지 파일만 분석할 수 있습니다.");
         }
     }
 

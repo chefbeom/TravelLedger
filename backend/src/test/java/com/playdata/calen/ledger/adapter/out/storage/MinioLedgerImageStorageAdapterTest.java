@@ -131,13 +131,13 @@ class MinioLedgerImageStorageAdapterTest {
     }
     @Test void missingConfigurationFailsBeforeInputValidationAndDoesNotContactMinio() {
         properties.setEndpoint(null); assertThat(adapter.supportsStorage()).isFalse();
-        assertThatThrownBy(() -> adapter.store(null,null,null)).isInstanceOf(ServiceUnavailableException.class).hasMessage("OCR image storage is not configured.");
-        assertThatThrownBy(() -> adapter.load("",null,null)).isInstanceOf(ServiceUnavailableException.class).hasMessage("OCR image storage is not configured.");
+        assertThatThrownBy(() -> adapter.store(null,null,null)).isInstanceOf(ServiceUnavailableException.class).hasMessage("사진 저장소가 설정되어 있지 않습니다. 관리자에게 알려 주세요.");
+        assertThatThrownBy(() -> adapter.load("",null,null)).isInstanceOf(ServiceUnavailableException.class).hasMessage("사진 저장소가 설정되어 있지 않습니다. 관리자에게 알려 주세요.");
         adapter.delete("  "); verifyNoInteractions(client);
     }
     @Test void invalidConfiguredUploadNeverOpensOrWritesAnObject() throws Exception {
         var file=mock(MultipartFile.class); when(file.isEmpty()).thenReturn(true);
-        assertThatThrownBy(() -> adapter.store(7L,11L,new MultipartLedgerImageContent(file))).isInstanceOf(BadRequestException.class).hasMessage("OCR image storage request is invalid.");
+        assertThatThrownBy(() -> adapter.store(7L,11L,new MultipartLedgerImageContent(file))).isInstanceOf(BadRequestException.class).hasMessage("저장할 사진이 없습니다. 사진을 다시 골라 주세요.");
         verify(file,never()).getInputStream(); verifyNoInteractions(client);
     }
     @ParameterizedTest @ValueSource(strings={"client","endpoint","access","secret","buckets"})
@@ -155,7 +155,7 @@ class MinioLedgerImageStorageAdapterTest {
         var file=mock(MultipartFile.class); when(file.getOriginalFilename()).thenReturn("receipt.png");
         when(file.getInputStream()).thenThrow(new IOException("private fixture open failure"));
         assertThatThrownBy(() -> adapter.store(7L,11L,new MultipartLedgerImageContent(file))).isInstanceOf(ServiceUnavailableException.class)
-                .hasMessage("OCR image storage is unavailable.");
+                .hasMessage("사진 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         verifyNoInteractions(client); verify(file,never()).getBytes();
     }
     @Test void inputCloseFailureIsNotMistakenForASuccessfulDurableUpload() throws Exception {
@@ -164,14 +164,14 @@ class MinioLedgerImageStorageAdapterTest {
             @Override public void close() throws IOException { throw new IOException("private fixture close failure"); }
         };
         assertThatThrownBy(() -> adapter.store(7L,11L,new MultipartLedgerImageContent(file("receipt.png",null,stream))))
-                .isInstanceOf(ServiceUnavailableException.class).hasMessage("OCR image storage is unavailable.");
+                .isInstanceOf(ServiceUnavailableException.class).hasMessage("사진 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         verify(client).putObject(any());
     }
     @Test void sdkUploadFailureClosesInputAndKeepsTheGenericStorageError() throws Exception {
         var stream=new TrackedStream(); var file=file("receipt.png",null,stream);
         when(client.putObject(any())).thenThrow(new IOException("private fixture SDK failure"));
         assertThatThrownBy(() -> adapter.store(7L,11L,new MultipartLedgerImageContent(file))).isInstanceOf(ServiceUnavailableException.class)
-                .hasMessage("OCR image storage is unavailable.").hasMessageNotContaining("private fixture");
+                .hasMessage("사진 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.").hasMessageNotContaining("private fixture");
         assertThat(stream.closes).isEqualTo(1); verify(file,never()).getBytes();
     }
     @Test void downloadKeepsHistoryMimeFilenameBytesAndClosesTheSdkResponse() throws Exception {
@@ -203,16 +203,16 @@ class MinioLedgerImageStorageAdapterTest {
             @Override public void close() { closed.set(true); }
         };
         when(client.getObject(any())).thenReturn(new GetObjectResponse(new okhttp3.Headers.Builder().build(),"cloud-bucket","fixture","stored-key",stream));
-        assertThatThrownBy(() -> adapter.load("stored-key",null,null)).isInstanceOf(BadRequestException.class).hasMessage("Stored OCR image could not be loaded.");
+        assertThatThrownBy(() -> adapter.load("stored-key",null,null)).isInstanceOf(BadRequestException.class).hasMessage("저장된 사진을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
         assertThat(closed).isTrue();
     }
     @Test void blankObjectLoadIsRejectedButBlankDeleteIsANoOp() {
-        assertThatThrownBy(() -> adapter.load(" ",null,null)).isInstanceOf(BadRequestException.class).hasMessage("Stored OCR image is missing.");
+        assertThatThrownBy(() -> adapter.load(" ",null,null)).isInstanceOf(BadRequestException.class).hasMessage("저장된 사진이 없습니다.");
         adapter.delete(""); verifyNoInteractions(client);
     }
     @Test void nonBlankObjectDeleteKeepsItsExactKeyAndSdkFailureBehavior() throws Exception {
         doThrow(new IOException("private fixture delete failure")).when(client).removeObject(any());
-        assertThatThrownBy(() -> adapter.delete(" stored-key ")).isInstanceOf(ServiceUnavailableException.class).hasMessage("OCR image storage is unavailable.");
+        assertThatThrownBy(() -> adapter.delete(" stored-key ")).isInstanceOf(ServiceUnavailableException.class).hasMessage("사진 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         verify(client).removeObject(argThat(args -> args.bucket().equals("cloud-bucket")&&args.object().equals(" stored-key ")));
     }
 }

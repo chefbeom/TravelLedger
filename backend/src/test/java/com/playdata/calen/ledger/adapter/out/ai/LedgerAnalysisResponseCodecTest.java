@@ -73,13 +73,13 @@ class LedgerAnalysisResponseCodecTest {
     @Test void nullWebhookResponseStillReachesTheEmptyResponseGuard() {
         assertThat(codec.fromWire(null)).isNull();
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(codec.fromWire(null),"n8n"))
-                .isInstanceOf(BadRequestException.class).hasMessageContaining("empty");
+                .isInstanceOf(BadRequestException.class).hasMessageContaining("빈 답");
     }
 
     @Test void topLevelMalformedCollectionsAreNotSilentlyFilteredByTheNewModel() throws Exception {
         var result=codec.parseAssistantContent("{\"ok\":true,\"summary\":\"fixture\",\"highlights\":[null,\" \"],\"warnings\":[]}");
         assertThat(result.highlights()).containsExactly(null," ");
         assertThatThrownBy(() -> LedgerAiRemoteResponseValidator.requireUsable(result,"fixture"))
-                .hasMessageContaining("expected schema");
+                .hasMessageContaining("정해진 형식과 달라");
     }
 }

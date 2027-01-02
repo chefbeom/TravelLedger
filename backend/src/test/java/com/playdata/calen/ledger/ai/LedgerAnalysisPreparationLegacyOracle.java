@@ -178,7 +178,7 @@ public class LedgerAnalysisPreparationLegacyOracle {
                 yield new DateRange(start, start.plusMonths(6).minusDays(1));
             }
             case YEAR -> new DateRange(anchor.withDayOfYear(1), anchor.withDayOfYear(anchor.lengthOfYear()));
-            case CUSTOM -> validateCustomRange(customFrom, customTo, "custom analysis period");
+            case CUSTOM -> validateCustomRange(customFrom, customTo, "분석 기간");
         };
     }
 
@@ -223,22 +223,22 @@ public class LedgerAnalysisPreparationLegacyOracle {
             }
             case CUSTOM -> new ComparisonRanges(
                     request.periodType() == null ? LedgerAiAnalysisPeriod.CUSTOM : request.periodType(),
-                    validateCustomRange(request.from(), request.to(), "primary comparison period"),
-                    validateCustomRange(request.compareFrom(), request.compareTo(), "comparison period")
+                    validateCustomRange(request.from(), request.to(), "기준 기간"),
+                    validateCustomRange(request.compareFrom(), request.compareTo(), "비교 기간")
             );
         };
     }
 
     private DateRange validateCustomRange(LocalDate from, LocalDate to, String label) {
         if (from == null || to == null) {
-            throw new BadRequestException(label + " must be within 1 year.");
+            throw new BadRequestException(label + "의 시작일과 종료일을 모두 골라 주세요.");
         }
         if (from.isAfter(to)) {
-            throw new BadRequestException(label + " must be within 1 year.");
+            throw new BadRequestException(label + "의 시작일이 종료일보다 늦습니다.");
         }
         long days = ChronoUnit.DAYS.between(from, to) + 1;
         if (days > MAX_CUSTOM_RANGE_DAYS) {
-            throw new BadRequestException(label + " must be within 1 year.");
+            throw new BadRequestException(label + "은 1년을 넘을 수 없습니다.");
         }
         return new DateRange(from, to);
     }

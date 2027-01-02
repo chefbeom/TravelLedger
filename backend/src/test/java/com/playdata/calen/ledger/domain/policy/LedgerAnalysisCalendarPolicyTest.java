@@ -21,8 +21,8 @@ class LedgerAnalysisCalendarPolicyTest {
     @Test void inclusive366DayLimitAndValidationOrderStayUnchanged() {
         var from = LocalDate.of(2024, 1, 1);
         assertThat(LedgerAnalysisCalendarPolicy.validateCustomRange(from, from.plusDays(365), "custom")).isEqualTo(new DateRange(from, from.plusDays(365)));
-        assertThatThrownBy(() -> LedgerAnalysisCalendarPolicy.validateCustomRange(from, from.plusDays(366), "custom")).hasMessage("custom must be within 1 year.");
-        assertThatThrownBy(() -> LedgerAnalysisCalendarPolicy.validateCustomRange(null, from, "primary comparison period")).hasMessage("primary comparison period must be within 1 year.");
+        assertThatThrownBy(() -> LedgerAnalysisCalendarPolicy.validateCustomRange(from, from.plusDays(366), "분석 기간")).hasMessage("분석 기간은 1년을 넘을 수 없습니다.");
+        assertThatThrownBy(() -> LedgerAnalysisCalendarPolicy.validateCustomRange(null, from, "기준 기간")).hasMessage("기준 기간의 시작일과 종료일을 모두 골라 주세요.");
     }
     @Test void weekAndHalfYearBoundariesAndHistoryWindowsKeepTheirDistinctSemantics() {
         assertThat(LedgerAnalysisCalendarPolicy.resolvePeriodRange(LedgerAiAnalysisPeriod.WEEK, LocalDate.of(2026, 1, 4), null, null)).isEqualTo(new DateRange(LocalDate.of(2025, 12, 29), LocalDate.of(2026, 1, 4)));

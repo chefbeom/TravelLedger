@@ -2706,6 +2706,14 @@ function buildAiAnalysisHistoryParams(page = 0) {
   return params
 }
 
+const LEDGER_AI_ANALYSIS_PENDING_TEXT = 'AI가 아직 분석하고 있습니다. 잠시 후 분석 기록에서 확인해 주세요.'
+
+// Analyses stored by older versions carry English messages.
+function ledgerAiFailureText(detail) {
+  const message = detail?.history?.errorMessage || ''
+  return /[가-힣]/.test(message) ? message : 'AI 분석을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.'
+}
+
 function normalizeLedgerAiAnalysisStatus(value) {
   return String(value ?? '').trim().toUpperCase()
 }
@@ -2729,9 +2737,9 @@ async function waitForLedgerAiAnalysisResult(initialDetail) {
   const historyId = initialDetail?.history?.id
   if (!historyId) {
     if (initialStatus === 'FAILED') {
-      throw new Error(initialDetail?.history?.errorMessage || 'AI analysis failed.')
+      throw new Error(ledgerAiFailureText(initialDetail))
     }
-    throw new Error('AI analysis did not return a history id.')
+    throw new Error('AI 분석 요청이 접수되지 않았습니다. 다시 시도해 주세요.')
   }
 
   for (let attempt = 0; attempt < LEDGER_AI_ANALYSIS_POLL_ATTEMPTS; attempt += 1) {
@@ -2741,14 +2749,14 @@ async function waitForLedgerAiAnalysisResult(initialDetail) {
       return detail.result
     }
     if (status === 'FAILED') {
-      throw new Error(detail?.history?.errorMessage || 'AI analysis failed.')
+      throw new Error(ledgerAiFailureText(detail))
     }
     if (attempt < LEDGER_AI_ANALYSIS_POLL_ATTEMPTS - 1) {
       await sleepLedgerAiAnalysisPoll(LEDGER_AI_ANALYSIS_POLL_INTERVAL_MS)
     }
   }
 
-  const pendingError = new Error('AI analysis is still processing. Check the analysis history again later.')
+  const pendingError = new Error(LEDGER_AI_ANALYSIS_PENDING_TEXT)
   pendingError.pending = true
   throw pendingError
 }
@@ -2795,10 +2803,10 @@ async function loadLatestAiAnalysis() {
       syncAiAnalysisControls(detail.history, aiAnalysis.value?.standardReport)
     } else if (status === 'PROCESSING') {
       aiAnalysis.value = null
-      aiAnalysisError.value = 'AI analysis is still processing. Check the analysis history again later.'
+      aiAnalysisError.value = LEDGER_AI_ANALYSIS_PENDING_TEXT
     } else if (status === 'FAILED') {
       aiAnalysis.value = null
-      aiAnalysisError.value = detail?.history?.errorMessage || 'AI analysis failed.'
+      aiAnalysisError.value = ledgerAiFailureText(detail)
     } else {
       aiAnalysisError.value = '같은 조건으로 저장된 AI 분석 기록이 없습니다.'
     }
@@ -2822,9 +2830,9 @@ async function openAiAnalysisHistory(historyId) {
     aiAnalysisStale.value = false
     syncAiAnalysisControls(detail?.history, aiAnalysis.value?.standardReport)
     if (status === 'PROCESSING') {
-      aiAnalysisError.value = 'AI analysis is still processing. Check the analysis history again later.'
+      aiAnalysisError.value = LEDGER_AI_ANALYSIS_PENDING_TEXT
     } else if (status === 'FAILED') {
-      aiAnalysisError.value = detail?.history?.errorMessage || 'AI analysis failed.'
+      aiAnalysisError.value = ledgerAiFailureText(detail)
     }
   } catch (error) {
     aiAnalysisError.value = error.message || 'AI 분석 기록을 열지 못했습니다.'

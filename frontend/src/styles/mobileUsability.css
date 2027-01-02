@@ -248,6 +248,8 @@ html body .app-shell .travel-map .travel-map__toolbar :is(strong, small, output,
   /* The mobile layout gives every button 40px; raise that floor and the smaller exceptions. */
   html[data-layout-mode='mobile'] :is(button, .button) { min-height: 44px; }
   .household-sheet-header .button { min-height: 44px !important; }
+  /* The narrow last column broke 수정, 이동 and 삭제 in the middle of the word. */
+  html[data-layout-mode] body .stats-search-table .sheet-table__actions .button { padding-inline: 10px !important; white-space: nowrap !important; }
   html body .household-sheet-filter select { min-height: 44px; }
   /* A phone on its side is wider than 760px, so it misses the older 44px rules for narrow screens. */
   html body:not(#_) :is(.amount-privacy-control:not(.amount-privacy-control--docked) > summary, .payment-options > summary, .personalization-advanced > summary, .record-share-groups > summary, .stack-form > summary) { box-sizing: border-box; min-height: 44px; padding-block: 11px; }

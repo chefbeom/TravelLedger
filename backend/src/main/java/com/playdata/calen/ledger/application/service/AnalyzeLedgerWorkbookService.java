@@ -137,7 +137,7 @@ public final class AnalyzeLedgerWorkbookService implements AnalyzeLedgerWorkbook
 
     private static void requireActive(BooleanSupplier canContinue) {
         if (Thread.currentThread().isInterrupted() || !canContinue.getAsBoolean()) {
-            throw new CancellationException("Excel analysis is no longer active.");
+            throw new CancellationException("엑셀 분석이 취소되었습니다.");
         }
     }
 }

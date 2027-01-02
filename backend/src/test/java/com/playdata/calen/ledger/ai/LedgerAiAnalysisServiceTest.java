@@ -188,7 +188,7 @@ class LedgerAiAnalysisServiceTest {
 
         assertThatThrownBy(() -> service.deleteHistory(USER_ID, 88L))
                 .isInstanceOf(NotFoundException.class)
-                .hasMessage("AI analysis history was not found.");
+                .hasMessage("AI 분석 기록을 찾을 수 없습니다.");
     }
 
     @Test

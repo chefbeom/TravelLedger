@@ -326,37 +326,37 @@ public class LedgerAiAnalysisProperties {
 
     public String featureStatusMessage(LedgerAiFeature feature) {
         String label = switch (feature) {
-            case LEDGER_ANALYSIS -> "Ledger AI analysis";
-            case IMAGE_ANALYSIS -> "Image analysis";
-            case EXCEL_IMPORT -> "Excel AI import";
-            case DIARY_ASSIST -> "Diary assist";
-            case DIARY_ASSIST_INTENSE -> "Diary assist (intense)";
+            case LEDGER_ANALYSIS -> "가계부 AI 분석";
+            case IMAGE_ANALYSIS -> "영수증 사진 분석";
+            case EXCEL_IMPORT -> "AI 엑셀 가져오기";
+            case DIARY_ASSIST -> "일기 도움";
+            case DIARY_ASSIST_INTENSE -> "일기 도움(진하게 전용)";
         };
         if (!enabled) {
-            return label + " is disabled.";
+            return label + " 기능이 꺼져 있습니다.";
         }
         if (!featureSettings(feature).isEnabled()) {
-            return label + " is disconnected.";
+            return label + " 기능이 AI 서버에 연결되어 있지 않습니다.";
         }
         LedgerAiFeatureConfig config = featureConfig(feature);
         if (!hasText(config.baseUrl()) || !isProviderUrlAllowed(config.baseUrl())) {
-            return label + " server URL must use HTTP(S) and an allowed host.";
+            return label + "의 서버 주소는 HTTP(S) 주소이고 허용된 호스트여야 합니다.";
         }
         if (!isSafeRelativeEndpointPath(config.chatPath()) || !isSafeRelativeEndpointPath(config.modelsPath())) {
-            return label + " chat and models paths must be safe relative paths.";
+            return label + "의 대화 경로와 모델 목록 경로는 서버 안의 상대 경로여야 합니다.";
         }
         if (config.provider() == LedgerAiProvider.OPENAI) {
             if (!hasText(config.apiKey())) {
-                return label + " OpenAI API key is missing.";
+                return label + "에 쓸 OpenAI API 키가 없습니다.";
             }
             if (!hasText(config.model()) || "auto".equalsIgnoreCase(config.model().trim())) {
-                return label + " OpenAI model is required.";
+                return label + "에 쓸 OpenAI 모델을 정해야 합니다.";
             }
         }
         if (config.provider() == LedgerAiProvider.N8N) {
-            return label + " does not support n8n. Choose OpenAI API, LM Studio, or Ollama.";
+            return label + "에는 n8n을 쓸 수 없습니다. OpenAI API, LM Studio, Ollama 중에서 골라 주세요.";
         }
-        return label + " server settings are ready.";
+        return label + " 서버 설정이 준비되었습니다.";
     }
 
     private String legacyBaseUrl(LedgerAiProvider selectedProvider) {
@@ -479,62 +479,62 @@ public String openAiCompatibleProviderLabel() {
 
     public String statusMessage() {
         if (!enabled) {
-            return "AI analysis is disabled. Set APP_LEDGER_AI_ENABLED=true to enable it.";
+            return "AI 분석이 꺼져 있습니다. 켜려면 APP_LEDGER_AI_ENABLED=true로 설정하세요.";
         }
         if (provider() == LedgerAiProvider.LMSTUDIO) {
             if (!hasText(lmStudioBaseUrl)) {
-                return "LM Studio URL is missing. Set APP_LEDGER_AI_LMSTUDIO_BASE_URL.";
+                return "LM Studio 주소가 없습니다. APP_LEDGER_AI_LMSTUDIO_BASE_URL을 설정하세요.";
             }
             if (!isProviderUrlAllowed(lmStudioBaseUrl)) {
-                return "LM Studio URL must use HTTP(S), and its host must be in the AI provider allowlist (APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS).";
+                return "LM Studio 주소는 HTTP(S) 주소이고 허용 목록(APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS)에 있는 호스트여야 합니다.";
             }
             if (!hasSafeLmStudioEndpointPaths()) {
-                return "LM Studio chat and models endpoints must be relative paths on the configured server.";
+                return "LM Studio의 대화 경로와 모델 목록 경로는 서버 안의 상대 경로여야 합니다.";
             }
             if (isLmStudioModelAuto()) {
-                return "LM Studio AI analysis is ready. The model will be selected from "
-                        + normalizedLmStudioModelsPath() + ".";
+                return "LM Studio AI 분석이 준비되었습니다. 모델은 "
+                        + normalizedLmStudioModelsPath() + "에서 고릅니다.";
             }
-            return "LM Studio AI analysis is ready.";
+            return "LM Studio AI 분석이 준비되었습니다.";
         }
         if (provider() == LedgerAiProvider.OLLAMA) {
             LedgerAiFeatureConfig config = featureConfig(LedgerAiFeature.LEDGER_ANALYSIS);
             if (!hasText(config.baseUrl()) || !isProviderUrlAllowed(config.baseUrl())) {
-                return "Ollama URL must use HTTP(S) and an allowed host.";
+                return "Ollama 주소는 HTTP(S) 주소이고 허용 목록(APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS)에 있는 호스트여야 합니다.";
             }
             if (!isSafeRelativeEndpointPath(config.chatPath()) || !isSafeRelativeEndpointPath(config.modelsPath())) {
-                return "Ollama chat and models endpoints must be relative paths.";
+                return "Ollama의 대화 경로와 모델 목록 경로는 서버 안의 상대 경로여야 합니다.";
             }
-            return "Ollama AI analysis is ready.";
+            return "Ollama AI 분석이 준비되었습니다.";
         }
         if (provider() == LedgerAiProvider.OPENAI) {
             if (!hasText(openAiBaseUrl)) {
-                return "OpenAI API base URL is missing. Set APP_LEDGER_AI_OPENAI_BASE_URL.";
+                return "OpenAI API 주소가 없습니다. APP_LEDGER_AI_OPENAI_BASE_URL을 설정하세요.";
             }
             if (!isProviderUrlAllowed(openAiBaseUrl)) {
-                return "OpenAI API URL must use HTTP(S), and its host must be in the AI provider allowlist (APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS).";
+                return "OpenAI API 주소는 HTTP(S) 주소이고 허용 목록(APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS)에 있는 호스트여야 합니다.";
             }
             if (!hasSafeOpenAiEndpointPaths()) {
-                return "OpenAI API chat and models endpoints must be relative paths on the configured server.";
+                return "OpenAI API의 대화 경로와 모델 목록 경로는 서버 안의 상대 경로여야 합니다.";
             }
             if (!hasText(openAiApiKey)) {
-                return "OpenAI API key is missing. Set APP_LEDGER_AI_OPENAI_API_KEY.";
+                return "OpenAI API 키가 없습니다. APP_LEDGER_AI_OPENAI_API_KEY를 설정하세요.";
             }
             if (isOpenAiModelAuto()) {
-                return "OpenAI API model is required. Set APP_LEDGER_AI_MODEL.";
+                return "OpenAI API 모델을 정해야 합니다. APP_LEDGER_AI_MODEL을 설정하세요.";
             }
-            return "OpenAI API analysis is ready.";
+            return "OpenAI API 분석이 준비되었습니다.";
         }
         if (!hasText(workflowUrl)) {
-            return "n8n webhook URL is missing. Set APP_LEDGER_AI_WORKFLOW_URL.";
+            return "n8n webhook 주소가 없습니다. APP_LEDGER_AI_WORKFLOW_URL을 설정하세요.";
         }
         if (!isProviderUrlAllowed(workflowUrl)) {
-            return "n8n webhook host is not in the AI provider allowlist. Check APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS.";
+            return "n8n webhook 호스트가 허용 목록에 없습니다. APP_LEDGER_AI_ALLOWED_PROVIDER_HOSTS를 확인하세요.";
         }
         if (!isApiKeyConfigured()) {
-            return "n8n webhook API key is missing. Set APP_LEDGER_AI_API_KEY.";
+            return "n8n webhook API 키가 없습니다. APP_LEDGER_AI_API_KEY를 설정하세요.";
         }
-        return "n8n AI analysis is ready.";
+        return "n8n AI 분석이 준비되었습니다.";
     }
     public boolean isProviderUrlAllowed(String value) {
         if (parseProviderUri(value) == null) {

@@ -37,14 +37,14 @@ class LedgerAiDiaryIntenseSettingsTest {
 
     @Test
     void describesItsOwnStatus() {
-        assertThat(properties.featureStatusMessage(INTENSE)).isEqualTo("Diary assist (intense) is disconnected.");
+        assertThat(properties.featureStatusMessage(INTENSE)).isEqualTo("일기 도움(진하게 전용) 기능이 AI 서버에 연결되어 있지 않습니다.");
         var intense = properties.getDiaryIntense();
         intense.setEnabled(true);
         intense.setBaseUrl("https://intense.example.test");
         assertThat(properties.featureStatusMessage(INTENSE))
-                .isEqualTo("Diary assist (intense) server URL must use HTTP(S) and an allowed host.");
+                .isEqualTo("일기 도움(진하게 전용)의 서버 주소는 HTTP(S) 주소이고 허용된 호스트여야 합니다.");
         properties.setAllowedProviderHosts("intense.example.test");
-        assertThat(properties.featureStatusMessage(INTENSE)).isEqualTo("Diary assist (intense) server settings are ready.");
+        assertThat(properties.featureStatusMessage(INTENSE)).isEqualTo("일기 도움(진하게 전용) 서버 설정이 준비되었습니다.");
         assertThat(properties.isFeatureConfigured(INTENSE)).isTrue();
     }
 }

@@ -108,6 +108,6 @@ public class LedgerAiAnalysisController {
 
     private void requireManualPreset(LedgerAiAnalysisRequest request) {
         if (request.comparisonPreset() == com.playdata.calen.ledger.domain.LedgerAiComparisonPreset.WEEKLY_DIGEST)
-            throw new com.playdata.calen.common.exception.BadRequestException("Weekly digest is not a manual analysis preset.");
+            throw new com.playdata.calen.common.exception.BadRequestException("주간 요약은 직접 실행할 수 없습니다.");
     }
 }

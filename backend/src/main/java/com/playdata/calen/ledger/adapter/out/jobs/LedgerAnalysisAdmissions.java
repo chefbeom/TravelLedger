@@ -61,7 +61,7 @@ public final class LedgerAnalysisAdmissions {
             @Override public void createProcessing() {
                 var draft = LedgerAnalysisHistoryDrafts.create(owner, plan, properties, metrics);
                 draft.setStatus(LedgerAiAnalysisStatus.PROCESSING);
-                draft.setSummary("AI analysis is processing.");
+                draft.setSummary("AI가 분석하고 있습니다.");
                 pending = saveDraft.apply(draft);
             }
             @Override public void submit() { submit.accept(pending.getId()); }

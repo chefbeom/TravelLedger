@@ -36,18 +36,18 @@ public final class LedgerAnalysisPlans {
         }
         String policy = request.comparisonPolicy() == null ? "MATCH_ELAPSED" : request.comparisonPolicy();
         if (!"MATCH_ELAPSED".equals(policy) && !"AS_SELECTED".equals(policy))
-            throw new BadRequestException("Invalid comparison policy.");
+            throw new BadRequestException("비교 설정이 올바르지 않습니다.");
         LocalDate asOf = request.asOfDate() == null ? today : request.asOfDate();
-        if (asOf.isAfter(today)) throw new BadRequestException("Analysis date cannot be in the future.");
+        if (asOf.isAfter(today)) throw new BadRequestException("분석 기준일은 오늘 이후로 정할 수 없습니다.");
         DateRange selected = resolved.primaryRange();
-        if (selected.from().isAfter(asOf)) throw new BadRequestException("No dates are available for analysis.");
+        if (selected.from().isAfter(asOf)) throw new BadRequestException("고른 기간에 분석할 날짜가 없습니다.");
         DateRange effective = new DateRange(selected.from(), selected.to().isAfter(asOf) ? asOf : selected.to());
         DateRange effectiveCompare = compare;
         if (compare == null && level == LedgerAiAnalysisLevel.SUMMARY) {
             effectiveCompare = LedgerAnalysisCalendarPolicy.summaryComparison(resolved.periodType(), selected, effective);
         }
         if (compare != null) {
-            if (compare.from().isAfter(asOf)) throw new BadRequestException("No comparison dates are available.");
+            if (compare.from().isAfter(asOf)) throw new BadRequestException("비교 기간에 쓸 날짜가 없습니다.");
             LocalDate end = compare.to().isAfter(asOf) ? asOf : compare.to();
             boolean automatic = resolved.comparisonPreset() != LedgerAiComparisonPreset.CUSTOM;
             boolean partial = effective.to().isBefore(selected.to());

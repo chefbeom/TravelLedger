@@ -84,7 +84,7 @@ public final class LedgerAnalysisHistoryLegacyOracle {
         appUserService.getRequiredUser(userId);
         int deletedCount = historyRepository.deleteByIdAndOwnerId(historyId, userId);
         if (deletedCount == 0) {
-            throw new NotFoundException("AI analysis history was not found.");
+            throw new NotFoundException("AI 분석 기록을 찾을 수 없습니다.");
         }
         return new LedgerAiAnalysisHistoryDeleteResponse(deletedCount);
     }

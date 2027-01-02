@@ -87,7 +87,7 @@ public final class LedgerAnalysisAdmissionLegacyOracle {
 
         LedgerAiAnalysisHistory history = baseHistory(owner, plan);
         history.setStatus(LedgerAiAnalysisStatus.PROCESSING);
-        history.setSummary("AI analysis is processing.");
+        history.setSummary("AI가 분석하고 있습니다.");
         history = historyRepository.save(history);
         try { submitAnalysisTask(userId, history.getId(), plan); }
         catch (RuntimeException failure) { markAnalysisFailed(userId, history.getId(), failure); throw failure; }

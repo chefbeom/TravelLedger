@@ -45,7 +45,7 @@ public final class ExecuteLedgerAnalysisService implements ExecuteLedgerAnalysis
         } catch (RuntimeException failure) {
             if (!ownsLease.getAsBoolean()) return;
             if (timer != null && !recorded) monitoring.record(timer, "failure");
-            finalizer.fail(new Failure(new AnalysisJob(owner, history), formats.failureText(failure), "AI analysis failed.", now.get()));
+            finalizer.fail(new Failure(new AnalysisJob(owner, history), formats.failureText(failure), "AI 분석을 마치지 못했습니다.", now.get()));
             monitoring.warn(history, failure);
         }
     }

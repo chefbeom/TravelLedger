@@ -75,7 +75,7 @@ class LedgerAiAnalysisPropertiesTest {
         assertThat(properties.isProviderUrlAllowed(properties.getLmStudioBaseUrl())).isFalse();
         assertThat(properties.isLmStudioConfigured()).isFalse();
         assertThat(properties.isConfigured()).isFalse();
-        assertThat(properties.statusMessage()).contains("allowlist");
+        assertThat(properties.statusMessage()).contains("허용 목록");
     }
 
     @Test
@@ -144,12 +144,12 @@ class LedgerAiAnalysisPropertiesTest {
         properties.setModel("auto");
 
         assertThat(properties.isOpenAiConfigured()).isFalse();
-        assertThat(properties.statusMessage()).contains("API key");
+        assertThat(properties.statusMessage()).contains("API 키");
 
         properties.setOpenAiApiKey("test-openai-key");
 
         assertThat(properties.isOpenAiConfigured()).isFalse();
-        assertThat(properties.statusMessage()).contains("model is required");
+        assertThat(properties.statusMessage()).contains("모델을 정해야");
     }
     @Test
     void resolvesLedgerAndImageProfilesIndependently() {
@@ -239,7 +239,7 @@ class LedgerAiAnalysisPropertiesTest {
         assertThat(properties.getDiary().isEnabled()).isFalse();
         assertThat(properties.featureSettings(LedgerAiFeature.DIARY_ASSIST)).isSameAs(properties.getDiary());
         assertThat(properties.isFeatureConfigured(LedgerAiFeature.DIARY_ASSIST)).isFalse();
-        assertThat(properties.featureStatusMessage(LedgerAiFeature.DIARY_ASSIST)).startsWith("Diary assist").contains("disconnected");
+        assertThat(properties.featureStatusMessage(LedgerAiFeature.DIARY_ASSIST)).startsWith("일기 도움").contains("연결되어 있지 않습니다");
         properties.setDiary(null);
         assertThat(properties.getDiary().isEnabled()).isFalse();
         // the other features keep their enabled-by-default behavior

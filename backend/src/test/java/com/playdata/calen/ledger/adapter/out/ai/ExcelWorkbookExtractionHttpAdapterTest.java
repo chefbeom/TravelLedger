@@ -144,7 +144,7 @@ class ExcelWorkbookExtractionHttpAdapterTest {
     }
     @Test void emptyDiscoveredModelsFailBeforeAChatRequest() {
         properties.getExcel().setModel("auto"); server.expect(requestTo(base+"/v1/models")).andRespond(withSuccess("{\"data\":[]}",MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> adapter.extract("{}")).hasMessage("No AI model is configured or available for Excel import.");
+        assertThatThrownBy(() -> adapter.extract("{}")).hasMessage("엑셀 분석에 쓸 AI 모델이 없습니다. 관리자에게 모델 설정을 요청해 주세요.");
         verify(queue,never()).execute(any(),any()); server.verify();
     }
 }

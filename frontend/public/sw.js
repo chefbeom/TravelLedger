@@ -1,4 +1,4 @@
-const CACHE_NAME = 'travelledger-shell-v2'
+const CACHE_NAME = 'travelledger-shell-v3'
 const APP_SHELL = ['/', '/index.html', '/offline.html', '/manifest.webmanifest', '/Ledger.png']
 const NAVIGATION_FALLBACK = '/offline.html'
 

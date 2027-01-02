@@ -83,17 +83,17 @@ public class LedgerAiLmStudioClient {
             if (capacityFailure != null) {
                 throw capacityFailure;
             }
-            throw new BadRequestException(providerLabel() + " AI request did not produce a response.");
+            throw new BadRequestException(providerLabel() + " AI 서버에서 답을 받지 못했습니다. 잠시 후 다시 시도해 주세요.");
 
         } catch (BadRequestException exception) {
             recordExternalWorkflow(workflowTimer, workflowName(), "failure");
             throw exception;
         } catch (RestClientException exception) {
             recordExternalWorkflow(workflowTimer, workflowName(), "failure");
-            throw new BadRequestException("Cannot connect to " + providerLabel() + " AI server. Check its URL, API key, and server status.");
+            throw new BadRequestException(providerLabel() + " AI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요. 계속되면 관리자에게 알려 주세요.");
         } catch (JsonProcessingException exception) {
             recordExternalWorkflow(workflowTimer, workflowName(), "failure");
-            throw new BadRequestException(providerLabel() + " AI response could not be parsed as JSON analysis. Check that the model returns JSON only.");
+            throw new BadRequestException(providerLabel() + " AI의 답을 읽지 못했습니다. 다시 시도해 주세요. 계속되면 관리자에게 모델 설정 확인을 요청해 주세요.");
         }
     }
 
@@ -326,9 +326,9 @@ public class LedgerAiLmStudioClient {
 
     private BadRequestException modelCapacityFailure(List<String> modelCandidates) {
         if (modelCandidates.size() > 1) {
-            return new BadRequestException("All available LM Studio models are at capacity. Try again later or configure a different model.");
+            return new BadRequestException("사용할 수 있는 LM Studio 모델이 모두 바쁩니다. 잠시 후 다시 시도해 주세요.");
         }
-        return new BadRequestException("Selected LM Studio model is at capacity. Try again later or configure a different model.");
+        return new BadRequestException("LM Studio 모델이 바쁩니다. 잠시 후 다시 시도해 주세요.");
     }
 
     private List<String> resolveModelCandidates(RestClient restClient, LedgerAiFeatureConfig config) {
@@ -354,7 +354,7 @@ public class LedgerAiLmStudioClient {
 
     private List<String> extractModelIds(String responseBody) {
         if (!hasText(responseBody)) {
-            throw new BadRequestException(providerLabel() + " model list is empty. Configure a model before trying again.");
+            throw new BadRequestException(providerLabel() + " 서버에 쓸 수 있는 모델이 없습니다. 관리자에게 모델 설정을 요청해 주세요.");
         }
         try {
             JsonNode root = objectMapper.readTree(responseBody);
@@ -366,10 +366,10 @@ public class LedgerAiLmStudioClient {
                 return List.copyOf(modelIds);
             }
         } catch (JsonProcessingException exception) {
-            throw new BadRequestException(providerLabel() + " model list could not be parsed as JSON.");
+            throw new BadRequestException(providerLabel() + " 서버의 모델 목록을 읽지 못했습니다. 관리자에게 알려 주세요.");
         }
 
-        throw new BadRequestException("No usable " + providerLabel() + " model was found. Configure a model and try again.");
+        throw new BadRequestException(providerLabel() + " 서버에 쓸 수 있는 모델이 없습니다. 관리자에게 모델 설정을 요청해 주세요.");
     }
 
     private void addModelIds(LinkedHashSet<String> modelIds, JsonNode node) {

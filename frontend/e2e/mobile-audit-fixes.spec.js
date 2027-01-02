@@ -311,6 +311,19 @@ test.describe('phone', () => {
     await expect(pet).toBeVisible()
   })
 
+  test('the search results keep 수정, 이동 and 삭제 on one line', async ({ page }) => {
+    await openLedger(page)
+    await page.route('**/api/entries/search**', route => route.fulfill({ json: { content: entries, totalElements: entries.length, totalPages: 1, page: 0, number: 0, size: 20 } }))
+    await button(page, '검색').first().click()
+    const actions = page.locator('.stats-search-table tbody tr').first().locator('.sheet-table__actions button')
+    await expect(actions).toHaveText(['수정', '이동', '삭제'])
+    expect(await actions.evaluateAll(buttons => buttons.map(element => {
+      const text = document.createRange()
+      text.selectNodeContents(element)
+      return new Set([...text.getClientRects()].map(line => Math.round(line.top))).size
+    }))).toEqual([1, 1, 1])
+  })
+
   test('the dashboard settings button has its own row and covers nothing', async ({ page }) => {
     for (const size of PHONES) {
       await openLedger(page, { size })
@@ -327,6 +340,14 @@ test.describe('phone', () => {
 })
 
 for (const theme of ['default', 'toss']) {
+  test(`the request line of a photo and the chosen tab of a dialog are readable, ${theme}`, async ({ page }) => {
+    const dialog = await openReceiptDialog(page, { theme })
+    await dialog.locator('input[type=file][multiple]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') })
+    await expectTextContrast(dialog.getByText('이 이미지 요청사항', { exact: true }))
+    await openLedger(page, { theme })
+    await button(page, '프로필').first().click()
+    await expectTextContrast(page.locator('.profile-section-tabs .button.is-active'))
+  })
   test(`the unreviewed receipt count is readable, ${theme}`, async ({ page }) => {
     const dialog = await openReceiptDialog(page, { size: [1440, 900], theme })
     await expectTextContrast(dialog.locator('.receipt-ocr-review-badge').first())

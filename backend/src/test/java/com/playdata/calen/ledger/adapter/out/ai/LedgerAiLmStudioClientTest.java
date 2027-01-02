@@ -68,7 +68,7 @@ class LedgerAiLmStudioClientTest {
         );
 
         assertThat(capacity).isTrue();
-        assertThat(failure).hasMessageContaining("All available LM Studio models are at capacity");
+        assertThat(failure).hasMessageContaining("사용할 수 있는 LM Studio 모델이 모두 바쁩니다");
     }
 
     @Test

@@ -42,7 +42,7 @@ public class LedgerAnalysisResponseCodec {
 
     String extractAssistantContent(String responseBody) throws JsonProcessingException {
         if (!hasText(responseBody)) {
-            throw new BadRequestException(providerLabel() + " AI server returned an empty response.");
+            throw new BadRequestException(providerLabel() + " AI 서버가 빈 답을 보냈습니다. 잠시 후 다시 시도해 주세요.");
         }
         JsonNode root = objectMapper.readTree(responseBody);
         if (root.isTextual() && hasText(root.asText())) {
@@ -92,7 +92,7 @@ public class LedgerAnalysisResponseCodec {
         if (root.has("standardFindings") || root.has("report") || root.has("summary") || root.has("highlights") || root.has("recommendations")) {
             return responseBody;
         }
-        throw new BadRequestException(providerLabel() + " AI response could not be parsed as JSON analysis. Check that the model returns JSON only.");
+        throw new BadRequestException(providerLabel() + " AI의 답을 읽지 못했습니다. 다시 시도해 주세요. 계속되면 관리자에게 모델 설정 확인을 요청해 주세요.");
     }
 
     static boolean isStandard(com.playdata.calen.ledger.domain.model.LedgerAnalysisData.Request request) {
@@ -112,17 +112,17 @@ public class LedgerAnalysisResponseCodec {
         checkStandardNode(root, provider, 0);
         if ((root.path("ok").isBoolean() && !root.path("ok").booleanValue())
                 || (root.hasNonNull("error") && ((root.path("error").isTextual() && hasText(root.path("error").textValue())) || root.path("error").isObject()))) {
-            throw new BadRequestException(provider + " AI analysis request failed.");
+            throw new BadRequestException(provider + " AI가 분석을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.");
         }
         JsonNode findings = root.path("standardFindings");
         if (!findings.isArray()) return emptyStandard();
-        if (findings.size() > 20) throw new BadRequestException(provider + " AI analysis response exceeded safe response bounds.");
+        if (findings.size() > 20) throw new BadRequestException(provider + " AI의 답이 너무 길어 쓰지 않았습니다. 다시 시도해 주세요.");
         List<StandardAnalysisSnapshot.Finding> parsed = new ArrayList<>();
         for (JsonNode finding : findings) {
             JsonNode ids = finding.path("evidenceIds");
             if (!finding.isObject() || !finding.path("kind").isTextual() || !ids.isArray()
                     || !finding.path("interpretation").isTextual() || !finding.path("nextAction").isTextual()) return emptyStandard();
-            if (ids.size() > 20) throw new BadRequestException(provider + " AI analysis response exceeded safe response bounds.");
+            if (ids.size() > 20) throw new BadRequestException(provider + " AI의 답이 너무 길어 쓰지 않았습니다. 다시 시도해 주세요.");
             List<String> evidenceIds = new ArrayList<>();
             for (JsonNode id : ids) { if (!id.isTextual()) return emptyStandard(); evidenceIds.add(id.textValue()); }
             parsed.add(new StandardAnalysisSnapshot.Finding(finding.path("kind").textValue(), evidenceIds,
@@ -133,7 +133,7 @@ public class LedgerAnalysisResponseCodec {
     }
 
     private void checkStandardNode(JsonNode node, String provider, int depth) {
-        if (depth > 20 || node.size() > 100) throw new BadRequestException(provider + " AI analysis response exceeded safe response bounds.");
+        if (depth > 20 || node.size() > 100) throw new BadRequestException(provider + " AI의 답이 너무 길어 쓰지 않았습니다. 다시 시도해 주세요.");
         if (node.isTextual()) checkStandardText(node.textValue(), provider);
         else if (node.isContainerNode()) node.elements().forEachRemaining(child -> checkStandardNode(child, provider, depth + 1));
     }
@@ -231,7 +231,7 @@ public class LedgerAnalysisResponseCodec {
         int start = trimmed.indexOf('{');
         int end = trimmed.lastIndexOf('}');
         if (start < 0 || end <= start) {
-            throw new BadRequestException(providerLabel() + " AI response could not be parsed as JSON analysis. Check that the model returns JSON only.");
+            throw new BadRequestException(providerLabel() + " AI의 답을 읽지 못했습니다. 다시 시도해 주세요. 계속되면 관리자에게 모델 설정 확인을 요청해 주세요.");
         }
         return trimmed.substring(start, end + 1);
     }

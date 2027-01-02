@@ -48,7 +48,7 @@ public class ExcelWorkbookExtractionHttpAdapter implements LedgerWorkbookExtract
     private Extraction extract(String workbookPayloadJson, LedgerAiFeatureConfig config) {
         ObjectNode payload;
         try { payload = objectMapper.readValue(workbookPayloadJson,ObjectNode.class); }
-        catch (JsonProcessingException failure) { throw new BadRequestException("AI Excel import request could not be created as JSON. Check the model and request settings."); }
+        catch (JsonProcessingException failure) { throw new BadRequestException("AI 엑셀 분석 요청을 만들지 못했습니다. 다시 시도해 주세요. 계속되면 관리자에게 알려 주세요."); }
         String response = requestAiExtraction(payload, config);
         return payload.path("contractVersion").asInt() == 3 ? responses.decodeLayout(response) : responses.decode(response);
     }
@@ -66,13 +66,13 @@ public class ExcelWorkbookExtractionHttpAdapter implements LedgerWorkbookExtract
                 throw exception;
             }
         } catch (RestClientResponseException exception) {
-            throw new BadRequestException(config.providerLabel() + " AI Excel import request failed (HTTP "
-                    + exception.getStatusCode().value() + "). Check URL, API key, model, and Chat Completions path.");
+            throw new BadRequestException(config.providerLabel() + " AI 서버가 엑셀 분석 요청을 처리하지 못했습니다(HTTP "
+                    + exception.getStatusCode().value() + "). 관리자에게 서버 주소, API 키, 모델 설정 확인을 요청해 주세요.");
         } catch (RestClientException exception) {
-            throw new BadRequestException("Cannot connect to " + config.providerLabel()
-                    + " AI server for Excel import. Check URL, API key, and server status.");
+            throw new BadRequestException(config.providerLabel()
+                    + " AI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요. 계속되면 관리자에게 알려 주세요.");
         } catch (JsonProcessingException exception) {
-            throw new BadRequestException("AI Excel import request could not be created as JSON. Check the model and request settings.");
+            throw new BadRequestException("AI 엑셀 분석 요청을 만들지 못했습니다. 다시 시도해 주세요. 계속되면 관리자에게 알려 주세요.");
         }
     }
 
@@ -241,7 +241,7 @@ public class ExcelWorkbookExtractionHttpAdapter implements LedgerWorkbookExtract
         if (!hasText(model)) model = firstModelId(root.path("models"));
         if (!hasText(model)) model = firstModelId(root);
         if (!hasText(model)) {
-            throw new BadRequestException("No AI model is configured or available for Excel import.");
+            throw new BadRequestException("엑셀 분석에 쓸 AI 모델이 없습니다. 관리자에게 모델 설정을 요청해 주세요.");
         }
         return model;
     }

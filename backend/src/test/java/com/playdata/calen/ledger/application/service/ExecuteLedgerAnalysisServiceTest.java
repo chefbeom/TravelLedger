@@ -79,7 +79,7 @@ class ExecuteLedgerAnalysisServiceTest {
     }
     @Test void preTimerFailureStillUsesSafeConditionalFailureAndNoFailureMetric() {
         var error = new IllegalStateException("private payload detail"); when(prepared.serialize()).thenThrow(error); run();
-        verify(finalizer).fail(new Failure(new AnalysisJob(7L, 9L), "safe failure", "AI analysis failed.", now));
+        verify(finalizer).fail(new Failure(new AnalysisJob(7L, 9L), "safe failure", "AI 분석을 마치지 못했습니다.", now));
         verify(monitoring).warn(9L, error); verify(monitoring, never()).start(); verify(monitoring, never()).record(any(), any());
     }
     @Test void mappingFailureAfterTheTimerStartsIsRecordedBeforeFailureFinalization() {

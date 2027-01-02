@@ -29481,6 +29481,10 @@ button.button--primary,
   width: 100% !important;
 }
 
+:root:not([data-theme='toss']) .receipt-ocr-toggle--item {
+  background: var(--modal-surface) !important;
+}
+
 .receipt-ocr-toggle--item span {
   min-width: 0 !important;
   overflow-wrap: anywhere !important;
@@ -33710,9 +33714,10 @@ html body .app-shell.app-shell.app-shell :is(
   .travel-map-share-modal__dialog
 ) :is(.button--primary, button[type="submit"], .button--active, .is-active) {
   border-color: var(--modal-border-strong) !important;
-  background: var(--fern) !important;
-  color: var(--dust-grey) !important;
-  -webkit-text-fill-color: var(--dust-grey) !important;
+  /* The same colours as these buttons have outside dialogs; grey on fern was only 3.1:1. */
+  background: #35533d !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
 }
 
 html body .app-shell.app-shell.app-shell :is(
